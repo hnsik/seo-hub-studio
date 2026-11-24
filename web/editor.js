@@ -427,6 +427,16 @@ function localAudit(mobile) {
 }
 $('audit').onclick = localAudit(false);
 $('audit-mobile').onclick = localAudit(true);
+$('audit-site').onclick = action(async () => {
+  const report = await api('audit-site', state.project);
+  const summary = element('p', `Страниц: ${report.pages}. Замечаний: ${report.total}.`);
+  const list = element('div', undefined, 'deployments');
+  for (const finding of report.findings) {
+    list.append(element('p', `${finding.page} · ${finding.message}`, finding.level === 'error' ? 'error-text' : 'warn'));
+  }
+  if (report.total > report.findings.length) list.append(element('small', 'Показаны первые 300 замечаний.'));
+  dialog('SEO-аудит всего сайта', [summary, list]);
+});
 async function download(endpoint, suffix) {
   await save();
   const blob = await api(endpoint, state.project);

@@ -165,7 +165,52 @@ $('research').onclick = action(async () => {
       showError(error);
     }
   };
-  controls.append(apply, exportButton);
+  const clusterButton = element('button', 'Кластеры запросов');
+  let clusterPage = 0;
+  const kinds = { comparative: 'Сравнительное', informational: 'Информационное',
+    navigational: 'Навигационное', commercial: 'Коммерческое', mixed: 'Смешанное', unknown: 'Без сигнала' };
+  async function showClusters(reset = false) {
+    if (reset) clusterPage = 0;
+    const request = { ...payload(), offset: clusterPage };
+    const clusterResult = await api('research/clusters', request);
+    results.replaceChildren();
+    pages.replaceChildren();
+    report.textContent = `Кластеры: ${clusterResult.total}. Сравниваются слова на одном языке. Намерение определяется по признакам запроса.`;
+    for (const group of clusterResult.groups) {
+      const panel = element('details');
+      panel.append(element('summary', `${group.label} · ${group.language} · ${kinds[group.kind]} · ${group.queries.length}`));
+      const list = element('ul');
+      for (const row of group.queries) {
+        list.append(element('li', `${row.query} · ${row.geo.join(', ')}${row.evidence.length ? ' · ' + row.evidence.join(', ') : ''}`));
+      }
+      panel.append(list);
+      results.append(panel);
+    }
+    for (const [label, delta, blocked] of [
+      ['Предыдущие кластеры', -25, clusterPage < 25], ['Следующие кластеры', 25, clusterPage + 25 >= clusterResult.total]
+    ]) {
+      const button = element('button', label);
+      button.disabled = blocked;
+      button.onclick = () => { clusterPage += delta; showClusters().catch(showError); };
+      pages.append(button);
+    }
+    const saveClusters = element('button', 'Скачать кластеры CSV');
+    saveClusters.disabled = !clusterResult.total;
+    saveClusters.onclick = async () => {
+      try {
+        const blob = await api('research/clusters/export', request);
+        const url = URL.createObjectURL(blob);
+        const anchor = element('a');
+        anchor.href = url;
+        anchor.download = 'keyword-clusters.csv';
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 30000);
+      } catch (error) { showError(error); }
+    };
+    pages.append(saveClusters);
+  }
+  clusterButton.onclick = () => showClusters(true).catch(showError);
+  controls.append(apply, clusterButton, exportButton);
   dialog('GEO Research', [uploadFields, csvHint, label('Сохранённые исследования', picker),
     filterFields, weightsBox, controls, report, results, pages]);
   $('dialog').classList.add('geo-dialog');

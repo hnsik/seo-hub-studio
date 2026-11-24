@@ -73,3 +73,5 @@ dialog::backdrop{background:#05070bbb}
 .canvas iframe{flex:0 0 auto;max-width:none}
 #blocks button.dragging{opacity:.5}
 #blocks li.drop-target{outline:2px solid var(--violet);outline-offset:-2px;border-radius:8px}
+
+.error-text{color:#ff9fae}

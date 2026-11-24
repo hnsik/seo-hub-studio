@@ -15,10 +15,12 @@ from importer import import_url
 from pages import change_page
 from presets import TYPES, block, default_body, presets
 from render import WEB, asset_path, audit, export, mobile_audit, render
+from site_audit import check_site
 from storage import Conflict, Store, clean
 import ai_content
 import analytics
 import mcp_proposals
+import keywords
 import publishing
 import research
 
@@ -201,6 +203,18 @@ class Handler(BaseHTTPRequestHandler):
                                                   data.get('decision'), data.get('revision')))
         if path == '/api/page':
             return self.json(change_page(store, data))
+        if path in {'/api/research/clusters', '/api/research/clusters/export'}:
+            with store.connect() as db:
+                dataset = research.get_dataset(db, data.get('id'))
+            weights = dict.fromkeys(research.FACTORS, 1)
+            rows = research.select_rows(dataset['rows'], data.get('filters', {}), weights)
+            groups = keywords.clusters(rows)
+            if path.endswith('/export'):
+                return self.reply(keywords.export_clusters(groups), 'text/csv; charset=utf-8', download='keyword-clusters.csv')
+            offset = data.get('offset', 0)
+            if type(offset) is not int or offset < 0:
+                raise ValueError('Некорректная страница кластеров.')
+            return self.json({'total': len(groups), 'groups': groups[offset:offset + 25]})
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -225,6 +239,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(store.restore(data.get('id'), data.get('version'), data.get('revision')))
         if path == '/api/backup':
             return self.reply(make_backup(data, directory), 'application/zip', download='project-backup.zip')
+        if path == '/api/audit-site':
+            return self.json(check_site(clean(data), directory))
         if path == '/api/audit-mobile':
             return self.json(mobile_audit(clean(data), directory, data.get('audit_page', '')))
         if path == '/api/audit':

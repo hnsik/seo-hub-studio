@@ -12,6 +12,8 @@ try {
     python -m unittest discover -s tests -p test_ai_content.py -v
     python -m unittest discover -s tests -p test_pages.py -v
     python -m unittest discover -s tests -p test_responsive.py -v
+    python -m unittest discover -s tests -p test_keywords.py -v
+    python -m unittest discover -s tests -p test_site_audit.py -v
     python -m PyInstaller --noconfirm --clean --windowed --onedir --name SEOHubStudio --add-data "web:web" desktop.py
     python -m unittest discover -s tests -p test_mcp.py -v
     python -m PyInstaller --noconfirm --clean --console --onefile --name SEOHubStudio-MCP --add-data "web/assets:web/assets" mcp_server.py

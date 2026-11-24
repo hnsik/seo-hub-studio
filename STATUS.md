@@ -15,9 +15,10 @@
 | MCP | 3 теста, включая реальный обмен MCP по stdio и ограничения доступа |
 | Страницы | 4 теста: совместимость, навигация, canonical и sitemap, копирование, восстановление медиа |
 | Адаптивность | 3 теста: адаптивные стили, мобильные проверки и валидация |
+| Кластеры и аудит сайта | 4 теста локальной группировки, навигации и метаданных |
 | JavaScript | Синтаксис проверен через Node.js |
-| Playwright | Запуск Chromium завершился ошибкой среды при открытии Unix-сокета. Тест интерфейса и заявленных мобильных ширин подготовлен, результатов нет |
-| Windows 10/11 | Qt, PyInstaller, установщик и деинсталляция требуют прогона на Windows x64 |
+| Playwright | Браузерные проверки на Windows прошли для коммита 2c71c1f |
+| Windows x64 | Сборка, запуск, создание базы и деинсталляция проверены на GitHub Actions для коммита 2c71c1f. Пользовательские Windows 10/11 отдельно не проверены |
 | Vercel | 5 локальных тестов с имитацией API, включая проверку домена Production. Живой деплой ещё не выполнен |
 
 Команды проверки из корня исходников
@@ -47,7 +48,7 @@ node --check web/editor.js
 | 1 | GEO Research | Частично — импорт CSV, сравнение GEO, Opportunity Score и экспорт |
 | 2 | Trend Finder | Не начато |
 | 3 | Keyword Research | Не начато |
-| 4 | Keyword Clustering | Не начато |
+| 4 | Keyword Clustering | Частично — локальная группировка данных GEO, удаление дублей и экспорт кластеров |
 | 5 | Competitor Scanner | Не начато |
 | 6 | SERP Analyzer | Не начато |
 | 7 | Content Gap | Не начато |
@@ -59,7 +60,7 @@ node --check web/editor.js
 | 13 | AI Image Studio | Не начато |
 | 14 | Localization Studio | Не начато |
 | 15 | Internal Linking | Не начато |
-| 16 | Technical SEO Audit | Частично — семь локальных проверок |
+| 16 | Technical SEO Audit | Частично — аудит страницы и всего сайта, внутренние ссылки и повторяющиеся метаданные |
 | 17 | Index Monitor | Не начато |
 | 18 | Rank Tracker | Не начато |
 | 19 | Backlink Monitor | Не начато |
@@ -125,7 +126,7 @@ node --check web/editor.js
 | 79 | Low Competition Finder | Не начато |
 | 80 | Competitor Change Monitor | Не начато |
 | 81 | SERP Screenshot | Не начато |
-| 82 | Search Intent Analyzer | Не начато |
+| 82 | Search Intent Analyzer | Частично — классификация по словам в запросе с указанием основания |
 | 83 | SEO Forecast | Не начато |
 | 84 | Cannibalization Checker | Не начато |
 | 85 | Indexing Diagnostics | Не начато |
