@@ -1,0 +1,77 @@
+'use strict';
+
+$('cloudflare').onclick = action(async () => {
+  await save();
+  const project = state.project;
+  if (!project) return;
+  const account = element('input');
+  account.maxLength = 32;
+  const target = element('input');
+  target.maxLength = 58;
+  const token = element('input');
+  token.type = 'password';
+  token.autocomplete = 'off';
+  const statusLine = element('p');
+  statusLine.setAttribute('role', 'status');
+  const list = element('div', undefined, 'deployments');
+  const publish = element('button', 'Создать Preview', 'primary');
+  const states = { SUCCESS: 'Готов', FAILURE: 'Ошибка', CANCELED: 'Отменён',
+    SKIPPED: 'Пропущен', ACTIVE: 'Выполняется', IDLE: 'Ожидает', UNKNOWN: 'Статус неизвестен' };
+
+  function fieldLabel(title, control) {
+    const label = element('label', title);
+    label.append(control);
+    return label;
+  }
+
+  async function history() {
+    const entries = await api('cloudflare/history/' + project.id);
+    list.replaceChildren(element('h3', 'История Cloudflare Pages'));
+    if (!entries.length) list.append(element('p', 'Деплоев пока нет.'));
+    for (const entry of entries) {
+      const card = element('div', undefined, 'deployment');
+      const info = element('div');
+      info.append(element('strong', `${entry.project} · версия ${entry.revision} · ${states[entry.status] || entry.status}`),
+        element('small', entry.branch));
+      card.append(info);
+      if (entry.status === 'SUCCESS' && entry.url) {
+        const link = element('a', 'Открыть Preview ↗');
+        link.href = entry.url;
+        link.target = '_blank';
+        link.rel = 'noopener';
+        card.append(link);
+      } else if (!['SUCCESS', 'FAILURE', 'CANCELED', 'SKIPPED'].includes(entry.status)) {
+        const check = element('button', 'Проверить статус');
+        check.onclick = async () => {
+          check.disabled = true;
+          try {
+            await api('cloudflare/status', { id: project.id, deployment: entry.id, token: token.value.trim() });
+            await history();
+          } catch (error) { statusLine.textContent = error.message; }
+          finally { check.disabled = false; }
+        };
+        card.append(check);
+      }
+      list.append(card);
+    }
+  }
+
+  publish.onclick = async () => {
+    publish.disabled = true;
+    statusLine.textContent = 'Загружаем файлы в Cloudflare Pages…';
+    try {
+      await api('cloudflare/deploy', { id: project.id, revision: project.revision, account: account.value.trim(),
+        project: target.value.trim(), token: token.value.trim() });
+      statusLine.textContent = 'Деплой принят Cloudflare.';
+      await history();
+    } catch (error) { statusLine.textContent = error.message; }
+    finally { publish.disabled = false; }
+  };
+  dialog('Cloudflare Pages', [
+    element('small', 'Выберите существующий проект Direct Upload. Сайт будет отправлен в отдельную ветку Preview. Индексация отключена.'),
+    fieldLabel('Account ID', account), fieldLabel('Имя проекта Pages', target),
+    fieldLabel('API Token с правом Pages Write', token), publish, statusLine, list
+  ]);
+  $('dialog').addEventListener('close', () => { token.value = ''; }, { once: true });
+  await history();
+});

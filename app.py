@@ -19,6 +19,8 @@ from site_audit import check_site
 from storage import Conflict, Store, clean
 import ai_content
 import analytics
+import cloudflare_pages
+import media_library
 import mcp_proposals
 import keywords
 import publishing
@@ -94,6 +96,17 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path.startswith('/api/cloudflare/history/'):
+                ident = path.removeprefix('/api/cloudflare/history/')
+                store.get(ident)
+                with store.connect() as db:
+                    return self.json(cloudflare_pages.history(db, ident))
+            if path.startswith('/api/media-library/'):
+                ident = path.removeprefix('/api/media-library/')
+                project = store.get(ident)
+                with store.connect() as db:
+                    return self.json(media_library.catalog(db, project, directory, query.get('query', [''])[0],
+                                                           query.get('scope', ['all'])[0], int(query.get('offset', ['0'])[0])))
             if path.startswith('/api/mcp/proposals/'):
                 ident = path.removeprefix('/api/mcp/proposals/')
                 store.get(ident)
@@ -116,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/site.css'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/site.css'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -142,8 +155,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/media':
             raw = self.read(MEDIA_LIMIT)
             name = f'{sha256(raw).hexdigest()}.{media_type(raw)}'
+            existed = (directory / name).is_file()
             write_asset(directory, name, raw)
-            return self.json({'name': name})
+            return self.json({'name': name, 'existed': existed})
         data = json.loads(self.read(2 * 1024 * 1024))
         if not isinstance(data, dict):
             raise ValueError('Некорректный запрос.')
@@ -215,6 +229,25 @@ class Handler(BaseHTTPRequestHandler):
             if type(offset) is not int or offset < 0:
                 raise ValueError('Некорректная страница кластеров.')
             return self.json({'total': len(groups), 'groups': groups[offset:offset + 25]})
+        if path == '/api/cloudflare/deploy':
+            project = store.get(data.get('id'))
+            if project['revision'] != data.get('revision'):
+                raise Conflict('Открыта устаревшая версия проекта.')
+            result = cloudflare_pages.publish(project, directory, data)
+            with store.connect() as db:
+                return self.json(cloudflare_pages.record(db, project, result))
+        if path == '/api/cloudflare/status':
+            with store.connect() as db:
+                previous = cloudflare_pages.get(db, data.get('id'), data.get('deployment'))
+            if previous['status'] in cloudflare_pages.DONE:
+                return self.json(previous)
+            result = cloudflare_pages.refresh(previous, data)
+            with store.connect() as db:
+                return self.json(cloudflare_pages.update(db, previous, result))
+        if path == '/api/media-library/metadata':
+            with store.connect() as db:
+                media_library.update(db, data, directory)
+            return self.json({'saved': True})
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -258,6 +291,8 @@ def make_server(root, port=0):
         analytics.create_tables(db)
         ai_content.create_tables(db)
         mcp_proposals.create_tables(db)
+        cloudflare_pages.create_tables(db)
+        media_library.create_tables(db)
     server.catalog = presets()
     return server
 

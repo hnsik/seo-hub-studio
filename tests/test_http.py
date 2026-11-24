@@ -180,6 +180,33 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(checks[1][1])
 
+    def test_media_library_shows_metadata_and_project_assets(self):
+        _, data = self.request('/api/library')
+        ident = data['projects'][0]['id']
+        status, media = self.request('/api/media-library/' + ident + '?scope=project')
+        self.assertEqual(status, 200)
+        filename = media['items'][0]['filename']
+        status, result = self.request('/api/media-library/metadata', {
+            'filename': filename, 'title': 'Локальная иллюстрация', 'source': 'Original', 'rights': 'Owned'
+        })
+        self.assertTrue(result['saved'])
+        status, found = self.request('/api/media-library/' + ident + '?query=Owned')
+        self.assertEqual(found['total'], 1)
+        self.assertEqual(found['items'][0]['source'], 'Original')
+
+    def test_cloudflare_history_stores_no_token(self):
+        _, data = self.request('/api/library')
+        project = data['projects'][0]
+        mocked = {'id': 'ff448a2d-3dbc-4830-9a3b-be88e0231c19', 'account': 'a' * 32,
+                  'project': 'pages-site', 'branch': 'preview', 'status': 'IDLE', 'url': ''}
+        with patch('cloudflare_pages.publish', return_value=mocked):
+            status, entry = self.request('/api/cloudflare/deploy', {'id': project['id'],
+                'revision': project['revision'], 'token': 'sample-token'})
+        self.assertEqual(status, 200)
+        _, response = self.request('/api/cloudflare/history/' + project['id'])
+        self.assertEqual(response, [entry])
+        self.assertNotIn('sample-token', str(entry))
+
     def test_untrusted_origin_and_non_zip(self):
         self.assertEqual(self.request('/api/new', {'index': 0}, 'https://outside.test')[0], 403)
         self.assertEqual(self.request('/api/restore-backup', b'plain text')[0], 400)
