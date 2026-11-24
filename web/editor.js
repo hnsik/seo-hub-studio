@@ -1,0 +1,345 @@
+'use strict';
+
+const $ = (id) => document.getElementById(id);
+const state = { project: null, selected: null, tab: 'content', dirty: false, saveTask: null, timer: null };
+const preview = $('preview');
+let catalog;
+
+function element(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function status(text, error = false) {
+  $('status').textContent = text;
+  $('status').classList.toggle('error', error);
+}
+
+async function api(path, data, raw = false) {
+  const options = data === undefined ? {} : {
+    method: 'POST',
+    headers: { 'X-Studio': '1', 'Content-Type': raw ? 'application/octet-stream' : 'application/json' },
+    body: raw ? data : JSON.stringify(data)
+  };
+  const response = await fetch('/api/' + path, options);
+  const json = response.headers.get('content-type')?.includes('application/json');
+  if (!response.ok) throw Error(json ? (await response.json()).error : `Ошибка ${response.status}`);
+  return json ? response.json() : response.blob();
+}
+
+function action(callback) {
+  return async (...args) => {
+    try { await callback(...args); } catch (error) { status(error.message, true); }
+  };
+}
+
+function updatePreview() {
+  const url = '/preview/' + state.project.id;
+  $('preview-link').href = url;
+  const next = url + '?v=' + state.project.revision;
+  if (preview.getAttribute('src') !== next) preview.src = next;
+}
+
+function changed() {
+  state.dirty = true;
+  status('Изменения ожидают сохранения');
+  clearTimeout(state.timer);
+  state.timer = setTimeout(action(save), 550);
+}
+
+async function save() {
+  clearTimeout(state.timer);
+  if (state.saveTask) await state.saveTask;
+  if (!state.project || !state.dirty) return;
+  state.dirty = false;
+  const project = state.project;
+  state.saveTask = api('save', project).then((saved) => {
+    project.revision = saved.revision;
+    $('name').textContent = project.name;
+    const item = catalog.projects.find((row) => row.id === project.id);
+    if (item && item.name !== saved.name) {
+      item.name = saved.name;
+      displayProjects();
+    }
+    updatePreview();
+    status(state.dirty ? 'Изменения ожидают сохранения' : '✓ Сохранено');
+  }).catch((error) => {
+    state.dirty = true;
+    throw error;
+  }).finally(() => { state.saveTask = null; });
+  await state.saveTask;
+}
+
+function displayProjects() {
+  const query = $('search').value.toLowerCase().trim();
+  const buttons = catalog.projects.filter((row) => row.name.toLowerCase().includes(query)).map((row) => {
+    const button = element('button', row.name);
+    button.setAttribute('aria-current', String(row.id === state.project?.id));
+    button.onclick = action(async () => {
+      await save();
+      open(await api('project/' + row.id));
+    });
+    return button;
+  });
+  $('projects').replaceChildren(...buttons);
+}
+
+function open(project) {
+  state.project = project;
+  state.dirty = false;
+  state.selected = project.blocks.find((b) => b.kind === 'hero')?.id ?? project.blocks[0]?.id;
+  $('name').textContent = project.name;
+  displayProjects();
+  updatePreview();
+  displayBlocks();
+  fields();
+  status('✓ Открыт');
+}
+
+function displayBlocks() {
+  const rows = state.project.blocks.map((block) => {
+    const label = catalog.types[block.kind];
+    const row = element('li');
+    const button = element('button', '⋮⋮  ' + label + (block.title && !['header', 'hero'].includes(block.kind) ? ' · ' + block.title : ''));
+    button.setAttribute('aria-current', String(block.id === state.selected));
+    button.onclick = () => {
+      state.selected = block.id;
+      setTab('content');
+      displayBlocks();
+    };
+    row.append(button);
+    return row;
+  });
+  $('blocks').replaceChildren(...rows);
+}
+
+function field(label, data, key, options = {}) {
+  const wrapper = element('label', label);
+  const control = element(options.multiline ? 'textarea' : 'input');
+  if (!options.multiline) control.type = options.type || 'text';
+  if (options.limit) control.maxLength = options.limit;
+  if (options.placeholder) control.placeholder = options.placeholder;
+  if (control.type === 'checkbox') control.checked = data[key];
+  else control.value = data[key] ?? '';
+  control.oninput = () => {
+    data[key] = control.type === 'checkbox' ? control.checked : control.value;
+    changed();
+  };
+  wrapper.append(control);
+  return wrapper;
+}
+
+function setTab(tab) {
+  state.tab = tab;
+  document.querySelectorAll('[data-tab]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.tab === tab)));
+  fields();
+}
+
+function fields() {
+  const project = state.project;
+  const box = $('fields');
+  box.replaceChildren();
+  if (!project) return;
+  if (state.tab === 'design') {
+    box.append(field('Цвет фона', project, 'background', { type: 'color' }),
+      field('Цвет акцента', project, 'accent', { type: 'color' }),
+      field('Анимация баннера', project, 'motion', { type: 'checkbox' }));
+    return;
+  }
+  if (state.tab === 'seo') {
+    box.append(field('SEO-заголовок', project, 'title', { limit: 240 }),
+      field('Метаописание', project, 'description', { multiline: true, limit: 700 }),
+      field('Код языка', project, 'lang', { limit: 24 }),
+      field('Публичный адрес', project, 'base', { placeholder: 'https://example.com/', limit: 400 }),
+      element('small', 'Публичный адрес нужен для canonical, sitemap и разрешения индексации.'));
+    return;
+  }
+  box.append(field('Название проекта', project, 'name', { limit: 140 }));
+  const block = project.blocks.find((row) => row.id === state.selected);
+  if (!block) return;
+  const kind = block.kind;
+  const index = project.blocks.indexOf(block);
+  const controls = element('div', undefined, 'segments');
+  for (const [text, delta] of [['↑', -1], ['↓', 1]]) {
+    const button = element('button', text);
+    button.setAttribute('aria-label', delta < 0 ? 'Переместить выше' : 'Переместить ниже');
+    button.disabled = !project.blocks[index + delta];
+    button.onclick = () => {
+      const other = project.blocks[index + delta];
+      project.blocks[index + delta] = block;
+      project.blocks[index] = other;
+      displayBlocks();
+      fields();
+      changed();
+    };
+    controls.append(button);
+  }
+  const remove = element('button', 'Убрать блок');
+  remove.onclick = () => {
+    project.blocks.splice(index, 1);
+    state.selected = project.blocks[Math.min(index, project.blocks.length - 1)]?.id;
+    displayBlocks();
+    fields();
+    changed();
+  };
+  controls.append(remove);
+  if (kind !== 'divider') box.append(field('Заголовок блока', block, 'title', { limit: 240 }));
+  if (!['divider', 'header'].includes(kind)) {
+    const hint = { facts: 'Одна строка — Параметр|Значение', faq: 'Одна строка — Вопрос|Ответ',
+      features: 'Одна строка — Особенность|Описание', links: 'Одна строка — Название|URL',
+      steps: 'Каждый шаг с новой строки' }[kind];
+    box.append(field('Текст', block, 'body', { multiline: true, limit: 12000 }));
+    if (hint) box.append(element('small', hint));
+  }
+  if (['hero', 'image', 'video', 'text'].includes(kind)) {
+    const label = element('label', 'Загрузить медиа');
+    const input = element('input');
+    input.type = 'file';
+    input.accept = kind === 'video' ? 'video/mp4' : 'image/webp,image/jpeg,image/png';
+    input.onchange = action(async () => {
+      if (!input.files.length) return;
+      const result = await api('media', input.files[0], true);
+      if (state.project !== project || !project.blocks.includes(block)) return;
+      block.image = result.name;
+      fields();
+      changed();
+    });
+    label.append(input);
+    box.append(label);
+    if (block.image) {
+      const clear = element('button', 'Убрать медиа');
+      clear.onclick = () => { block.image = ''; fields(); changed(); };
+      box.append(clear);
+      if (kind !== 'video') box.append(field('Альтернативный текст', block, 'alt', { limit: 240 }));
+    }
+  }
+  if (['header', 'hero', 'text', 'image', 'video', 'links', 'notice', 'footer'].includes(kind)) {
+    box.append(field('Текст кнопки', block, 'button', { limit: 100 }),
+      field('Ссылка кнопки', block, 'url', { placeholder: 'https://… или #about', limit: 2000 }));
+  }
+  box.append(controls);
+}
+
+function dialog(title, items) {
+  $('dialog-title').textContent = title;
+  $('dialog-body').replaceChildren(...items);
+  $('dialog').showModal();
+}
+
+async function create(endpoint, payload) {
+  await save();
+  const project = await api(endpoint, payload);
+  catalog = await api('library');
+  open(project);
+}
+
+$('search').oninput = displayProjects;
+$('new').onclick = action(() => create('new', { index: Number($('templates').value) }));
+$('duplicate').onclick = action(() => create('duplicate', { id: state.project.id }));
+$('save').onclick = action(save);
+$('add').onclick = action(async () => {
+  const project = state.project;
+  if (project.blocks.length >= 100) throw Error('Достигнут предел из 100 блоков.');
+  const block = await api('block', { kind: $('types').value });
+  if (state.project !== project) return;
+  project.blocks.push(block);
+  state.selected = block.id;
+  displayBlocks();
+  setTab('content');
+  changed();
+});
+$('audit').onclick = action(async () => {
+  const checks = await api('audit', state.project);
+  dialog('Локальный SEO-аудит', checks.map(([label, ok]) => element('p', (ok ? '✓ ' : '△ ') + label, ok ? 'pass' : 'warn')));
+});
+async function download(endpoint, suffix) {
+  await save();
+  const blob = await api(endpoint, state.project);
+  const url = URL.createObjectURL(blob);
+  const anchor = element('a');
+  anchor.href = url;
+  anchor.download = state.project.name.replace(/[<>:"/\\|?*]/g, '_') + suffix + '.zip';
+  anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
+}
+
+$('export').onclick = action(() => download('export', ''));
+$('backup').onclick = action(() => download('backup', '-backup'));
+$('restore-backup').onclick = () => $('backup-file').click();
+$('backup-file').onchange = action(async () => {
+  const file = $('backup-file').files[0];
+  $('backup-file').value = '';
+  if (!file) return;
+  await save();
+  const project = await api('restore-backup', file, true);
+  catalog = await api('library');
+  open(project);
+});
+
+$('import').onclick = () => {
+  const input = element('input');
+  input.type = 'url';
+  input.placeholder = 'https://example.com/';
+  const label = element('label', 'Адрес публичной страницы');
+  label.append(input);
+  const note = element('small', 'Заголовки, текст и метаданные станут редактируемыми блоками. Используются стили редактора.');
+  const progress = element('p', '');
+  progress.setAttribute('role', 'status');
+  const button = element('button', 'Импортировать');
+  button.onclick = async () => {
+    button.disabled = true;
+    progress.textContent = 'Загружаем страницу…';
+    try {
+      await create('import-url', { url: input.value });
+      $('dialog').close();
+    } catch (error) {
+      progress.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  };
+  input.onkeydown = (event) => { if (event.key === 'Enter') button.click(); };
+  dialog('Импорт по URL', [label, note, button, progress]);
+  input.focus();
+};
+$('history').onclick = action(async () => {
+  await save();
+  const project = state.project;
+  const entries = await api('history/' + project.id);
+  const buttons = entries.map((entry) => {
+    const button = element('button', `Версия ${entry.revision} · ${new Date(entry.updated).toLocaleString('ru')}`);
+    button.onclick = action(async () => {
+      const restored = await api('restore', { id: project.id, revision: project.revision, version: entry.revision });
+      $('dialog').close();
+      open(restored);
+    });
+    return button;
+  });
+  dialog('История сохранений', buttons.length ? buttons : [element('p', 'Пока нет предыдущих версий.')]);
+});
+$('close').onclick = () => $('dialog').close();
+document.querySelectorAll('[data-tab]').forEach((button) => { button.onclick = () => setTab(button.dataset.tab); });
+document.querySelectorAll('[data-size]').forEach((button) => {
+  button.onclick = () => {
+    document.querySelectorAll('[data-size]').forEach((item) => item.setAttribute('aria-pressed', String(item === button)));
+    preview.style.width = Number(button.dataset.size) ? button.dataset.size + 'px' : '100%';
+    preview.style.maxWidth = '100%';
+  };
+});
+window.addEventListener('beforeunload', (event) => { if (state.dirty || state.saveTask) event.preventDefault(); });
+document.addEventListener('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault();
+    action(save)();
+  }
+});
+
+action(async () => {
+  catalog = await api('library');
+  Object.entries(catalog.types).forEach(([kind, text]) => $('types').add(new Option(text, kind)));
+  catalog.templates.forEach((name, index) => $('templates').add(new Option(name, index)));
+  const first = catalog.projects.find((p) => p.name === 'Aviamasters') ?? catalog.projects[0];
+  open(await api('project/' + first.id));
+})();

@@ -1,0 +1,165 @@
+from html import escape
+from pathlib import Path
+import re
+from urllib.parse import urlsplit
+from zipfile import ZipFile, ZIP_DEFLATED
+from io import BytesIO
+
+WEB = Path(__file__).resolve().parent / 'web'
+HEX = re.compile(r'#[0-9a-fA-F]{6}\Z')
+LANG = re.compile(r'[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?\Z')
+ASSET = re.compile(r'(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg|mp4)\Z')
+
+def external(value):
+    if not value or any(c.isspace() or ord(c) < 32 for c in value) or '\\' in value:
+        return ''
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme in {'http', 'https'} and parsed.hostname and not parsed.username and not parsed.password:
+            return value
+    except ValueError:
+        pass
+    return ''
+
+def link(value):
+    if re.fullmatch(r'#[a-zA-Z0-9_-]+', value):
+        return value
+    return external(value)
+
+def pairs(value):
+    return [tuple(row.split('|', 1)) for row in value.splitlines() if '|' in row]
+
+def asset_path(name, directory):
+    if not ASSET.fullmatch(name):
+        return None
+    for root in (directory, WEB / 'assets'):
+        path = root / name
+        if path.is_file():
+            return path
+    return None
+
+def render(project, directory, preview=False):
+    assets = set()
+    sections = []
+    anchor = False
+    top_anchor = False
+    available_anchors = {'#top'} if any(b['kind'] == 'hero' for b in project['blocks']) else set()
+    if any(b['kind'] == 'text' for b in project['blocks']):
+        available_anchors.add('#about')
+
+    def page_link(value):
+        if value.startswith('#') and value not in available_anchors:
+            return ''
+        return link(value)
+    for b in project['blocks']:
+        kind = b['kind']
+        title, body = escape(b['title']), escape(b['body'])
+        path = asset_path(b['image'], directory)
+        media = ''
+        if path:
+            assets.add(path)
+            source = ('/assets/' if preview else 'assets/') + path.name
+            if path.suffix == '.mp4':
+                media = f'<video controls preload="none" src="{source}"></video>'
+            else:
+                loading = 'eager' if kind == 'hero' else 'lazy'
+                media = f'<img src="{source}" alt="{escape(b["alt"] or b["title"])}" loading="{loading}">'
+        href = page_link(b['url'])
+        button = f'<a class="cta" href="{escape(href)}">{escape(b["button"])}</a>' if href and b['button'] else ''
+        prefix = f'<section class="{kind} wrap"'
+        if kind == 'text' and not anchor:
+            prefix += ' id="about"'
+            anchor = True
+        heading = f'<h2>{title}</h2>' if title else ''
+        paragraph = f'<p>{body}</p>' if body else ''
+        terms = [(escape(a), escape(v)) for a, v in pairs(b['body'])]
+        if kind == 'header':
+            nav = ''.join(f'<a href="{href}">{label}</a>' for href, label in
+                          (('#top', 'Главная'), ('#about', 'Обзор')) if href in available_anchors)
+            sections.append(f'<header><div class="wrap"><strong>{title}</strong><nav>{nav}</nav>{button}</div></header>')
+        elif kind == 'hero':
+            hero_id = '' if top_anchor else ' id="top"'
+            top_anchor = True
+            sections.append(f'<section class="hero"{hero_id}>{media}<div class="wrap"><h1>{title}</h1>{paragraph}{button}</div></section>')
+        elif kind == 'features':
+            cards = ''.join(f'<article><span aria-hidden="true">◇</span><h3>{a}</h3><p>{v}</p></article>' for a,v in terms)
+            sections.append(f'{prefix}>{heading}<div class="cards">{cards}</div></section>')
+        elif kind == 'facts':
+            rows = ''.join(f'<tr><th scope="row">{a}</th><td>{v}</td></tr>' for a,v in terms)
+            sections.append(f'{prefix}>{heading}<table>{rows}</table></section>')
+        elif kind == 'faq':
+            rows = ''.join(f'<details><summary>{a}</summary><p>{v}</p></details>' for a,v in terms)
+            sections.append(f'{prefix}>{heading}{rows}</section>')
+        elif kind == 'steps':
+            rows = ''.join(f'<li>{escape(v)}</li>' for v in b['body'].splitlines() if v.strip())
+            sections.append(f'{prefix}>{heading}<ol>{rows}</ol></section>')
+        elif kind == 'links':
+            links = ''.join(f'<li><a href="{escape(url)}">{escape(label)}</a></li>'
+                            for label, value in pairs(b['body']) if (url := page_link(value)))
+            sections.append(f'{prefix}>{heading}<ul>{links}</ul>{button}</section>')
+        elif kind == 'footer':
+            sections.append(f'<footer><div class="wrap"><strong>{title}</strong>{paragraph}{button}</div></footer>')
+        elif kind == 'divider':
+            sections.append('<hr class="wrap">')
+        elif kind in {'image', 'video'}:
+            if media or body:
+                sections.append(f'{prefix}>{heading}{media}{paragraph}{button}</section>')
+        else:
+            sections.append(f'{prefix}>{heading}{media}{paragraph}{button}</section>')
+    base = canonical(project)
+    canonical_tag = f'<link rel="canonical" href="{escape(base)}">' if base else ''
+    robots = '<meta name="robots" content="noindex">' if preview or not base else ''
+    css_path = '/site.css' if preview else 'site.css'
+    motion = ' motion' if project['motion'] else ''
+    html = f"""<!doctype html>
+<html lang="{escape(project['lang'])}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{escape(project['title'])}</title>
+<meta name="description" content="{escape(project['description'])}">
+<meta property="og:title" content="{escape(project['title'])}">
+<meta property="og:description" content="{escape(project['description'])}">
+{robots}{canonical_tag}<link rel="stylesheet" href="{css_path}">
+<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}</style>
+</head><body class="site{motion}">{''.join(sections)}</body></html>"""
+    return html, assets
+
+def canonical(project):
+    value = external(project['base'])
+    if not value:
+        return ''
+    parsed = urlsplit(value)
+    if parsed.path not in ('', '/') or parsed.query or parsed.fragment:
+        return ''
+    return value.rstrip('/') + '/'
+
+def audit(project, directory):
+    return [
+        ('SEO-заголовок (рекомендуется 1–60 символов)', 0 < len(project['title'].strip()) <= 60),
+        ('Описание (рекомендуется 1–160 символов)', 0 < len(project['description'].strip()) <= 160),
+        ('Один непустой H1', len([b for b in project['blocks'] if b['kind'] == 'hero']) == 1 and
+         any(b['kind'] == 'hero' and b['title'].strip() for b in project['blocks'])),
+        ('Canonical и sitemap: указан адрес сайта', bool(canonical(project))),
+        ('Все указанные медиа доступны', all(not b['image'] or asset_path(b['image'], directory)
+                                               for b in project['blocks'])),
+        ('Заполнен alt у изображений', all(not b['image'] or b['image'].endswith('.mp4') or b['alt'].strip()
+                                            for b in project['blocks'])),
+        ('Язык документа указан', bool(LANG.fullmatch(project['lang']))),
+    ]
+
+def export(project, directory):
+    html, assets = render(project, directory)
+    result = BytesIO()
+    with ZipFile(result, 'w', ZIP_DEFLATED) as archive:
+        archive.writestr('index.html', html)
+        archive.write(WEB / 'site.css', 'site.css')
+        base = canonical(project)
+        if base:
+            archive.writestr('robots.txt', f'User-agent: *\nAllow: /\nSitemap: {base}sitemap.xml\n')
+            archive.writestr('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n'
+                             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                             f'<url><loc>{escape(base)}</loc></url></urlset>')
+        else:
+            archive.writestr('robots.txt', 'User-agent: *\nDisallow: /\n')
+        for path in sorted(assets):
+            archive.write(path, 'assets/' + path.name)
+    return result.getvalue()

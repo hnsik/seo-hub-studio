@@ -1,0 +1,84 @@
+from hashlib import sha256
+from io import BytesIO
+import json
+import os
+from uuid import uuid4
+from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
+
+from render import asset_path
+from storage import clean
+
+LIMIT = 45 * 1024 * 1024
+MEDIA_LIMIT = 15 * 1024 * 1024
+
+def make_backup(project, directory):
+    result = BytesIO()
+    total = 0
+    with ZipFile(result, 'w', ZIP_DEFLATED) as archive:
+        archive.writestr('project.json', json.dumps({'format': 1, 'project': clean(project)}, ensure_ascii=False))
+        for name in sorted({b['image'] for b in project['blocks']} - {''}):
+            path = asset_path(name, directory)
+            if not path:
+                raise ValueError(f'Файл проекта отсутствует: {name}.')
+            if len(name.split('.')[0]) != 64:
+                continue
+            total += path.stat().st_size
+            if total > LIMIT - 2 * 1024 * 1024:
+                raise ValueError('Размер медиа превышает предел резервной копии.')
+            archive.write(path, 'assets/' + name)
+    return result.getvalue()
+
+def restore_backup(raw, store):
+    media = {}
+    try:
+        with ZipFile(BytesIO(raw)) as archive:
+            entries = archive.infolist()
+            names = [entry.filename for entry in entries]
+            if len(entries) > 101 or len(names) != len(set(names)) or sum(e.file_size for e in entries) > LIMIT:
+                raise ValueError('В архиве слишком много данных или повторяются имена файлов.')
+            if 'project.json' not in names or archive.getinfo('project.json').file_size > 2 * 1024 * 1024:
+                raise ValueError('В архиве отсутствует корректный project.json.')
+            data = json.loads(archive.read('project.json'))
+            if not isinstance(data, dict) or data.get('format') != 1:
+                raise ValueError('Версия резервной копии не поддерживается.')
+            project = clean(data.get('project'))
+            assets = {b['image'] for b in project['blocks'] if b['image']}
+            custom = {name for name in assets if len(name.split('.')[0]) == 64}
+            if set(names) != {'project.json'} | {'assets/' + name for name in custom}:
+                raise ValueError('Архив содержит неожиданные файлы или в нём отсутствуют медиа.')
+            for name in custom:
+                entry = archive.getinfo('assets/' + name)
+                if entry.file_size > MEDIA_LIMIT:
+                    raise ValueError('Слишком большой медиафайл.')
+                payload = archive.read(entry)
+                if sha256(payload).hexdigest() + '.' + media_type(payload) != name:
+                    raise ValueError('Повреждённый или неподдерживаемый медиафайл.')
+                media[name] = payload
+    except (BadZipFile, UnicodeDecodeError, RuntimeError, NotImplementedError) as exc:
+        raise ValueError('Невозможно прочитать ZIP резервной копии.') from exc
+    for name, payload in media.items():
+        write_asset(store.assets, name, payload)
+    project['name'] = project['name'][:120] + ' — восстановлен'
+    project['base'] = ''
+    return store.create(project)
+
+def media_type(raw):
+    for prefix, suffix in [(b'\x89PNG\r\n\x1a\n', 'png'), (b'\xff\xd8\xff', 'jpg')]:
+        if raw.startswith(prefix):
+            return suffix
+    if raw[:4] == b'RIFF' and raw[8:12] == b'WEBP':
+        return 'webp'
+    if raw[4:8] == b'ftyp' and raw[8:12] in {b'isom', b'mp41', b'mp42', b'avc1', b'iso2'}:
+        return 'mp4'
+    raise ValueError('Поддерживаются PNG, JPEG, WebP и MP4 до 15 МБ.')
+
+def write_asset(directory, name, raw):
+    target = directory / name
+    if target.is_file():
+        return
+    temp = directory / uuid4().hex
+    try:
+        temp.write_bytes(raw)
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)

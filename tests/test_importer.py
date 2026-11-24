@@ -1,0 +1,35 @@
+import unittest
+from unittest.mock import patch
+
+from importer import from_html, import_url, resolve_public
+from storage import clean
+
+class ImportTests(unittest.TestCase):
+    def test_editable_structure_and_seo(self):
+        html = """<!doctype html><html lang="en"><head><title>My site</title>
+        <meta name="description" content="Original description"><meta name="theme-color" content="#123ABC">
+        </head><body><script>hidden()</script><h1>My page</h1>
+        <h2>Section</h2><p>A <b>bold</b> paragraph.</p><iframe><p>Embedded</p></iframe></body></html>"""
+        page = clean(from_html(html, 'https://example.org/path'))
+        self.assertEqual(page['title'], 'My site')
+        self.assertEqual(page['lang'], 'en')
+        self.assertEqual(page['base'], '')
+        self.assertEqual(page['accent'], '#123ABC')
+        self.assertEqual([(b['kind'], b['title']) for b in page['blocks']],
+                         [('header', 'My page'), ('hero', 'My page'), ('text', 'Section'), ('links', 'Источник')])
+        self.assertEqual(page['blocks'][2]['body'], 'A bold paragraph.')
+
+    def test_reject_local_and_nonstandard_ports(self):
+        for address in ('http://127.0.0.1/', 'http://[::1]/', 'https://example.org:8443/',
+                        'ftp://example.org/', 'http://192.168.1.20/'):
+            with self.subTest(address=address), self.assertRaises(ValueError):
+                import_url(address)
+
+    def test_mixed_dns_result_rejected(self):
+        with patch('importer.socket.getaddrinfo', return_value=[
+            (2, 1, 6, '', ('1.1.1.1', 443)), (2, 1, 6, '', ('10.0.0.1', 443)),
+        ]), self.assertRaises(ValueError):
+            resolve_public('example.org', 443)
+
+if __name__ == '__main__':
+    unittest.main()

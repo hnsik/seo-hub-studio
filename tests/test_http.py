@@ -1,0 +1,74 @@
+from http.client import HTTPConnection
+from io import BytesIO
+from tempfile import TemporaryDirectory
+from threading import Thread
+from zipfile import ZipFile
+import json
+import unittest
+
+from app import make_server
+
+class HttpTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.server = make_server(directory.name)
+        self.addCleanup(self.server.server_close)
+        worker = Thread(target=self.server.serve_forever, daemon=True)
+        worker.start()
+        self.addCleanup(worker.join, 5)
+        self.addCleanup(self.server.shutdown)
+        self.host = f'127.0.0.1:{self.server.server_port}'
+        self.origin = 'http://' + self.host
+
+    def request(self, path, data=None, origin=None):
+        headers = {'Host': self.host}
+        if data is not None:
+            headers.update({'Origin': origin or self.origin, 'X-Studio': '1'})
+            if isinstance(data, dict):
+                data = json.dumps(data).encode()
+        with_connection = HTTPConnection(self.host, timeout=5)
+        try:
+            with_connection.request('POST' if data is not None else 'GET', path, body=data, headers=headers)
+            response = with_connection.getresponse()
+            payload = response.read()
+            if 'application/json' in response.getheader('Content-Type', ''):
+                payload = json.loads(payload)
+            return response.status, payload
+        finally:
+            with_connection.close()
+
+    def test_edit_duplicate_export_backup_restore(self):
+        status, catalog = self.request('/api/library')
+        self.assertEqual(status, 200)
+        self.assertEqual(len(catalog['templates']), 11)
+        original = catalog['projects'][0]
+        status, project = self.request('/api/duplicate', {'id': original['id']})
+        self.assertEqual(status, 200)
+        self.assertNotEqual(project['id'], original['id'])
+        project['blocks'][1]['title'] = 'Новый заголовок'
+        project['base'] = 'https://example.com'
+        status, saved = self.request('/api/save', project)
+        self.assertEqual(status, 200)
+        self.assertEqual(saved['revision'], 2)
+        status, preview = self.request('/preview/' + saved['id'])
+        self.assertEqual(status, 200)
+        self.assertIn('Новый заголовок', preview.decode())
+        status, payload = self.request('/api/export', saved)
+        self.assertEqual(status, 200)
+        with ZipFile(BytesIO(payload)) as site:
+            self.assertIn('sitemap.xml', site.namelist())
+        status, payload = self.request('/api/backup', saved)
+        self.assertEqual(status, 200)
+        status, restored = self.request('/api/restore-backup', payload)
+        self.assertEqual(status, 200)
+        self.assertNotEqual(restored['id'], saved['id'])
+        self.assertEqual(restored['blocks'], saved['blocks'])
+        self.assertEqual(restored['base'], '')
+
+    def test_untrusted_origin_and_non_zip(self):
+        self.assertEqual(self.request('/api/new', {'index': 0}, 'https://outside.test')[0], 403)
+        self.assertEqual(self.request('/api/restore-backup', b'plain text')[0], 400)
+
+if __name__ == '__main__':
+    unittest.main()

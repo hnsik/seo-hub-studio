@@ -1,0 +1,133 @@
+from contextlib import contextmanager, closing
+from datetime import datetime, UTC
+from pathlib import Path
+import json
+import re
+import sqlite3
+from uuid import uuid4
+
+from presets import TYPES, presets
+from render import ASSET, HEX, LANG
+
+def clean(data):
+    if not isinstance(data, dict):
+        raise ValueError('Некорректный проект.')
+
+    def field(obj, key, limit):
+        value = obj.get(key, '')
+        if not isinstance(value, str) or len(value) > limit:
+            raise ValueError(f'Некорректное поле: {key}.')
+        return value
+
+    result = {key: field(data, key, limit) for key, limit in
+              [('name', 140), ('title', 240), ('description', 700), ('lang', 24),
+               ('base', 400), ('background', 7), ('accent', 7)]}
+    if not result['name'].strip() or not LANG.fullmatch(result['lang']):
+        raise ValueError('Укажите название проекта и корректный код языка.')
+    if not all(HEX.fullmatch(result[k]) for k in ('background', 'accent')):
+        raise ValueError('Цвет должен быть в формате #RRGGBB.')
+    result['motion'] = data.get('motion') is True
+    result['blocks'] = []
+    blocks = data.get('blocks')
+    if not isinstance(blocks, list) or len(blocks) > 100:
+        raise ValueError('Допустимо до 100 блоков на странице.')
+    seen = set()
+    for raw in blocks:
+        if not isinstance(raw, dict):
+            raise ValueError('Некорректный блок.')
+        row = {key: field(raw, key, limit) for key, limit in
+               [('id', 32), ('kind', 20), ('title', 240), ('body', 12000),
+                ('image', 80), ('alt', 240), ('button', 100), ('url', 2000)]}
+        if row['kind'] not in TYPES or not re.fullmatch(r'[a-f0-9]{32}', row['id']) or row['id'] in seen:
+            raise ValueError('Некорректный тип или идентификатор блока.')
+        if row['image'] and not ASSET.fullmatch(row['image']):
+            raise ValueError('Некорректное имя медиафайла.')
+        seen.add(row['id'])
+        result['blocks'].append(row)
+    return result
+
+class Conflict(ValueError):
+    pass
+
+class Store:
+    def __init__(self, root):
+        self.root = Path(root)
+        self.assets = self.root / 'assets'
+        self.assets.mkdir(parents=True, exist_ok=True)
+        self.database = self.root / 'studio.sqlite3'
+        with self.connect() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, body TEXT NOT NULL,
+                    updated TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 1
+                );
+                CREATE TABLE IF NOT EXISTS history (
+                    project TEXT NOT NULL, revision INTEGER NOT NULL, body TEXT NOT NULL,
+                    updated TEXT NOT NULL, PRIMARY KEY(project, revision)
+                );
+                CREATE TABLE IF NOT EXISTS initialized (flag INTEGER PRIMARY KEY);
+            """)
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute('SELECT 1 FROM initialized').fetchone():
+                for project in presets()[:3]:
+                    self.insert(db, project)
+                db.execute('INSERT INTO initialized VALUES (1)')
+
+    @contextmanager
+    def connect(self):
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.row_factory = sqlite3.Row
+            yield db
+
+    @staticmethod
+    def insert(db, project):
+        project = clean(project)
+        ident = uuid4().hex
+        db.execute('INSERT INTO projects VALUES (?,?,?,?,1)',
+                   (ident, project['name'], json.dumps(project), datetime.now(UTC).isoformat()))
+        return ident
+
+    def list(self):
+        with self.connect() as db:
+            return [dict(row) for row in db.execute('SELECT id,name,updated,revision FROM projects ORDER BY updated DESC')]
+
+    def get(self, ident):
+        with self.connect() as db:
+            row = db.execute('SELECT body,revision FROM projects WHERE id=?', (ident,)).fetchone()
+        if not row:
+            raise KeyError('Проект не найден.')
+        return dict(id=ident, revision=row['revision'], **json.loads(row['body']))
+
+    def create(self, project):
+        with self.connect() as db:
+            ident = self.insert(db, project)
+        return self.get(ident)
+
+    def save(self, ident, data, expected):
+        project = clean(data)
+        body = json.dumps(project)
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM projects WHERE id=?', (ident,)).fetchone()
+            if not row:
+                raise KeyError('Проект не найден.')
+            if row['revision'] != expected:
+                raise Conflict('Проект изменён в другом окне. Скопируйте несохранённый текст и откройте проект заново.')
+            if row['body'] != body:
+                db.execute('INSERT INTO history VALUES (?,?,?,?)',
+                           (ident, row['revision'], row['body'], row['updated']))
+                db.execute('UPDATE projects SET name=?,body=?,updated=?,revision=revision+1 WHERE id=?',
+                           (project['name'], body, datetime.now(UTC).isoformat(), ident))
+                db.execute('DELETE FROM history WHERE project=? AND revision<=?', (ident, expected - 50))
+        return dict(id=ident, revision=expected + (row['body'] != body), **project)
+
+    def history(self, ident):
+        with self.connect() as db:
+            return [dict(row) for row in db.execute('SELECT revision,updated FROM history WHERE project=? ORDER BY revision DESC', (ident,))]
+
+    def restore(self, ident, revision, expected):
+        with self.connect() as db:
+            row = db.execute('SELECT body FROM history WHERE project=? AND revision=?', (ident, revision)).fetchone()
+        if not row:
+            raise KeyError('Версия не найдена.')
+        return self.save(ident, json.loads(row['body']), expected)

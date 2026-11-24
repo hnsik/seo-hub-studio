@@ -1,0 +1,71 @@
+from pathlib import Path
+import os
+from tempfile import TemporaryDirectory
+from threading import Thread
+from zipfile import ZipFile
+import unittest
+
+from playwright.sync_api import sync_playwright, expect
+
+from app import make_server
+
+class BrowserTests(unittest.TestCase):
+    def test_editor_and_mobile_export(self):
+        with TemporaryDirectory() as directory, make_server(directory) as server, sync_playwright() as tools:
+            worker = Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            origin = f'http://127.0.0.1:{server.server_port}'
+            page.goto(origin, wait_until='networkidle')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            expect(page.locator('#templates option')).to_have_count(11)
+            page.get_by_role('button', name='Дублировать').click()
+            expect(page.locator('#name')).to_have_text('Aviamasters — копия')
+            page.get_by_label('Заголовок блока').fill('Мой новый обзор')
+            expect(page.frame_locator('#preview').locator('h1')).to_have_text('Мой новый обзор')
+            page.get_by_role('button', name='Смартфон', exact=True).click()
+            self.assertEqual(page.locator('#preview').evaluate('(el) => el.offsetWidth'), 390)
+            page.get_by_role('button', name='Дизайн', exact=True).click()
+            page.get_by_label('Анимация баннера').uncheck()
+            expect(page.frame_locator('#preview').locator('body')).not_to_have_class('site motion')
+            page.get_by_role('button', name='SEO', exact=True).click()
+            page.get_by_label('Публичный адрес').fill('https://example.org')
+            page.get_by_role('button', name='Сохранить', exact=True).click()
+            expect(page.locator('#status')).to_have_text('✓ Сохранено')
+            page.get_by_role('button', name='Проверить', exact=True).click()
+            expect(page.get_by_role('dialog')).to_contain_text('✓ Canonical и sitemap')
+            page.get_by_role('button', name='Закрыть').click()
+            with page.expect_download() as info:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(info.value.path()) as site:
+                self.assertIn('sitemap.xml', site.namelist())
+                self.assertIn('Мой новый обзор', site.read('index.html').decode())
+            with page.expect_download() as info:
+                page.get_by_role('button', name='Резервная копия').click()
+            page.locator('#backup-file').set_input_files({'name':'test.zip','mimeType':'application/zip',
+                                                          'buffer':Path(info.value.path()).read_bytes()})
+            expect(page.locator('#name')).to_have_text('Aviamasters — копия — восстановлен')
+            expect(page.frame_locator('#preview').locator('h1')).to_have_text('Мой новый обзор')
+            projects = page.request.get(origin + '/api/library').json()['projects']
+            for name in ('Crash Miner', 'Aviamasters', 'Falling Pickaxe'):
+                project = next(p for p in projects if p['name'] == name)
+                landing = browser.new_page()
+                landing.goto(origin + '/preview/' + project['id'])
+                expect(landing.locator('h1')).to_have_text(name)
+                self.assertGreater(landing.locator('.hero img').evaluate('(el) => el.naturalWidth'), 0)
+                for width in (320, 360, 375, 390, 414, 430, 768, 1366):
+                    landing.set_viewport_size({'width': width, 'height': 820})
+                    self.assertLessEqual(landing.evaluate('document.documentElement.scrollWidth'), width, (name, width))
+                landing.locator('summary').first.click()
+                self.assertTrue(landing.locator('details').first.evaluate('el => el.open'))
+                landing.close()
+            self.assertEqual(errors, [])
+            browser.close()
+            server.shutdown()
+            worker.join(timeout=5)
+
+if __name__ == '__main__':
+    unittest.main()

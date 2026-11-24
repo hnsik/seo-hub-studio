@@ -1,0 +1,169 @@
+"""Import a public HTML document as editable blocks."""
+from html.parser import HTMLParser
+from http.client import HTTPConnection, HTTPSConnection, HTTPException
+from ipaddress import ip_address
+import re
+import socket
+import ssl
+from time import monotonic
+from urllib.parse import quote, urljoin, urlsplit
+
+from presets import block, project
+from render import HEX, LANG, external
+
+MAX_BYTES = 1_500_000
+SKIP = {'script', 'style', 'template', 'noscript', 'svg', 'iframe', 'head'}
+BLOCKS = {'h1', 'h2', 'h3', 'h4', 'p', 'li', 'blockquote', 'summary'}
+
+def resolve_public(host, port):
+    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    for family, _, _, _, endpoint in addresses:
+        address = ip_address(endpoint[0].split('%')[0])
+        if not address.is_global or address.is_multicast or address.is_reserved:
+            raise ValueError('Импорт поддерживает только публичные адреса.')
+    return addresses[0][4][0]
+
+def fetch_html(url):
+    deadline = monotonic() + 20
+    for _ in range(5):
+        parts = urlsplit(url)
+        port = parts.port or (443 if parts.scheme == 'https' else 80)
+        if not external(url) or port != (443 if parts.scheme == 'https' else 80):
+            raise ValueError('Введите публичный HTTP(S)-адрес со стандартным портом.')
+        host = parts.hostname.encode('idna').decode('ascii')
+        try:
+            endpoint = resolve_public(host, port)
+            timeout = min(5, deadline - monotonic())
+            if timeout <= 0:
+                raise TimeoutError
+            connection = (HTTPSConnection(host, port, timeout=timeout, context=ssl.create_default_context())
+                          if parts.scheme == 'https' else HTTPConnection(host, port, timeout=timeout))
+            # Retain the hostname for TLS verification while connecting to the validated IP.
+            connection._create_connection = lambda _address, wait, source=None: socket.create_connection(
+                (endpoint, port), wait, source)
+            try:
+                path = quote(parts.path or '/', safe="/:@%+;,=-._~!()*'")
+                if parts.query:
+                    path += '?' + quote(parts.query, safe="/?:@%+;,=&-._~!()*'")
+                connection.request('GET', path, headers={'Accept': 'text/html,application/xhtml+xml',
+                                                         'User-Agent': 'SEOHubStudio/1'})
+                response = connection.getresponse()
+                if response.status in {301, 302, 303, 307, 308}:
+                    location = response.getheader('Location')
+                    if not location:
+                        raise ValueError('Сайт прислал перенаправление без адреса.')
+                    url = urljoin(url, location)
+                    continue
+                if response.status != 200:
+                    raise ValueError(f'Сайт ответил HTTP {response.status}.')
+                content_type = response.getheader('Content-Type', '')
+                if content_type.split(';', 1)[0].strip().lower() not in {'text/html', 'application/xhtml+xml'}:
+                    raise ValueError('Адрес должен открывать HTML-страницу.')
+                payload = bytearray()
+                while True:
+                    if monotonic() >= deadline:
+                        raise TimeoutError
+                    chunk = response.read1(32768)
+                    if not chunk:
+                        break
+                    payload.extend(chunk)
+                    if len(payload) > MAX_BYTES:
+                        raise ValueError('Размер HTML превышает 1,5 МБ.')
+                encoding = response.headers.get_content_charset() or 'utf-8'
+                try:
+                    return payload.decode(encoding, errors='replace'), url
+                except (LookupError, UnicodeError):
+                    return payload.decode('utf-8', errors='replace'), url
+            finally:
+                connection.close()
+        except (OSError, HTTPException, UnicodeError) as exc:
+            raise ValueError('Не удалось загрузить страницу. Проверьте адрес и подключение.') from exc
+    raise ValueError('Слишком много перенаправлений.')
+
+class Document(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.lang = 'ru'
+        self.title = ''
+        self.description = ''
+        self.accent = '#8b5cf6'
+        self.in_title = False
+        self.hidden = []
+        self.current = None
+        self.content = []
+        self.rows = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == 'html' and LANG.fullmatch(attrs.get('lang') or ''):
+            self.lang = attrs['lang']
+        if tag == 'meta':
+            name, content = (attrs.get('name') or '').lower(), attrs.get('content') or ''
+            if name == 'description':
+                self.description = content[:700]
+            elif name == 'theme-color' and HEX.fullmatch(content):
+                self.accent = content
+        if tag == 'title':
+            self.in_title = True
+        if tag in SKIP:
+            self.hidden.append(tag)
+        if not self.hidden and tag in BLOCKS:
+            self.finish()
+            self.current = tag
+
+    def handle_endtag(self, tag):
+        if tag == 'title':
+            self.in_title = False
+        if self.hidden and self.hidden[-1] == tag:
+            self.hidden.pop()
+        if self.current == tag:
+            self.finish()
+
+    def handle_data(self, data):
+        if self.in_title and len(self.title) < 240:
+            self.title += data[:240]
+        if self.current and not self.hidden:
+            self.content.append(data)
+
+    def finish(self):
+        value = re.sub(r'\s+', ' ', ''.join(self.content)).strip()
+        if self.current and value:
+            self.rows.append((self.current, value[:6000]))
+        self.current = None
+        self.content.clear()
+
+def from_html(html, source):
+    doc = Document()
+    doc.feed(html)
+    doc.close()
+    doc.finish()
+    if not doc.rows:
+        raise ValueError('В HTML не найден видимый текст для импорта.')
+    first_h1 = next((i for i, row in enumerate(doc.rows) if row[0] == 'h1'), None)
+    headline = (doc.rows[first_h1][1] if first_h1 is not None else doc.title.strip())[:240]
+    headline = headline or urlsplit(source).hostname or 'Импорт'
+    title = doc.title.strip()[:240] or headline
+    blocks = [block('header', headline), block('hero', headline, doc.description)]
+    heading, paragraphs = '', []
+    for index, (tag, value) in enumerate(doc.rows):
+        if index == first_h1:
+            continue
+        if tag.startswith('h'):
+            if heading or paragraphs:
+                blocks.append(block('text', heading, '\n\n'.join(paragraphs)[:12000]))
+            heading, paragraphs = value[:240], []
+        else:
+            paragraphs.append(value)
+        if len(blocks) >= 95:
+            break
+    if heading or paragraphs:
+        blocks.append(block('text', heading, '\n\n'.join(paragraphs)[:12000]))
+    blocks.append(block('links', 'Источник', button='Открыть исходную страницу', url=source))
+    data = project(headline[:140], doc.description, '#101827', doc.accent, blocks)
+    return dict(data, title=title, lang=doc.lang, motion=False)
+
+def import_url(url):
+    if not isinstance(url, str) or len(url) > 2000:
+        raise ValueError('Введите корректный адрес страницы.')
+    html, source = fetch_html(url.strip())
+    return from_html(html, source)

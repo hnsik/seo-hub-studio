@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SEO Hub Studio</title><link rel="stylesheet" href="/editor.css"><script defer src="/editor.js"></script></head>
+<body>
+<header class="appbar"><a class="brand" href="/" aria-label="SEO Hub Studio"><span>◈</span> SEO Hub Studio</a><div class="app-actions"><button id="history">История</button><button id="backup">Резервная копия</button><button id="duplicate">Дублировать</button><button id="export" class="primary">Экспорт ZIP</button></div></header>
+<div class="workspace">
+<aside class="library"><h2>Рабочая область</h2><label class="search">Поиск проектов<input id="search" type="search" placeholder="Название"></label><nav id="projects" aria-label="Проекты"></nav><label>Шаблоны<select id="templates"></select></label><button id="new">Создать из шаблона</button><button id="import">Импорт по URL</button><button id="restore-backup">Восстановить из ZIP</button><input hidden type="file" id="backup-file" accept=".zip"></aside>
+<main>
+<div class="heading"><div><p class="eyebrow">Визуальный редактор</p><h1 id="name">SEO Hub Studio</h1></div><div class="save-bar"><span id="status" role="status"></span><button id="save">Сохранить</button></div></div>
+<div class="toolbar"><div class="segments"><button data-size="0" aria-pressed="true">Десктоп</button><button data-size="768" aria-pressed="false">Планшет</button><button data-size="390" aria-pressed="false">Смартфон</button></div><a id="preview-link" target="_blank" rel="noopener">Открыть предпросмотр ↗</a></div>
+<div class="editor">
+<section class="structure"><div class="pane-title"><h2>Блоки сайта</h2></div><ol id="blocks"></ol><div class="add"><select id="types" aria-label="Тип блока"></select><button id="add">＋ Добавить</button></div></section>
+<div class="canvas"><iframe id="preview" title="Предпросмотр сайта" sandbox="allow-same-origin"></iframe></div>
+<aside class="inspector"><div class="segments tabs" role="group" aria-label="Панель настроек"><button data-tab="content" aria-pressed="true">Контент</button><button data-tab="design" aria-pressed="false">Дизайн</button><button data-tab="seo" aria-pressed="false">SEO</button></div><div id="fields"></div></aside>
+</div>
+<section class="audit"><div><h2>SEO-аудит</h2><p>Проверка метаданных и структуры текущей страницы</p></div><button id="audit">Проверить</button></section>
+</main>
+</div>
+<dialog id="dialog"><div class="dialog-title"><h2 id="dialog-title"></h2><button id="close" aria-label="Закрыть">✕</button></div><div id="dialog-body"></div></dialog>
+</body></html>

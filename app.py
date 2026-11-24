@@ -1,0 +1,166 @@
+from argparse import ArgumentParser
+from hashlib import sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import threading
+from urllib.parse import urlsplit
+import webbrowser
+
+from backup import LIMIT, MEDIA_LIMIT, make_backup, media_type, restore_backup, write_asset
+from importer import import_url
+from presets import TYPES, block, default_body, presets
+from render import WEB, asset_path, audit, export, render
+from storage import Conflict, Store, clean
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, payload, content_type, status=200, download=None, preview=False):
+        self.send_response(status)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(payload)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Content-Security-Policy',
+                         "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
+                         if preview else
+                         "default-src 'self'; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        if download:
+            self.send_header('Content-Disposition', f'attachment; filename="{download}"')
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def json(self, data, status=200):
+        self.reply(json.dumps(data, ensure_ascii=False).encode(), 'application/json', status)
+
+    def read(self, limit):
+        size = int(self.headers.get('Content-Length', '0'))
+        if size < 1 or size > limit:
+            raise ValueError('Недопустимый размер запроса.')
+        self.connection.settimeout(12)
+        data = self.rfile.read(size)
+        if len(data) != size:
+            raise ValueError('Запрос получен не полностью.')
+        return data
+
+    def file(self, path):
+        if not path or not path.is_file():
+            raise KeyError('Файл не найден.')
+        self.reply(path.read_bytes(), mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
+
+    def do_GET(self):
+        self.dispatch(False)
+
+    def do_POST(self):
+        self.dispatch(True)
+
+    def dispatch(self, write):
+        host = f'127.0.0.1:{self.server.server_port}'
+        if self.headers.get('Host') != host:
+            self.json({'error': 'Недопустимый адрес.'}, 403)
+            return
+        origin = 'http://' + host
+        if write and (self.headers.get('Origin') != origin or self.headers.get('X-Studio') != '1'):
+            self.json({'error': 'Запрос отклонён.'}, 403)
+            return
+        try:
+            self.route(urlsplit(self.path).path, write)
+        except Conflict as exc:
+            self.json({'error': str(exc)}, 409)
+        except KeyError as exc:
+            self.json({'error': exc.args[0]}, 404)
+        except (ValueError, TypeError, TimeoutError) as exc:
+            self.json({'error': str(exc)}, 400)
+        except OSError:
+            self.json({'error': 'Ошибка доступа к локальному файлу.'}, 500)
+
+    def route(self, path, write):
+        store = self.server.store
+        directory = store.assets
+        catalog = self.server.catalog
+        if not write:
+            if path in {'/', '/editor.css', '/editor.js', '/site.css'}:
+                return self.file(WEB / ('index.html' if path == '/' else path[1:]))
+            if path.startswith('/assets/'):
+                return self.file(asset_path(path.removeprefix('/assets/'), directory))
+            if path == '/api/library':
+                return self.json(dict(projects=store.list(), templates=[p['name'] for p in catalog], types=TYPES))
+            if path.startswith('/preview/'):
+                ident = path.removeprefix('/preview/')
+                html, _ = render(store.get(ident), directory, preview=True)
+                return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)
+            if path.startswith('/api/project/'):
+                ident = path.removeprefix('/api/project/')
+                return self.json(store.get(ident))
+            if path.startswith('/api/history/'):
+                return self.json(store.history(path.removeprefix('/api/history/')))
+            raise KeyError('Страница не найдена.')
+        if path == '/api/restore-backup':
+            return self.json(restore_backup(self.read(LIMIT), store))
+        if path == '/api/media':
+            raw = self.read(MEDIA_LIMIT)
+            name = f'{sha256(raw).hexdigest()}.{media_type(raw)}'
+            write_asset(directory, name, raw)
+            return self.json({'name': name})
+        data = json.loads(self.read(2 * 1024 * 1024))
+        if not isinstance(data, dict):
+            raise ValueError('Некорректный запрос.')
+        if path == '/api/new':
+            index = data.get('index')
+            if type(index) is not int or not 0 <= index < len(catalog):
+                raise ValueError('Шаблон не найден.')
+            return self.json(store.create(catalog[index]))
+        if path == '/api/block':
+            kind = data.get('kind')
+            if kind not in TYPES:
+                raise ValueError('Тип блока не найден.')
+            return self.json(dict(block(kind, TYPES[kind], default_body(kind)), alt=''))
+        if path == '/api/import-url':
+            return self.json(store.create(import_url(data.get('url'))))
+        if path == '/api/duplicate':
+            project = store.get(data.get('id'))
+            project['name'] = project['name'][:130] + ' — копия'
+            project['base'] = ''
+            return self.json(store.create(project))
+        if path == '/api/save':
+            return self.json(store.save(data.get('id'), data, data.get('revision')))
+        if path == '/api/restore':
+            return self.json(store.restore(data.get('id'), data.get('version'), data.get('revision')))
+        if path == '/api/backup':
+            return self.reply(make_backup(data, directory), 'application/zip', download='project-backup.zip')
+        if path == '/api/audit':
+            return self.json(audit(clean(data), directory))
+        if path == '/api/export':
+            return self.reply(export(clean(data), directory), 'application/zip', download='site.zip')
+        raise KeyError('Действие не найдено.')
+
+def make_server(root, port=0):
+    server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    server.store = Store(root)
+    server.catalog = presets()
+    return server
+
+def main():
+    default = Path(os.environ.get('LOCALAPPDATA', Path.home() / '.local' / 'share')) / 'SEOHubStudio'
+    parser = ArgumentParser(description='SEO Hub Studio')
+    parser.add_argument('--data', type=Path, default=default)
+    parser.add_argument('--port', type=int, default=0)
+    parser.add_argument('--no-browser', action='store_true')
+    options = parser.parse_args()
+    with make_server(options.data, options.port) as server:
+        url = f'http://127.0.0.1:{server.server_port}'
+        print(url, flush=True)
+        if not options.no_browser:
+            threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+if __name__ == '__main__':
+    main()
