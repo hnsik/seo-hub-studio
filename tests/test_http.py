@@ -119,6 +119,21 @@ class HttpTests(unittest.TestCase):
         status, history = self.request('/api/publications/' + project['id'])
         self.assertEqual(history, [updated])
 
+    def test_analytics_saves_report_and_exports(self):
+        _, catalog = self.request('/api/library')
+        project_id = catalog['projects'][0]['id']
+        report = dict(provider='google', target='sc-domain:example.com', dimension='query', start='2026-01-01',
+                      end='2026-01-02', rows=[dict(key='term', clicks=1, impressions=2, ctr=50, position=7)])
+        with patch('analytics.load', return_value=report):
+            status, saved = self.request('/api/analytics/load', {'id': project_id, 'token': 'sample-token'})
+        self.assertEqual(status, 200)
+        self.assertEqual(saved, report)
+        status, reports = self.request('/api/analytics/' + project_id)
+        self.assertEqual(reports, [report])
+        status, data = self.request('/api/analytics/export', {'id': project_id, 'provider': 'google'})
+        self.assertEqual(status, 200)
+        self.assertIn(b'term,1,2,50,7', data)
+
     def test_untrusted_origin_and_non_zip(self):
         self.assertEqual(self.request('/api/new', {'index': 0}, 'https://outside.test')[0], 403)
         self.assertEqual(self.request('/api/restore-backup', b'plain text')[0], 400)

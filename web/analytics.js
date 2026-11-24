@@ -1,0 +1,137 @@
+'use strict';
+
+$('analytics').onclick = action(async () => {
+  if (!state.project) return;
+  const projectId = state.project.id;
+  const providers = { google: 'Google Search Console', yandex: 'Яндекс Вебмастер' };
+  const selector = element('select');
+  for (const [value, name] of Object.entries(providers)) selector.add(new Option(name, value));
+  const target = element('input');
+  const token = element('input');
+  token.type = 'password';
+  token.autocomplete = 'off';
+  const dimension = element('select');
+  const labels = { query: 'Запрос', page: 'Страница', date: 'Дата', country: 'Страна', device: 'Устройство' };
+  for (const [value, name] of Object.entries(labels)) dimension.add(new Option(name, value));
+  const device = element('select');
+  for (const [value, name] of Object.entries({ ALL: 'Все', DESKTOP: 'Компьютеры', MOBILE: 'Телефоны', TABLET: 'Планшеты', MOBILE_AND_TABLET: 'Телефоны и планшеты' })) {
+    device.add(new Option(name, value));
+  }
+  const start = element('input');
+  start.type = 'date';
+  start.value = dateBefore(28);
+  const end = element('input');
+  end.type = 'date';
+  end.value = dateBefore(3);
+  const info = element('p');
+  info.setAttribute('role', 'status');
+  const output = element('div', undefined, 'geo-table');
+  const form = element('div', undefined, 'geo-fields');
+  const submit = element('button', 'Загрузить отчёт', 'primary');
+  const download = element('button', 'Скачать CSV');
+  const controls = element('div', undefined, 'segments');
+  const reports = new Map((await api('analytics/' + projectId)).map((item) => [item.provider, item]));
+  let busy = false;
+
+  function dateBefore(days) {
+    const value = new Date();
+    value.setDate(value.getDate() - days);
+    return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`;
+  }
+
+  function fieldLabel(title, input) {
+    const wrapper = element('label', title);
+    wrapper.append(input);
+    return wrapper;
+  }
+
+  function showReport() {
+    const report = reports.get(selector.value);
+    download.disabled = !report || busy;
+    output.replaceChildren();
+    if (!report) {
+      info.textContent = 'Сохранённого отчёта пока нет.';
+      return;
+    }
+    info.textContent = `${report.target} · ${report.start} — ${report.end} · ${report.rows.length} строк (до ${report.limit})`;
+    if (!report.rows.length) {
+      output.append(element('p', 'Источник вернул пустой результат.'));
+      return;
+    }
+    const table = element('table');
+    const headers = table.createTHead().insertRow();
+    for (const title of [labels[report.dimension], 'Клики', 'Показы', 'CTR, %', 'Средняя позиция']) {
+      const th = element('th', title);
+      th.scope = 'col';
+      headers.append(th);
+    }
+    const body = table.createTBody();
+    for (const row of report.rows) {
+      const line = body.insertRow();
+      for (const value of [row.key, row.clicks, row.impressions, row.ctr, row.position]) {
+        line.insertCell().textContent = value === null ? '—' : typeof value === 'number'
+          ? value.toLocaleString('ru', { maximumFractionDigits: 2 }) : value;
+      }
+    }
+    output.append(table);
+  }
+
+  const dimensionField = fieldLabel('Группировка Google', dimension);
+  const deviceField = fieldLabel('Устройства Яндекс', device);
+
+  function selectProvider() {
+    const google = selector.value === 'google';
+    const report = reports.get(selector.value);
+    target.placeholder = google ? 'https://example.com/ или sc-domain:example.com' : 'https:example.com:443';
+    target.value = report?.target ?? '';
+    token.value = '';
+    dimensionField.style.display = google ? '' : 'none';
+    deviceField.style.display = google ? 'none' : '';
+    showReport();
+  }
+
+  selector.onchange = selectProvider;
+  submit.onclick = async () => {
+    busy = true;
+    selector.disabled = submit.disabled = download.disabled = true;
+    info.textContent = 'Запрашиваем данные…';
+    try {
+      const report = await api('analytics/load', {
+        id: projectId, provider: selector.value, target: target.value, token: token.value,
+        start: start.value, end: end.value, dimension: dimension.value, device: device.value
+      });
+      reports.set(report.provider, report);
+      busy = false;
+      showReport();
+    } catch (error) {
+      info.textContent = error.message;
+    } finally {
+      busy = false;
+      token.value = '';
+      selector.disabled = submit.disabled = false;
+      download.disabled = !reports.has(selector.value);
+    }
+  };
+  download.onclick = async () => {
+    try {
+      const blob = await api('analytics/export', { id: projectId, provider: selector.value });
+      const objectUrl = URL.createObjectURL(blob);
+      const link = element('a');
+      link.href = objectUrl;
+      link.download = selector.value + '-search-analytics.csv';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+    } catch (error) {
+      info.textContent = error.message;
+    }
+  };
+
+  form.append(fieldLabel('Провайдер', selector), fieldLabel('Ресурс', target),
+    fieldLabel('OAuth Access Token', token), fieldLabel('Начало', start), fieldLabel('Конец', end),
+    dimensionField, deviceField);
+  controls.append(submit, download);
+  dialog('Поисковая аналитика', [element('small', 'Показывается до 250 строк отчёта провайдера. Токен используется только для запроса.'), form, controls, info, output]);
+  $('dialog').classList.add('geo-dialog');
+  $('dialog').addEventListener('close', () => { token.value = ''; $('dialog').classList.remove('geo-dialog'); }, { once: true });
+  selectProvider();
+});

@@ -1,0 +1,150 @@
+"""Read-only reports from site owners' search analytics accounts."""
+import csv
+from datetime import UTC, date, datetime
+from http.client import HTTPException, HTTPSConnection
+from io import StringIO
+import json
+from math import isfinite
+import re
+from urllib.parse import quote, urlencode
+
+from render import external
+
+PROVIDERS = {'google': 'www.googleapis.com', 'yandex': 'api.webmaster.yandex.net'}
+DIMENSIONS = {'query', 'page', 'date', 'country', 'device'}
+COLUMNS = ('key', 'clicks', 'impressions', 'ctr', 'position')
+LIMIT = 250
+
+def create_tables(db):
+    db.execute('''CREATE TABLE IF NOT EXISTS analytics_reports(
+        project_id TEXT NOT NULL, provider TEXT NOT NULL, body TEXT NOT NULL,
+        PRIMARY KEY(project_id,provider)
+    )''')
+
+def saved_reports(db, ident):
+    return [json.loads(row['body']) for row in db.execute(
+        'SELECT body FROM analytics_reports WHERE project_id=? ORDER BY provider', (ident,))]
+
+def save_report(db, ident, report):
+    db.execute('''INSERT INTO analytics_reports VALUES (?,?,?)
+                  ON CONFLICT(project_id,provider) DO UPDATE SET body=excluded.body''',
+               (ident, report['provider'], json.dumps(report, ensure_ascii=False)))
+    return report
+
+def request(provider, path, token, data=None):
+    connection = HTTPSConnection(PROVIDERS[provider], timeout=20)
+    try:
+        body = json.dumps(data).encode() if data is not None else None
+        authorization = ('Bearer ' if provider == 'google' else 'OAuth ') + token
+        connection.request('POST' if data is not None else 'GET', path, body,
+                           {'Authorization': authorization, 'Content-Type': 'application/json',
+                            'Accept': 'application/json', 'User-Agent': 'SEOHubStudio'})
+        response = connection.getresponse()
+        if response.status in (401, 403):
+            raise ValueError('Провайдер отклонил авторизацию. Проверьте токен и права на ресурс.')
+        if response.status == 404:
+            raise ValueError('Провайдер не нашёл указанный ресурс. Проверьте точный идентификатор.')
+        if response.status == 429:
+            raise ValueError('Провайдер ограничил частоту запросов. Повторите позже.')
+        if response.status != 200:
+            raise ValueError(f'Провайдер вернул HTTP {response.status}.')
+        raw = response.read(2_000_001)
+        if len(raw) > 2_000_000:
+            raise ValueError('Слишком большой ответ провайдера.')
+        try:
+            value = json.loads(raw)
+        except (ValueError, UnicodeError) as exc:
+            raise ValueError('Провайдер вернул ответ неожиданного формата.') from exc
+        if not isinstance(value, dict):
+            raise ValueError('Провайдер вернул ответ неожиданного формата.')
+        return value
+    except (OSError, HTTPException) as exc:
+        raise ValueError('Не удалось связаться с провайдером аналитики.') from exc
+    finally:
+        connection.close()
+
+def field(data, key, length=300):
+    content = data.get(key, '')
+    if not isinstance(content, str) or len(content) > length:
+        raise ValueError('Некорректное поле: ' + key)
+    return content.strip()
+
+def parse_date(value):
+    if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}', value):
+        raise ValueError('Укажите даты в формате YYYY-MM-DD.')
+    return date.fromisoformat(value)
+
+def number(value):
+    return value if type(value) in (int, float) and isfinite(value) and value >= 0 else None
+
+def google(property_id, token, start, end, dimension):
+    if not external(property_id) and not re.fullmatch(r'sc-domain:[\w.-]+', property_id):
+        raise ValueError('Укажите точный URL ресурса Search Console или sc-domain:example.com.')
+    if dimension not in DIMENSIONS:
+        raise ValueError('Выберите параметр разбивки отчёта.')
+    response = request('google', '/webmasters/v3/sites/' + quote(property_id, safe='') + '/searchAnalytics/query',
+                       token, {'startDate': str(start), 'endDate': str(end), 'dimensions': [dimension],
+                               'rowLimit': LIMIT, 'type': 'web', 'dataState': 'final'})
+    rows = []
+    for row in response.get('rows', [])[:LIMIT]:
+        keys = row.get('keys')
+        if not isinstance(keys, list) or not keys or not isinstance(keys[0], str):
+            continue
+        ctr = number(row.get('ctr'))
+        rows.append(dict(key=keys[0], clicks=number(row.get('clicks')), impressions=number(row.get('impressions')),
+                         ctr=ctr * 100 if ctr is not None and ctr <= 1 else None, position=number(row.get('position'))))
+    return rows, str(start), str(end)
+
+def yandex(host_id, token, start, end, device):
+    if not re.fullmatch(r'https?:[^\s/:?#]+:\d{1,5}', host_id):
+        raise ValueError('Введите Host ID Яндекс Вебмастера, например https:example.com:443.')
+    if device not in {'ALL', 'DESKTOP', 'MOBILE', 'TABLET', 'MOBILE_AND_TABLET'}:
+        raise ValueError('Выберите тип устройства.')
+    user_id = request('yandex', '/v4/user', token).get('user_id')
+    if type(user_id) is not int or user_id <= 0:
+        raise ValueError('Яндекс не вернул идентификатор пользователя.')
+    path = f'/v4/user/{user_id}/hosts/{quote(host_id, safe="")}/search-queries/popular'
+    options = [('order_by', 'TOTAL_CLICKS'), ('limit', LIMIT), ('device_type_indicator', device),
+               ('date_from', str(start)), ('date_to', str(end))]
+    options.extend(('query_indicator', value) for value in ('TOTAL_CLICKS', 'TOTAL_SHOWS', 'AVG_SHOW_POSITION'))
+    response = request('yandex', path + '?' + urlencode(options), token)
+    rows = []
+    for row in response.get('queries', [])[:LIMIT]:
+        key = row.get('query_text')
+        if not isinstance(key, str):
+            continue
+        indicators = row.get('indicators', {})
+        clicks, impressions = number(indicators.get('TOTAL_CLICKS')), number(indicators.get('TOTAL_SHOWS'))
+        ctr = 100 * clicks / impressions if clicks is not None and impressions else None
+        rows.append(dict(key=key, clicks=clicks, impressions=impressions, ctr=ctr,
+                         position=number(indicators.get('AVG_SHOW_POSITION'))))
+    return rows, response.get('date_from') or str(start), response.get('date_to') or str(end)
+
+def load(data):
+    provider = field(data, 'provider')
+    target = field(data, 'target')
+    token = field(data, 'token', 4096)
+    if provider not in PROVIDERS or not re.fullmatch(r'[A-Za-z0-9_~+./=-]{8,4096}', token):
+        raise ValueError('Выберите провайдера и укажите его OAuth Access Token.')
+    start, end = parse_date(field(data, 'start')), parse_date(field(data, 'end'))
+    if not 0 <= (end - start).days <= 365:
+        raise ValueError('Допустимый диапазон отчёта — до 366 дней.')
+    dimension = field(data, 'dimension') if provider == 'google' else 'query'
+    if provider == 'google':
+        rows, first, last = google(target, token, start, end, dimension)
+    else:
+        rows, first, last = yandex(target, token, start, end, field(data, 'device') or 'ALL')
+    return dict(provider=provider, target=target, dimension=dimension, start=first, end=last,
+                fetched=datetime.now(UTC).isoformat(), limit=LIMIT, rows=rows)
+
+def export_csv(report):
+    output = StringIO(newline='')
+    writer = csv.writer(output)
+    writer.writerow(['provider', 'property', 'dimension', 'start', 'end', *COLUMNS])
+    for row in report['rows']:
+        key = row['key']
+        if key.lstrip().startswith(('=', '+', '-', '@')):
+            key = "'" + key
+        writer.writerow([report['provider'], report['target'], report['dimension'], report['start'],
+                         report['end'], key, *(row[name] for name in COLUMNS[1:])])
+    return output.getvalue().encode('utf-8-sig')

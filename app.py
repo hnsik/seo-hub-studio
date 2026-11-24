@@ -15,6 +15,7 @@ from importer import import_url
 from presets import TYPES, block, default_body, presets
 from render import WEB, asset_path, audit, export, render
 from storage import Conflict, Store, clean
+import analytics
 import publishing
 import research
 
@@ -88,6 +89,11 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path.startswith('/api/analytics/'):
+                ident = path.removeprefix('/api/analytics/')
+                store.get(ident)
+                with store.connect() as db:
+                    return self.json(analytics.saved_reports(db, ident))
             if path.startswith('/api/publications/'):
                 ident = path.removeprefix('/api/publications/')
                 with store.connect() as db:
@@ -95,7 +101,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/site.css'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/site.css'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -151,6 +157,19 @@ class Handler(BaseHTTPRequestHandler):
             result = publishing.refresh(previous, data)
             with store.connect() as db:
                 return self.json(publishing.update(db, previous, result))
+        if path == '/api/analytics/load':
+            project = store.get(data.get('id'))
+            report = analytics.load(data)
+            with store.connect() as db:
+                return self.json(analytics.save_report(db, project['id'], report))
+        if path == '/api/analytics/export':
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                reports = analytics.saved_reports(db, project['id'])
+            report = next((item for item in reports if item['provider'] == data.get('provider')), None)
+            if report is None:
+                raise KeyError('Сохранённый отчёт не найден.')
+            return self.reply(analytics.export_csv(report), 'text/csv; charset=utf-8', download='search-analytics.csv')
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -186,6 +205,7 @@ def make_server(root, port=0):
     with server.store.connect() as db:
         research.create_tables(db)
         publishing.create_tables(db)
+        analytics.create_tables(db)
     server.catalog = presets()
     return server
 

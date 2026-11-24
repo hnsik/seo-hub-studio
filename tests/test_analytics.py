@@ -1,0 +1,39 @@
+from datetime import date
+from unittest import TestCase
+from unittest.mock import patch
+
+from analytics import export_csv, google, load, yandex
+
+class AnalyticsTests(TestCase):
+    def test_google_property_url_is_encoded_and_metrics_are_normalized(self):
+        with patch('analytics.request', return_value={'rows': [
+            {'keys': ['search'], 'clicks': 2, 'impressions': 10, 'ctr': .2, 'position': 3.5}
+        ]}) as api:
+            rows, start, _ = google('https://example.com/folder/', 'testtoken', date(2026, 1, 1), date(2026, 1, 21), 'query')
+        self.assertIn('https%3A%2F%2Fexample.com%2Ffolder%2F', api.call_args.args[1])
+        self.assertEqual(start, '2026-01-01')
+        self.assertEqual(rows[0], {'key': 'search', 'clicks': 2, 'impressions': 10, 'ctr': 20, 'position': 3.5})
+
+    def test_yandex_returns_effective_dates_and_missing_metrics(self):
+        with patch('analytics.request', side_effect=[{'user_id': 42}, {
+            'date_from': '2026-01-03', 'date_to': '2026-01-05', 'queries': [
+                {'query_text': 'текст', 'indicators': {'TOTAL_SHOWS': 20, 'TOTAL_CLICKS': 4}},
+                {'query_text': 'второй', 'indicators': {}}
+            ]
+        }]) as api:
+            rows, start, end = yandex('https:example.com:443', 'testtoken', date(2026, 1, 1), date(2026, 1, 6), 'ALL')
+        self.assertIn('/v4/user/42/hosts/https%3Aexample.com%3A443/', api.call_args.args[1])
+        self.assertEqual((start, end), ('2026-01-03', '2026-01-05'))
+        self.assertEqual(rows[0]['ctr'], 20)
+        self.assertIsNone(rows[1]['clicks'])
+
+    def test_invalid_date_range_does_not_contact_provider(self):
+        with patch('analytics.request') as network:
+            with self.assertRaises(ValueError):
+                load({'provider': 'google', 'token': 'sample-token', 'start': '2026-01-03', 'end': '2026-01-01'})
+            network.assert_not_called()
+
+    def test_csv_neutralizes_spreadsheet_formula(self):
+        report = dict(provider='google', target='sc-domain:example.com', dimension='query', start='2026-01-01',
+                      end='2026-01-02', rows=[dict(key='=1+1', clicks=0, impressions=0, ctr=None, position=None)])
+        self.assertIn(b"'=1+1", export_csv(report))
