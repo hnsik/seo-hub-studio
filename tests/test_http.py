@@ -82,6 +82,24 @@ class HttpTests(unittest.TestCase):
         with ZipFile(BytesIO(exported)) as archive:
             self.assertIn(b'Updated text.', archive.read('index.html'))
 
+    def test_research_persists_queries_and_exports_dataset(self):
+        csv = (b'country,language,engine,query,source,date,volume\n'
+               b'BR,pt-BR,google,example,Search Console,2026-11-25,100')
+        status, dataset = self.request('/api/research/import?name=Search+data', csv)
+        self.assertEqual(status, 200)
+        status, entries = self.request('/api/research')
+        self.assertEqual(entries, [dataset])
+        payload = {'id': dataset['id'], 'filters': {'country': 'BR, ID'}, 'weights': {
+            'demand': 1, 'trend': 0, 'competition': 0, 'content': 0, 'gap': 0, 'difficulty': 0
+        }}
+        status, data = self.request('/api/research/query', payload)
+        self.assertEqual(data['total'], 1)
+        self.assertEqual(data['rows'][0]['score'], 40.1)
+        status, data = self.request('/api/research/export', payload)
+        self.assertEqual(status, 200)
+        self.assertIn(b'coverage', data)
+        self.assertIn(b'Search Console', data)
+
     def test_untrusted_origin_and_non_zip(self):
         self.assertEqual(self.request('/api/new', {'index': 0}, 'https://outside.test')[0], 403)
         self.assertEqual(self.request('/api/restore-backup', b'plain text')[0], 400)

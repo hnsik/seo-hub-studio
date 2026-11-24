@@ -1,0 +1,174 @@
+'use strict';
+
+const researchFactors = {
+  demand: 'Спрос', trend: 'Тренд', competition: 'Органическая конкуренция',
+  content: 'Качество контента', gap: 'Контентный пробел', difficulty: 'Сложность создания'
+};
+
+$('research').onclick = action(async () => {
+  const picker = element('select');
+  const file = element('input');
+  file.type = 'file';
+  file.accept = '.csv,text/csv';
+  const name = element('input');
+  name.maxLength = 140;
+  const report = element('p');
+  report.setAttribute('role', 'status');
+  const results = element('div', undefined, 'geo-table');
+  const pages = element('div', undefined, 'segments');
+  const filters = {};
+  const weights = {};
+  let offset = 0;
+  let generation = 0;
+
+  function label(text, control) {
+    const node = element('label', text);
+    node.append(control);
+    return node;
+  }
+
+  function payload() {
+    if (!picker.value) throw Error('Сначала загрузите или выберите исследование.');
+    return {
+      id: picker.value, offset,
+      filters: Object.fromEntries(Object.entries(filters).map(([key, input]) => [key, input.value.trim()])),
+      weights: Object.fromEntries(Object.entries(weights).map(([key, input]) => [key, Number(input.value)]))
+    };
+  }
+
+  function showError(error) {
+    report.textContent = error.message;
+  }
+
+  function table(rows) {
+    const columns = [
+      ['country', 'GEO'], ['language', 'Язык'], ['engine', 'Поиск'], ['query', 'Запрос'],
+      ['volume', 'Частотность'], ['trend', 'Тренд'], ['competition', 'Орг. конкуренция'],
+      ['competitors', 'Конкуренты'], ['score', 'Opportunity'], ['coverage', 'Полнота %'],
+      ['legal', 'Правовой статус из CSV'], ['date', 'Дата'], ['source', 'Источник'],
+      ['region', 'Регион'], ['city', 'Город'], ['device', 'Устройство']
+    ];
+    const view = element('table');
+    const header = view.createTHead().insertRow();
+    for (const [, title] of columns) {
+      const cell = element('th', title);
+      cell.scope = 'col';
+      header.append(cell);
+    }
+    const body = view.createTBody();
+    for (const row of rows) {
+      const tr = body.insertRow();
+      for (const [key] of columns) {
+        const cell = tr.insertCell();
+        cell.textContent = row[key] === '' || row[key] === null ? '—' : String(row[key]);
+      }
+    }
+    return view;
+  }
+
+  function pageButton(text, skip, disabled) {
+    const button = element('button', text);
+    button.disabled = disabled;
+    button.onclick = () => { offset += skip; refresh().catch(showError); };
+    return button;
+  }
+
+  async function refresh() {
+    const sequence = ++generation;
+    results.replaceChildren();
+    pages.replaceChildren();
+    if (!picker.value) {
+      report.textContent = 'Загрузите CSV, чтобы увидеть показатели.';
+      return;
+    }
+    report.textContent = 'Фильтруем данные…';
+    const result = await api('research/query', payload());
+    if (sequence !== generation) return;
+    if (!result.rows.length) {
+      report.textContent = 'По этим фильтрам строк нет.';
+      return;
+    }
+    report.textContent = `Строки ${offset + 1}–${offset + result.rows.length} из ${result.total}`;
+    results.append(table(result.rows));
+    pages.append(pageButton('Назад', -50, offset === 0),
+      pageButton('Далее', 50, offset + 50 >= result.total));
+  }
+
+  async function reload(selected) {
+    const datasets = await api('research');
+    picker.replaceChildren(new Option('Выберите исследование', ''));
+    for (const entry of datasets) picker.add(new Option(entry.name, entry.id));
+    if (selected || datasets.length) picker.value = selected || datasets[0].id;
+    offset = 0;
+    await refresh();
+  }
+
+  const csvHint = element('small', 'UTF-8 CSV с колонками country, language, engine, query, source, date. Частотность и оценки добавляются отдельными колонками. Формат описан в README.');
+  const upload = element('button', 'Загрузить CSV');
+  upload.onclick = async () => {
+    upload.disabled = true;
+    try {
+      if (!file.files.length) throw Error('Выберите CSV-файл.');
+      const datasetName = name.value.trim() || file.files[0].name.replace(/\.csv$/i, '').slice(0, 140);
+      const data = await api('research/import?name=' + encodeURIComponent(datasetName), file.files[0], true);
+      await reload(data.id);
+    } catch (error) {
+      showError(error);
+    } finally {
+      upload.disabled = false;
+    }
+  };
+
+  const uploadFields = element('div', undefined, 'geo-fields');
+  uploadFields.append(label('Название исследования', name), label('CSV-файл', file), upload);
+  const filterFields = element('div', undefined, 'geo-fields');
+  for (const [key, text, type, placeholder] of [
+    ['country', 'GEO', 'text', 'BR, MX, ID'], ['language', 'Язык', 'text', 'pt-BR'],
+    ['engine', 'Поиск', 'text', 'google / yandex'], ['query', 'Запрос содержит', 'search', 'Ключевое слово'],
+    ['device', 'Устройство', 'text', 'mobile'], ['after', 'Дата от', 'date'], ['before', 'Дата до', 'date']
+  ]) {
+    const input = element('input');
+    input.type = type;
+    input.placeholder = placeholder || '';
+    filters[key] = input;
+    filterFields.append(label(text, input));
+  }
+  const weightsBox = element('details');
+  weightsBox.append(element('summary', 'Веса и методика Opportunity Score'));
+  const weightFields = element('div', undefined, 'geo-fields');
+  for (const [key, text] of Object.entries(researchFactors)) {
+    const input = element('input');
+    input.type = 'number';
+    input.min = 0;
+    input.max = 100;
+    input.value = 1;
+    weights[key] = input;
+    weightFields.append(label(text, input));
+  }
+  weightsBox.append(weightFields,
+    element('small', 'Оценка — взвешенное среднее от 0 до 100. Для спроса: min(100, 20 × log₁₀(1 + частотность)). Тренд −100…100 переводится в 0…100. Конкуренция и сложность вычитаются из 100. Качество контента и пробел берутся из CSV. При неполных данных оценка остаётся пустой. Правовой статус показывается отдельно.'));
+  const controls = element('div', undefined, 'segments');
+  const apply = element('button', 'Сравнить GEO');
+  apply.onclick = () => { offset = 0; refresh().catch(showError); };
+  picker.onchange = apply.onclick;
+  const exportButton = element('button', 'Скачать CSV');
+  exportButton.onclick = async () => {
+    try {
+      const blob = await api('research/export', payload());
+      const url = URL.createObjectURL(blob);
+      const anchor = element('a');
+      anchor.href = url;
+      anchor.download = 'geo-research.csv';
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (error) {
+      showError(error);
+    }
+  };
+  controls.append(apply, exportButton);
+  dialog('GEO Research', [uploadFields, csvHint, label('Сохранённые исследования', picker),
+    filterFields, weightsBox, controls, report, results, pages]);
+  $('dialog').classList.add('geo-dialog');
+  $('dialog').addEventListener('close', () => $('dialog').classList.remove('geo-dialog'), { once: true });
+  await reload();
+});

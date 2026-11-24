@@ -6,6 +6,7 @@ import mimetypes
 import os
 from pathlib import Path
 import threading
+from urllib.parse import parse_qs
 from urllib.parse import urlsplit
 import webbrowser
 
@@ -14,6 +15,7 @@ from importer import import_url
 from presets import TYPES, block, default_body, presets
 from render import WEB, asset_path, audit, export, render
 from storage import Conflict, Store, clean
+import research
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -69,7 +71,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json({'error': 'Запрос отклонён.'}, 403)
             return
         try:
-            self.route(urlsplit(self.path).path, write)
+            target = urlsplit(self.path)
+            self.route(target.path, write, parse_qs(target.query))
         except Conflict as exc:
             self.json({'error': str(exc)}, 409)
         except KeyError as exc:
@@ -79,12 +82,15 @@ class Handler(BaseHTTPRequestHandler):
         except OSError:
             self.json({'error': 'Ошибка доступа к локальному файлу.'}, 500)
 
-    def route(self, path, write):
+    def route(self, path, write, query):
         store = self.server.store
         directory = store.assets
         catalog = self.server.catalog
         if not write:
-            if path in {'/', '/editor.css', '/editor.js', '/site.css'}:
+            if path == '/api/research':
+                with store.connect() as db:
+                    return self.json(research.list_datasets(db))
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/site.css'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -100,6 +106,11 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith('/api/history/'):
                 return self.json(store.history(path.removeprefix('/api/history/')))
             raise KeyError('Страница не найдена.')
+        if path == '/api/research/import':
+            rows = research.read_csv(self.read(research.LIMIT))
+            with store.connect() as db:
+                data = research.save_dataset(db, query.get('name', [''])[0], rows)
+            return self.json({'id': data['id'], 'name': data['name']})
         if path == '/api/restore-backup':
             return self.json(restore_backup(self.read(LIMIT), store))
         if path == '/api/media':
@@ -110,6 +121,16 @@ class Handler(BaseHTTPRequestHandler):
         data = json.loads(self.read(2 * 1024 * 1024))
         if not isinstance(data, dict):
             raise ValueError('Некорректный запрос.')
+        if path in {'/api/research/query', '/api/research/export'}:
+            with store.connect() as db:
+                dataset = research.get_dataset(db, data.get('id'))
+            rows = research.select_rows(dataset['rows'], data.get('filters', {}), research.weights_from(data.get('weights')))
+            if path.endswith('/export'):
+                return self.reply(research.export_csv(rows), 'text/csv; charset=utf-8', download='geo-research.csv')
+            offset = data.get('offset', 0)
+            if type(offset) is not int or offset < 0:
+                raise ValueError('Некорректная страница результатов.')
+            return self.json({'total': len(rows), 'rows': rows[offset:offset + 50]})
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -142,6 +163,8 @@ class Handler(BaseHTTPRequestHandler):
 def make_server(root, port=0):
     server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
     server.store = Store(root)
+    with server.store.connect() as db:
+        research.create_tables(db)
     server.catalog = presets()
     return server
 

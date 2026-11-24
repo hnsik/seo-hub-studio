@@ -58,3 +58,12 @@ dialog::backdrop{background:#05070bbb}
 @media(max-width:1190px){.workspace{grid-template-columns:160px minmax(0,1fr)}.editor{grid-template-columns:145px minmax(0,1fr) 185px}}
 @media(max-width:950px){.workspace{grid-template-columns:minmax(0,1fr)}.library{border-right:0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:start}.library h2,.library nav{margin:0}.library nav{max-height:140px;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}}
 @media(max-width:660px){.editor{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.canvas{grid-column:1/-1;grid-row:2}.appbar{padding-inline:12px}main{padding:9px}}
+.geo-dialog{width:min(1160px,94vw);max-height:90vh}
+.geo-fields{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+.geo-fields label{min-width:110px;flex:1}
+.geo-fields button{margin-bottom:9px}
+.geo-table{max-height:42vh;overflow:auto}
+.geo-table table{border-collapse:collapse;width:100%;font-size:12px}
+.geo-table td,.geo-table th{padding:7px 9px;border:1px solid var(--line);text-align:left}
+.geo-table th{position:sticky;top:0;background:#1a2335}
+.geo-table td{min-width:75px;max-width:240px;overflow-wrap:anywhere}
