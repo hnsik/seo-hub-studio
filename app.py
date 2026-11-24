@@ -15,6 +15,7 @@ from importer import import_url
 from presets import TYPES, block, default_body, presets
 from render import WEB, asset_path, audit, export, render
 from storage import Conflict, Store, clean
+import publishing
 import research
 
 class Handler(BaseHTTPRequestHandler):
@@ -87,10 +88,14 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path.startswith('/api/publications/'):
+                ident = path.removeprefix('/api/publications/')
+                with store.connect() as db:
+                    return self.json(publishing.list_deployments(db, ident))
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/site.css'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/site.css'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -131,6 +136,21 @@ class Handler(BaseHTTPRequestHandler):
             if type(offset) is not int or offset < 0:
                 raise ValueError('Некорректная страница результатов.')
             return self.json({'total': len(rows), 'rows': rows[offset:offset + 50]})
+        if path == '/api/publish':
+            project = store.get(data.get('id'))
+            if project['revision'] != data.get('revision'):
+                raise Conflict('Открыта устаревшая версия проекта. Обновите редактор перед деплоем.')
+            result, target, team = publishing.publish(project, directory, data)
+            with store.connect() as db:
+                return self.json(publishing.record(db, project, result, target, team))
+        if path == '/api/publish/status':
+            with store.connect() as db:
+                previous = publishing.get_deployment(db, data.get('id'), data.get('deployment'))
+            if previous['status'] in publishing.FINAL_STATES:
+                return self.json(previous)
+            result = publishing.refresh(previous, data)
+            with store.connect() as db:
+                return self.json(publishing.update(db, previous, result))
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -165,6 +185,7 @@ def make_server(root, port=0):
     server.store = Store(root)
     with server.store.connect() as db:
         research.create_tables(db)
+        publishing.create_tables(db)
     server.catalog = presets()
     return server
 

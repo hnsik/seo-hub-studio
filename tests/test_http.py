@@ -100,6 +100,25 @@ class HttpTests(unittest.TestCase):
         self.assertIn(b'coverage', data)
         self.assertIn(b'Search Console', data)
 
+    def test_publication_history_excludes_token(self):
+        _, catalog = self.request('/api/library')
+        project = catalog['projects'][0]
+        publish = {'id': project['id'], 'revision': project['revision'], 'token': 'sample-token'}
+        created = {'id': 'dpl_test', 'status': 'QUEUED', 'url': ''}
+        with patch('publishing.publish', return_value=(created, 'prj_test', 'team_test')) as client:
+            status, row = self.request('/api/publish', dict(publish, revision=999))
+            self.assertEqual(status, 409)
+            client.assert_not_called()
+            status, row = self.request('/api/publish', publish)
+        self.assertEqual(status, 200)
+        self.assertNotIn('sample-token', str(row))
+        response = {'id': 'dpl_test', 'status': 'READY', 'url': 'https://test.vercel.app'}
+        with patch('publishing.refresh', return_value=response):
+            status, updated = self.request('/api/publish/status', dict(publish, deployment='dpl_test'))
+        self.assertEqual(updated['status'], 'READY')
+        status, history = self.request('/api/publications/' + project['id'])
+        self.assertEqual(history, [updated])
+
     def test_untrusted_origin_and_non_zip(self):
         self.assertEqual(self.request('/api/new', {'index': 0}, 'https://outside.test')[0], 403)
         self.assertEqual(self.request('/api/restore-backup', b'plain text')[0], 400)

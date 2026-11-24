@@ -67,3 +67,6 @@ dialog::backdrop{background:#05070bbb}
 .geo-table td,.geo-table th{padding:7px 9px;border:1px solid var(--line);text-align:left}
 .geo-table th{position:sticky;top:0;background:#1a2335}
 .geo-table td{min-width:75px;max-width:240px;overflow-wrap:anywhere}
+.deployments{display:grid;gap:7px;max-height:38vh;overflow:auto}
+.deployment{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px;border:1px solid var(--line);border-radius:8px}
+.deployment small{margin:0}
