@@ -5,6 +5,7 @@ from threading import Thread
 from zipfile import ZipFile
 import json
 import unittest
+from unittest.mock import patch
 
 from app import make_server
 
@@ -65,6 +66,21 @@ class HttpTests(unittest.TestCase):
         self.assertNotEqual(restored['id'], saved['id'])
         self.assertEqual(restored['blocks'], saved['blocks'])
         self.assertEqual(restored['base'], '')
+
+    def test_imported_project_can_be_edited_and_exported(self):
+        html = '<html lang="en"><title>Import</title><h1>My page</h1><h2>Section</h2><p>Example text.</p></html>'
+        with patch('importer.fetch_html', return_value=(html, 'https://example.org/')):
+            status, imported = self.request('/api/import-url', {'url': 'https://example.org/'})
+        self.assertEqual(status, 200)
+        self.assertEqual(imported['name'], 'My page')
+        self.assertEqual(imported['base'], '')
+        imported['blocks'][2]['body'] = 'Updated text.'
+        status, saved = self.request('/api/save', imported)
+        self.assertEqual(status, 200)
+        status, exported = self.request('/api/export', saved)
+        self.assertEqual(status, 200)
+        with ZipFile(BytesIO(exported)) as archive:
+            self.assertIn(b'Updated text.', archive.read('index.html'))
 
     def test_untrusted_origin_and_non_zip(self):
         self.assertEqual(self.request('/api/new', {'index': 0}, 'https://outside.test')[0], 403)
