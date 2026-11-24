@@ -11,6 +11,11 @@ $('publish').onclick = action(async () => {
   const token = element('input');
   token.type = 'password';
   token.autocomplete = 'off';
+  const mode = element('select');
+  mode.add(new Option('Preview (проверка сайта)', 'preview'));
+  mode.add(new Option('Production (основные домены)', 'production'));
+  const confirmation = element('input');
+  confirmation.placeholder = 'example.com';
   const statusLine = element('p');
   statusLine.setAttribute('role', 'status');
   const latest = element('div', undefined, 'deployments');
@@ -35,12 +40,12 @@ $('publish').onclick = action(async () => {
     for (const row of rows) {
       const line = element('div', undefined, 'deployment');
       const information = element('div');
-      information.append(element('strong', `Версия ${row.revision} · ${stateNames[row.status] || row.status}`),
+      information.append(element('strong', `${row.mode === 'production' ? 'Production' : 'Preview'} · Версия ${row.revision} · ${stateNames[row.status] || row.status}`),
         element('small', `${new Date(row.created).toLocaleString('ru')} · ${row.id}`));
       line.append(information);
       if (row.status === 'READY' && row.url) {
-        const link = element('a', 'Открыть Preview ↗');
-        link.href = row.url;
+        const link = element('a', 'Открыть деплой ↗');
+        link.href = row.mode === 'production' && row.domain ? 'https://' + row.domain : row.url;
         link.target = '_blank';
         link.rel = 'noopener';
         line.append(link);
@@ -69,7 +74,8 @@ $('publish').onclick = action(async () => {
     try {
       const row = await api('publish', {
         id: studio.id, revision: studio.revision,
-        target: target.value.trim(), team: team.value.trim(), token: token.value.trim()
+        target: target.value.trim(), team: team.value.trim(), token: token.value.trim(),
+        mode: mode.value, confirmation: confirmation.value
       });
       statusLine.textContent = `Деплой принят. ${stateNames[row.status] || row.status}.`;
       await history();
@@ -79,9 +85,20 @@ $('publish').onclick = action(async () => {
       release.disabled = false;
     }
   };
-  dialog('Vercel Preview', [
+  const confirmationLabel = fieldLabel('Подтвердить домен Production', confirmation);
+  const notice = element('small');
+  mode.onchange = () => {
+    const production = mode.value === 'production';
+    confirmationLabel.style.display = production ? '' : 'none';
+    release.textContent = production ? 'Опубликовать в Production' : 'Отправить в Vercel Preview';
+    notice.textContent = production
+      ? 'Публикация может заменить сайт на доменах Production выбранного проекта Vercel. Проверьте домен перед отправкой.'
+      : 'Доступ к Preview зависит от настроек Vercel. Токен действует только в этом окне.';
+  };
+  mode.onchange();
+  dialog('Публикация Vercel', [
     element('p', `${studio.name} · версия ${studio.revision}`),
-    element('small', 'Страница будет отправлена в выбранный проект Vercel как Preview. Доступ к ссылке определяется настройками Vercel. Токен действует только в этом окне.'),
+    fieldLabel('Среда', mode), notice, confirmationLabel,
     fieldLabel('Project ID существующего проекта', target),
     fieldLabel('Team ID (если проект в команде)', team),
     fieldLabel('Vercel Access Token', token), release, statusLine, latest

@@ -1,3 +1,5 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
@@ -18,6 +20,20 @@ class ImportTests(unittest.TestCase):
         self.assertEqual([(b['kind'], b['title']) for b in page['blocks']],
                          [('header', 'My page'), ('hero', 'My page'), ('text', 'Section'), ('links', 'Источник')])
         self.assertEqual(page['blocks'][2]['body'], 'A bold paragraph.')
+
+    def test_optional_main_image_is_local_and_preserves_alt(self):
+        html = ('<head><meta property="og:image" content="/banner.webp">'
+                '<meta property="og:image:alt" content="Banner"></head><h1>Landing</h1>')
+        content = (Path(__file__).resolve().parents[1] / 'web/assets/crash.webp').read_bytes()
+        with TemporaryDirectory() as folder, patch('importer.fetch_resource', return_value=(content, 'https://example.org/banner.webp', 'utf-8')) as fetch:
+            unchanged = from_html(html, 'https://example.org/')
+            self.assertEqual(unchanged['blocks'][1]['image'], '')
+            fetch.assert_not_called()
+            project = from_html(html, 'https://example.org/', Path(folder))
+            hero = clean(project)['blocks'][1]
+            self.assertEqual(hero['alt'], 'Banner')
+            self.assertEqual((Path(folder) / hero['image']).read_bytes(), content)
+            self.assertEqual(fetch.call_args.args[0], 'https://example.org/banner.webp')
 
     def test_reject_local_and_nonstandard_ports(self):
         for address in ('http://127.0.0.1/', 'http://[::1]/', 'https://example.org:8443/',

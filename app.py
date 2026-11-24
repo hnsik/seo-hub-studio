@@ -212,7 +212,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Тип блока не найден.')
             return self.json(dict(block(kind, TYPES[kind], default_body(kind)), alt=''))
         if path == '/api/import-url':
-            return self.json(store.create(import_url(data.get('url'))))
+            image_assets = directory if data.get('include_image') is True else None
+            return self.json(store.create(import_url(data.get('url'), image_assets)))
         if path == '/api/duplicate':
             project = store.get(data.get('id'))
             project['name'] = project['name'][:130] + ' — копия'

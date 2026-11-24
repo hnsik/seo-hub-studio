@@ -1,4 +1,5 @@
 """Import a public HTML document as editable blocks."""
+from hashlib import sha256
 from html.parser import HTMLParser
 from http.client import HTTPConnection, HTTPSConnection, HTTPException
 from ipaddress import ip_address
@@ -8,10 +9,13 @@ import ssl
 from time import monotonic
 from urllib.parse import quote, urljoin, urlsplit
 
+from backup import media_type, write_asset
 from presets import block, project
 from render import HEX, LANG, external
 
 MAX_BYTES = 1_500_000
+HTML_TYPES = {'text/html', 'application/xhtml+xml'}
+IMAGE_TYPES = {'image/webp', 'image/png', 'image/jpeg'}
 SKIP = {'script', 'style', 'template', 'noscript', 'svg', 'iframe', 'head'}
 BLOCKS = {'h1', 'h2', 'h3', 'h4', 'p', 'li', 'blockquote', 'summary'}
 
@@ -23,8 +27,8 @@ def resolve_public(host, port):
             raise ValueError('Импорт поддерживает только публичные адреса.')
     return addresses[0][4][0]
 
-def fetch_html(url):
-    deadline = monotonic() + 20
+def fetch_resource(url, allowed_types, limit, time_limit=20):
+    deadline = monotonic() + time_limit
     for _ in range(5):
         parts = urlsplit(url)
         port = parts.port or (443 if parts.scheme == 'https' else 80)
@@ -45,7 +49,7 @@ def fetch_html(url):
                 path = quote(parts.path or '/', safe="/:@%+;,=-._~!()*'")
                 if parts.query:
                     path += '?' + quote(parts.query, safe="/?:@%+;,=&-._~!()*'")
-                connection.request('GET', path, headers={'Accept': 'text/html,application/xhtml+xml',
+                connection.request('GET', path, headers={'Accept': ','.join(sorted(allowed_types)),
                                                          'User-Agent': 'SEOHubStudio/1'})
                 response = connection.getresponse()
                 if response.status in {301, 302, 303, 307, 308}:
@@ -57,8 +61,8 @@ def fetch_html(url):
                 if response.status != 200:
                     raise ValueError(f'Сайт ответил HTTP {response.status}.')
                 content_type = response.getheader('Content-Type', '')
-                if content_type.split(';', 1)[0].strip().lower() not in {'text/html', 'application/xhtml+xml'}:
-                    raise ValueError('Адрес должен открывать HTML-страницу.')
+                if content_type.split(';', 1)[0].strip().lower() not in allowed_types:
+                    raise ValueError('Сайт вернул неподдерживаемый тип файла.')
                 payload = bytearray()
                 while True:
                     if monotonic() >= deadline:
@@ -67,18 +71,21 @@ def fetch_html(url):
                     if not chunk:
                         break
                     payload.extend(chunk)
-                    if len(payload) > MAX_BYTES:
-                        raise ValueError('Размер HTML превышает 1,5 МБ.')
-                encoding = response.headers.get_content_charset() or 'utf-8'
-                try:
-                    return payload.decode(encoding, errors='replace'), url
-                except (LookupError, UnicodeError):
-                    return payload.decode('utf-8', errors='replace'), url
+                    if len(payload) > limit:
+                        raise ValueError('Размер файла превышает ограничение импорта.')
+                return bytes(payload), url, response.headers.get_content_charset() or 'utf-8'
             finally:
                 connection.close()
         except (OSError, HTTPException, UnicodeError) as exc:
             raise ValueError('Не удалось загрузить страницу. Проверьте адрес и подключение.') from exc
     raise ValueError('Слишком много перенаправлений.')
+
+def fetch_html(url):
+    payload, source, encoding = fetch_resource(url, HTML_TYPES, MAX_BYTES)
+    try:
+        return payload.decode(encoding, errors='replace'), source
+    except (LookupError, UnicodeError):
+        return payload.decode('utf-8', errors='replace'), source
 
 class Document(HTMLParser):
     def __init__(self):
@@ -92,6 +99,9 @@ class Document(HTMLParser):
         self.current = None
         self.content = []
         self.rows = []
+        self.social_image = ''
+        self.social_alt = ''
+        self.images = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -99,6 +109,11 @@ class Document(HTMLParser):
             self.lang = attrs['lang']
         if tag == 'meta':
             name, content = (attrs.get('name') or '').lower(), attrs.get('content') or ''
+            property_name = (attrs.get('property') or '').lower()
+            if property_name == 'og:image' and not self.social_image:
+                self.social_image = content[:2000]
+            if property_name == 'og:image:alt' and not self.social_alt:
+                self.social_alt = content[:240]
             if name == 'description':
                 self.description = content[:700]
             elif name == 'theme-color' and HEX.fullmatch(content):
@@ -107,6 +122,10 @@ class Document(HTMLParser):
             self.in_title = True
         if tag in SKIP:
             self.hidden.append(tag)
+        if not self.hidden and tag == 'img' and len(self.images) < 8:
+            address = attrs.get('src') or attrs.get('data-src') or ''
+            if address:
+                self.images.append((address[:2000], (attrs.get('alt') or '')[:240]))
         if not self.hidden and tag in BLOCKS:
             self.finish()
             self.current = tag
@@ -132,7 +151,7 @@ class Document(HTMLParser):
         self.current = None
         self.content.clear()
 
-def from_html(html, source):
+def from_html(html, source, assets=None):
     doc = Document()
     doc.feed(html)
     doc.close()
@@ -159,11 +178,35 @@ def from_html(html, source):
     if heading or paragraphs:
         blocks.append(block('text', heading, '\n\n'.join(paragraphs)[:12000]))
     blocks.append(block('links', 'Источник', button='Открыть исходную страницу', url=source))
+    if assets is not None:
+        candidates = ([(doc.social_image, doc.social_alt)] if doc.social_image else []) + doc.images
+        seen = set()
+        for reference, alt in candidates:
+            try:
+                url = urljoin(source, reference)
+            except ValueError:
+                continue
+            if url in seen or not external(url):
+                continue
+            seen.add(url)
+            try:
+                payload, _, _ = fetch_resource(url, IMAGE_TYPES, 1_500_000, time_limit=7)
+                ext = media_type(payload)
+                if ext not in {'webp', 'png', 'jpg'}:
+                    continue
+            except ValueError:
+                if len(seen) >= 2:
+                    break
+                continue
+            name = f'{sha256(payload).hexdigest()}.{ext}'
+            write_asset(assets, name, payload)
+            blocks[1].update(image=name, alt=alt)
+            break
     data = project(headline[:140], doc.description, '#101827', doc.accent, blocks)
     return dict(data, title=title, lang=doc.lang, motion=False)
 
-def import_url(url):
+def import_url(url, assets=None):
     if not isinstance(url, str) or len(url) > 2000:
         raise ValueError('Введите корректный адрес страницы.')
     html, source = fetch_html(url.strip())
-    return from_html(html, source)
+    return from_html(html, source, assets)

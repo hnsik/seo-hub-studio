@@ -458,6 +458,10 @@ $('import').onclick = () => {
   const label = element('label', 'Адрес публичной страницы');
   label.append(input);
   const note = element('small', 'Заголовки, текст и метаданные станут редактируемыми блоками. Используются стили редактора.');
+  const mediaOption = element('label', 'Скопировать главное изображение, если у меня есть право его использовать');
+  const includeImage = element('input');
+  includeImage.type = 'checkbox';
+  mediaOption.append(includeImage);
   const progress = element('p', '');
   progress.setAttribute('role', 'status');
   const button = element('button', 'Импортировать');
@@ -465,7 +469,7 @@ $('import').onclick = () => {
     button.disabled = true;
     progress.textContent = 'Загружаем страницу…';
     try {
-      await create('import-url', { url: input.value });
+      await create('import-url', { url: input.value, include_image: includeImage.checked });
       $('dialog').close();
     } catch (error) {
       progress.textContent = error.message;
@@ -474,7 +478,7 @@ $('import').onclick = () => {
     }
   };
   input.onkeydown = (event) => { if (event.key === 'Enter') button.click(); };
-  dialog('Импорт по URL', [label, note, button, progress]);
+  dialog('Импорт по URL', [label, note, mediaOption, button, progress]);
   input.focus();
 };
 $('history').onclick = action(async () => {

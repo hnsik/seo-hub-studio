@@ -5,9 +5,9 @@ from pathlib import Path
 from http.client import HTTPSConnection, HTTPException
 import json
 import re
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
-from render import all_blocks, asset_path, site_files
+from render import all_blocks, asset_path, canonical, site_files
 
 BODY_LIMIT = 3 * 1024 * 1024
 PROJECT_ID = re.compile(r'prj_[A-Za-z0-9]{1,100}\Z')
@@ -21,8 +21,14 @@ def create_tables(db):
     db.execute('''CREATE TABLE IF NOT EXISTS publications(
         id TEXT PRIMARY KEY, studio_id TEXT NOT NULL, revision INTEGER NOT NULL,
         target_project TEXT NOT NULL, team TEXT NOT NULL, status TEXT NOT NULL,
-        url TEXT NOT NULL, created TEXT NOT NULL
+        url TEXT NOT NULL, created TEXT NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'preview', domain TEXT NOT NULL DEFAULT ''
     )''')
+    fields = {row['name'] for row in db.execute('PRAGMA table_info(publications)')}
+    if 'mode' not in fields:
+        db.execute("ALTER TABLE publications ADD COLUMN mode TEXT NOT NULL DEFAULT 'preview'")
+    if 'domain' not in fields:
+        db.execute("ALTER TABLE publications ADD COLUMN domain TEXT NOT NULL DEFAULT ''")
 
 def list_deployments(db, studio_id):
     return [dict(row) for row in db.execute(
@@ -35,10 +41,12 @@ def get_deployment(db, studio_id, ident):
     return dict(row)
 
 def record(db, project, result, target, team):
-    db.execute('''INSERT INTO publications VALUES (?,?,?,?,?,?,?,?)
+    db.execute('''INSERT INTO publications(id,studio_id,revision,target_project,team,status,url,created,mode,domain)
+                  VALUES (?,?,?,?,?,?,?,?,?,?)
                   ON CONFLICT(id) DO NOTHING''',
                (result['id'], project['id'], project['revision'], target, team,
-                result['status'], result['url'], datetime.now(UTC).isoformat()))
+                result['status'], result['url'], datetime.now(UTC).isoformat(),
+                result.get('mode', 'preview'), result.get('domain', '')))
     return get_deployment(db, project['id'], result['id'])
 
 def update(db, previous, result):
@@ -98,19 +106,33 @@ def api_request(method, path, token, team='', data=None):
     finally:
         connection.close()
 
-def preview_files(project, directory):
+def deployment_files(project, directory, production):
     if any(block['image'] and not asset_path(block['image'], directory) for block in all_blocks(project)):
         raise ValueError('В проекте есть недоступные медиа. Сначала замените или уберите их.')
-    files = site_files(dict(project, base=''), directory)
-    files['vercel.json'] = json.dumps({'headers': [{'source': '/(.*)', 'headers': [
-        {'key': 'X-Robots-Tag', 'value': 'noindex'}
-    ]}]}).encode()
+    files = site_files(project if production else dict(project, base=''), directory)
+    if not production:
+        files['vercel.json'] = json.dumps({'headers': [{'source': '/(.*)', 'headers': [
+            {'key': 'X-Robots-Tag', 'value': 'noindex'}
+        ]}]}).encode()
     if sum(value.stat().st_size if isinstance(value, Path) else len(value)
            for value in files.values()) > BODY_LIMIT:
-        raise ValueError('Встроенный Preview поддерживает до 3 МБ файлов. Используйте ZIP для более крупных сайтов.')
+        raise ValueError('Встроенная публикация поддерживает до 3 МБ файлов. Для больших сайтов используйте ZIP.')
     return [{'file': filename,
              'data': b64encode(value.read_bytes() if isinstance(value, Path) else value).decode(),
              'encoding': 'base64'} for filename, value in files.items()]
+
+def preview_files(project, directory):
+    return deployment_files(project, directory, False)
+
+def production_domain(project, confirmation):
+    address = canonical(project)
+    parts = urlsplit(address)
+    if parts.scheme != 'https' or not parts.hostname or parts.port not in (None, 443):
+        raise ValueError('Для Production сохраните HTTPS-адрес домена в SEO-настройках проекта.')
+    host = parts.hostname.encode('idna').decode('ascii').lower()
+    if not isinstance(confirmation, str) or confirmation.strip().lower() != host:
+        raise ValueError('Для Production введите домен в точности как в SEO-адресе проекта.')
+    return host
 
 def summarize(response, expected=None):
     ident = response.get('id', '')
@@ -125,17 +147,31 @@ def summarize(response, expected=None):
 
 def publish(project, directory, raw):
     token, team, target = credentials(raw, include_project=True)
-    files = preview_files(project, directory)
+    mode = raw.get('mode', 'preview')
+    if mode not in ('preview', 'production'):
+        raise ValueError('Неизвестная среда публикации.')
+    production = mode == 'production'
+    domain = production_domain(project, raw.get('confirmation')) if production else ''
+    files = deployment_files(project, directory, production)
     existing = api_request('GET', '/v9/projects/' + target, token, team)
     name = existing.get('name')
     if existing.get('id') != target or not isinstance(name, str) or not re.fullmatch(r'[a-z0-9_.-]{1,100}', name):
         raise ValueError('Не удалось подтвердить существующий проект Vercel.')
-    result = api_request('POST', '/v13/deployments', token, team, {
+    if production:
+        info = api_request('GET', '/v9/projects/' + target + '/domains/' + quote(domain, safe=''), token, team)
+        if (info.get('name') != domain or info.get('verified') is not True or
+                info.get('gitBranch') or info.get('redirect') or info.get('customEnvironmentId')):
+            raise ValueError('Домен должен быть подтверждён и назначен Production этого проекта Vercel.')
+
+    body = {
         'name': name, 'project': target, 'files': files,
         'projectSettings': {'framework': None, 'buildCommand': None, 'installCommand': None,
                             'outputDirectory': None, 'rootDirectory': None},
-    })
-    return summarize(result), target, team
+    }
+    if production:
+        body['target'] = 'production'
+    result = api_request('POST', '/v13/deployments', token, team, body)
+    return dict(summarize(result), mode=mode, domain=domain), target, team
 
 def refresh(deployment, raw):
     token, _, _ = credentials(raw)

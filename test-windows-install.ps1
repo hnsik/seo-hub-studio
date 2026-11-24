@@ -26,12 +26,12 @@ try {
     if (-not (Test-Path (Join-Path $installDirectory 'SEOHubStudio-MCP.exe'))) { throw 'Missing MCP executable.' }
     $program = Start-Process -FilePath $executable -PassThru
     $deadline = [DateTime]::UtcNow.AddSeconds(25)
-    while (-not (Test-Path $database) -and [DateTime]::UtcNow -lt $deadline) {
+    while ((-not (Test-Path $database) -or $program.MainWindowHandle -eq [IntPtr]::Zero) -and [DateTime]::UtcNow -lt $deadline) {
         if ($program.HasExited) { throw "App exited with $($program.ExitCode)." }
         Start-Sleep -Milliseconds 250
         $program.Refresh()
     }
-    if (-not (Test-Path $database)) { throw 'Application did not initialize its database.' }
+    if (-not (Test-Path $database) -or $program.MainWindowHandle -eq [IntPtr]::Zero) { throw 'Application did not initialize the database and editor window.' }
     python -c "import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); assert db.execute('SELECT count(*) FROM projects').fetchone()[0] == 3; db.close()" $database
     if ($program.HasExited) { throw "App exited with $($program.ExitCode)." }
     if ($program.CloseMainWindow()) { $null = $program.WaitForExit(4000) }
