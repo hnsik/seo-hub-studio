@@ -104,21 +104,25 @@ class Store:
         return self.get(ident)
 
     def save(self, ident, data, expected):
-        project = clean(data)
-        body = json.dumps(project)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            row = db.execute('SELECT * FROM projects WHERE id=?', (ident,)).fetchone()
-            if not row:
-                raise KeyError('Проект не найден.')
-            if row['revision'] != expected:
-                raise Conflict('Проект изменён в другом окне. Скопируйте несохранённый текст и откройте проект заново.')
-            if row['body'] != body:
-                db.execute('INSERT INTO history VALUES (?,?,?,?)',
-                           (ident, row['revision'], row['body'], row['updated']))
-                db.execute('UPDATE projects SET name=?,body=?,updated=?,revision=revision+1 WHERE id=?',
-                           (project['name'], body, datetime.now(UTC).isoformat(), ident))
-                db.execute('DELETE FROM history WHERE project=? AND revision<=?', (ident, expected - 50))
+            return self.save_in_transaction(db, ident, data, expected)
+
+    @staticmethod
+    def save_in_transaction(db, ident, data, expected):
+        project = clean(data)
+        body = json.dumps(project)
+        row = db.execute('SELECT * FROM projects WHERE id=?', (ident,)).fetchone()
+        if not row:
+            raise KeyError('Проект не найден.')
+        if type(expected) is not int or row['revision'] != expected:
+            raise Conflict('Проект изменён в другом окне. Скопируйте несохранённый текст и откройте проект заново.')
+        if row['body'] != body:
+            db.execute('INSERT INTO history VALUES (?,?,?,?)',
+                       (ident, row['revision'], row['body'], row['updated']))
+            db.execute('UPDATE projects SET name=?,body=?,updated=?,revision=revision+1 WHERE id=?',
+                       (project['name'], body, datetime.now(UTC).isoformat(), ident))
+            db.execute('DELETE FROM history WHERE project=? AND revision<=?', (ident, expected - 50))
         return dict(id=ident, revision=expected + (row['body'] != body), **project)
 
     def history(self, ident):

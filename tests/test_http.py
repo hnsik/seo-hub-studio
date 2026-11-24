@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from app import make_server
+from mcp_proposals import propose
 
 class HttpTests(unittest.TestCase):
     def setUp(self):
@@ -149,6 +150,20 @@ class HttpTests(unittest.TestCase):
         status, saved = self.request('/api/ai/apply', dict(data, draft=draft['id']))
         self.assertEqual(status, 200)
         self.assertEqual(saved['title'], 'New SEO title')
+
+    def test_local_editor_reviews_mcp_proposals(self):
+        _, catalog = self.request('/api/library')
+        project = catalog['projects'][0]
+        draft = propose(self.server.store, project['id'], project['revision'], 'title', 'MCP title')
+        status, proposals = self.request('/api/mcp/proposals/' + project['id'])
+        self.assertEqual(status, 200)
+        self.assertEqual(proposals, [draft])
+        data = {'id': project['id'], 'revision': project['revision'], 'proposal': draft['id'], 'decision': 'apply'}
+        self.assertEqual(self.request('/api/mcp/review', data, 'https://outside.test')[0], 403)
+        status, result = self.request('/api/mcp/review', data)
+        self.assertEqual(status, 200)
+        self.assertEqual(result['proposal']['status'], 'applied')
+        self.assertEqual(result['project']['title'], 'MCP title')
 
     def test_untrusted_origin_and_non_zip(self):
         self.assertEqual(self.request('/api/new', {'index': 0}, 'https://outside.test')[0], 403)

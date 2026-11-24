@@ -17,6 +17,7 @@ from render import WEB, asset_path, audit, export, render
 from storage import Conflict, Store, clean
 import ai_content
 import analytics
+import mcp_proposals
 import publishing
 import research
 
@@ -90,6 +91,11 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path.startswith('/api/mcp/proposals/'):
+                ident = path.removeprefix('/api/mcp/proposals/')
+                store.get(ident)
+                with store.connect() as db:
+                    return self.json(mcp_proposals.list_proposals(db, ident))
             if path.startswith('/api/ai/drafts/'):
                 ident = path.removeprefix('/api/ai/drafts/')
                 store.get(ident)
@@ -107,7 +113,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/site.css'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/site.css'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -189,6 +195,9 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 draft = ai_content.get_draft(db, project['id'], data.get('draft'))
             return self.json(ai_content.apply_draft(store, project, draft, data.get('revision')))
+        if path == '/api/mcp/review':
+            return self.json(mcp_proposals.review(store, data.get('id'), data.get('proposal'),
+                                                  data.get('decision'), data.get('revision')))
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -226,6 +235,7 @@ def make_server(root, port=0):
         publishing.create_tables(db)
         analytics.create_tables(db)
         ai_content.create_tables(db)
+        mcp_proposals.create_tables(db)
     server.catalog = presets()
     return server
 
