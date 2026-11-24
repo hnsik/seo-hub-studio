@@ -1,7 +1,7 @@
 'use strict';
 
 const $ = (id) => document.getElementById(id);
-const state = { project: null, selected: null, tab: 'content', dirty: false, saveTask: null, timer: null };
+const state = { project: null, selected: null, slug: '', tab: 'content', dirty: false, saveTask: null, timer: null };
 const preview = $('preview');
 let catalog;
 
@@ -37,8 +37,10 @@ function action(callback) {
 
 function updatePreview() {
   const url = '/preview/' + state.project.id;
-  $('preview-link').href = url;
-  const next = url + '?v=' + state.project.revision;
+  const query = new URLSearchParams({ page: state.slug });
+  $('preview-link').href = url + '?' + query;
+  query.set('v', state.project.revision);
+  const next = url + '?' + query;
   if (preview.getAttribute('src') !== next) preview.src = next;
 }
 
@@ -63,6 +65,7 @@ async function save() {
       item.name = saved.name;
       displayProjects();
     }
+    displayPagePicker();
     updatePreview();
     status(state.dirty ? 'Изменения ожидают сохранения' : '✓ Сохранено');
   }).catch((error) => {
@@ -86,20 +89,39 @@ function displayProjects() {
   $('projects').replaceChildren(...buttons);
 }
 
-function open(project) {
-  state.project = project;
-  state.dirty = false;
-  state.selected = project.blocks.find((b) => b.kind === 'hero')?.id ?? project.blocks[0]?.id;
-  $('name').textContent = project.name;
-  displayProjects();
+function activePage() {
+  return state.project.pages?.find((page) => page.slug === state.slug) ?? state.project;
+}
+
+function displayPagePicker() {
+  const picker = $('pages');
+  picker.replaceChildren(new Option('Главная', ''));
+  for (const page of state.project.pages ?? []) picker.add(new Option(page.name, page.slug));
+  picker.value = state.slug;
+  $('page-remove').disabled = !state.slug;
+}
+
+function selectPage(slug) {
+  state.slug = state.project.pages?.some((page) => page.slug === slug) ? slug : '';
+  const page = activePage();
+  state.selected = page.blocks.find((block) => block.kind === 'hero')?.id ?? page.blocks[0]?.id;
+  displayPagePicker();
   updatePreview();
   displayBlocks();
   fields();
+}
+
+function open(project, slug = '') {
+  state.project = project;
+  state.dirty = false;
+  $('name').textContent = project.name;
+  displayProjects();
+  selectPage(slug);
   status('✓ Открыт');
 }
 
 function displayBlocks() {
-  const rows = state.project.blocks.map((block) => {
+  const rows = activePage().blocks.map((block) => {
     const label = catalog.types[block.kind];
     const row = element('li');
     const button = element('button', '⋮⋮  ' + label + (block.title && !['header', 'hero'].includes(block.kind) ? ' · ' + block.title : ''));
@@ -142,6 +164,7 @@ function fields() {
   const box = $('fields');
   box.replaceChildren();
   if (!project) return;
+  const page = activePage();
   if (state.tab === 'design') {
     box.append(field('Цвет фона', project, 'background', { type: 'color' }),
       field('Цвет акцента', project, 'accent', { type: 'color' }),
@@ -149,27 +172,27 @@ function fields() {
     return;
   }
   if (state.tab === 'seo') {
-    box.append(field('SEO-заголовок', project, 'title', { limit: 240 }),
-      field('Метаописание', project, 'description', { multiline: true, limit: 700 }),
-      field('Код языка', project, 'lang', { limit: 24 }),
+    box.append(field('SEO-заголовок', page, 'title', { limit: 240 }),
+      field('Метаописание', page, 'description', { multiline: true, limit: 700 }),
+      field('Код языка', page, 'lang', { limit: 24 }),
       field('Публичный адрес', project, 'base', { placeholder: 'https://example.com/', limit: 400 }),
       element('small', 'Публичный адрес нужен для canonical, sitemap и разрешения индексации.'));
     return;
   }
-  box.append(field('Название проекта', project, 'name', { limit: 140 }));
-  const block = project.blocks.find((row) => row.id === state.selected);
+  box.append(field(state.slug ? 'Название страницы' : 'Название проекта', page, 'name', { limit: 140 }));
+  const block = page.blocks.find((row) => row.id === state.selected);
   if (!block) return;
   const kind = block.kind;
-  const index = project.blocks.indexOf(block);
+  const index = page.blocks.indexOf(block);
   const controls = element('div', undefined, 'segments');
   for (const [text, delta] of [['↑', -1], ['↓', 1]]) {
     const button = element('button', text);
     button.setAttribute('aria-label', delta < 0 ? 'Переместить выше' : 'Переместить ниже');
-    button.disabled = !project.blocks[index + delta];
+    button.disabled = !page.blocks[index + delta];
     button.onclick = () => {
-      const other = project.blocks[index + delta];
-      project.blocks[index + delta] = block;
-      project.blocks[index] = other;
+      const other = page.blocks[index + delta];
+      page.blocks[index + delta] = block;
+      page.blocks[index] = other;
       displayBlocks();
       fields();
       changed();
@@ -178,8 +201,8 @@ function fields() {
   }
   const remove = element('button', 'Убрать блок');
   remove.onclick = () => {
-    project.blocks.splice(index, 1);
-    state.selected = project.blocks[Math.min(index, project.blocks.length - 1)]?.id;
+    page.blocks.splice(index, 1);
+    state.selected = page.blocks[Math.min(index, page.blocks.length - 1)]?.id;
     displayBlocks();
     fields();
     changed();
@@ -201,7 +224,7 @@ function fields() {
     input.onchange = action(async () => {
       if (!input.files.length) return;
       const result = await api('media', input.files[0], true);
-      if (state.project !== project || !project.blocks.includes(block)) return;
+      if (state.project !== project || !page.blocks.includes(block)) return;
       block.image = result.name;
       fields();
       changed();
@@ -217,7 +240,7 @@ function fields() {
   }
   if (['header', 'hero', 'text', 'image', 'video', 'links', 'notice', 'footer'].includes(kind)) {
     box.append(field('Текст кнопки', block, 'button', { limit: 100 }),
-      field('Ссылка кнопки', block, 'url', { placeholder: 'https://… или #about', limit: 2000 }));
+      field('Ссылка кнопки', block, 'url', { placeholder: 'https://… или guide.html', limit: 2000 }));
   }
   box.append(controls);
 }
@@ -241,17 +264,72 @@ $('duplicate').onclick = action(() => create('duplicate', { id: state.project.id
 $('save').onclick = action(save);
 $('add').onclick = action(async () => {
   const project = state.project;
-  if (project.blocks.length >= 100) throw Error('Достигнут предел из 100 блоков.');
+  const page = activePage();
+  if (page.blocks.length >= 100) throw Error('Достигнут предел из 100 блоков.');
   const block = await api('block', { kind: $('types').value });
-  if (state.project !== project) return;
-  project.blocks.push(block);
+  if (state.project !== project || activePage() !== page) return;
+  page.blocks.push(block);
   state.selected = block.id;
   displayBlocks();
   setTab('content');
   changed();
 });
+$('pages').onchange = action(async () => {
+  const slug = $('pages').value;
+  try { await save(); } catch (error) { displayPagePicker(); throw error; }
+  selectPage(slug);
+});
+
+function pageForm(copy) {
+  const previous = state.slug;
+  const name = element('input');
+  name.maxLength = 140;
+  const slug = element('input');
+  slug.maxLength = 64;
+  slug.placeholder = 'guide';
+  if (copy) {
+    name.value = (activePage().name + ' — копия').slice(0, 140);
+    slug.value = previous ? (previous.slice(0, 58).replace(/-+$/, '') + '-copy') : 'home-copy';
+  }
+  const feedback = element('p');
+  feedback.setAttribute('role', 'status');
+  const submit = element('button', copy ? 'Копировать' : 'Создать', 'primary');
+  function label(title, control) {
+    const item = element('label', title);
+    item.append(control);
+    return item;
+  }
+  submit.onclick = async () => {
+    submit.disabled = true;
+    try {
+      await save();
+      const requested = slug.value.trim();
+      const result = await api('page', {
+        id: state.project.id, revision: state.project.revision, action: copy ? 'duplicate' : 'create',
+        name: name.value, slug: requested, from: previous
+      });
+      $('dialog').close();
+      open(result, requested);
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  };
+  dialog(copy ? 'Копирование страницы' : 'Новая страница',
+    [label('Название в меню', name), label('Адрес без .html', slug), submit, feedback]);
+}
+
+$('page-new').onclick = () => { if (state.project) pageForm(false); };
+$('page-copy').onclick = () => { if (state.project) pageForm(true); };
+$('page-remove').onclick = action(async () => {
+  if (!state.slug || !window.confirm('Убрать страницу «' + activePage().name + '»? Её можно вернуть из истории.')) return;
+  await save();
+  open(await api('page', { action: 'remove', id: state.project.id, revision: state.project.revision, slug: state.slug }));
+});
+
 $('audit').onclick = action(async () => {
-  const checks = await api('audit', state.project);
+  const checks = await api('audit', { ...state.project, audit_page: state.slug });
   dialog('Локальный SEO-аудит', checks.map(([label, ok]) => element('p', (ok ? '✓ ' : '△ ') + label, ok ? 'pass' : 'warn')));
 });
 async function download(endpoint, suffix) {

@@ -49,6 +49,13 @@ class BrowserTests(unittest.TestCase):
                                                           'buffer':Path(info.value.path()).read_bytes()})
             expect(page.locator('#name')).to_have_text('Aviamasters — копия — восстановлен')
             expect(page.frame_locator('#preview').locator('h1')).to_have_text('Мой новый обзор')
+            page.get_by_role('button', name='Новая страница').click()
+            page.get_by_label('Название в меню').fill('My Guide')
+            page.get_by_label('Адрес без .html').fill('guide')
+            page.get_by_role('button', name='Создать', exact=True).click()
+            expect(page.frame_locator('#preview').locator('h1')).to_have_text('My Guide')
+            page.get_by_label('Страница', exact=True).select_option('')
+            expect(page.frame_locator('#preview').locator('h1')).to_have_text('Мой новый обзор')
             projects = page.request.get(origin + '/api/library').json()['projects']
             for name in ('Crash Miner', 'Aviamasters', 'Falling Pickaxe'):
                 project = next(p for p in projects if p['name'] == name)

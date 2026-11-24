@@ -7,7 +7,7 @@ import sqlite3
 from uuid import uuid4
 
 from presets import TYPES, presets
-from render import ASSET, HEX, LANG
+from render import ASSET, HEX, LANG, SLUG
 
 def clean(data):
     if not isinstance(data, dict):
@@ -27,23 +27,46 @@ def clean(data):
     if not all(HEX.fullmatch(result[k]) for k in ('background', 'accent')):
         raise ValueError('Цвет должен быть в формате #RRGGBB.')
     result['motion'] = data.get('motion') is True
-    result['blocks'] = []
-    blocks = data.get('blocks')
-    if not isinstance(blocks, list) or len(blocks) > 100:
-        raise ValueError('Допустимо до 100 блоков на странице.')
+    def clean_blocks(blocks, seen):
+        if not isinstance(blocks, list) or len(blocks) > 100:
+            raise ValueError('Допустимо до 100 блоков на странице.')
+        result = []
+        for raw in blocks:
+            if not isinstance(raw, dict):
+                raise ValueError('Некорректный блок.')
+            row = {key: field(raw, key, limit) for key, limit in
+                   [('id', 32), ('kind', 20), ('title', 240), ('body', 12000),
+                    ('image', 80), ('alt', 240), ('button', 100), ('url', 2000)]}
+            if row['kind'] not in TYPES or not re.fullmatch(r'[a-f0-9]{32}', row['id']) or row['id'] in seen:
+                raise ValueError('Некорректный тип или идентификатор блока.')
+            if row['image'] and not ASSET.fullmatch(row['image']):
+                raise ValueError('Некорректное имя медиафайла.')
+            seen.add(row['id'])
+            result.append(row)
+        return result
+
     seen = set()
-    for raw in blocks:
-        if not isinstance(raw, dict):
-            raise ValueError('Некорректный блок.')
-        row = {key: field(raw, key, limit) for key, limit in
-               [('id', 32), ('kind', 20), ('title', 240), ('body', 12000),
-                ('image', 80), ('alt', 240), ('button', 100), ('url', 2000)]}
-        if row['kind'] not in TYPES or not re.fullmatch(r'[a-f0-9]{32}', row['id']) or row['id'] in seen:
-            raise ValueError('Некорректный тип или идентификатор блока.')
-        if row['image'] and not ASSET.fullmatch(row['image']):
-            raise ValueError('Некорректное имя медиафайла.')
-        seen.add(row['id'])
-        result['blocks'].append(row)
+    result['blocks'] = clean_blocks(data.get('blocks'), seen)
+    pages = data.get('pages', [])
+    if not isinstance(pages, list) or len(pages) > 30:
+        raise ValueError('Допустимо до 30 дополнительных страниц.')
+    if pages:
+        slugs = {'index', 'con', 'prn', 'aux', 'nul', *(f'com{i}' for i in range(1, 10)),
+                 *(f'lpt{i}' for i in range(1, 10))}
+        result['pages'] = []
+        for raw in pages:
+            if not isinstance(raw, dict):
+                raise ValueError('Некорректная страница.')
+            page = {key: field(raw, key, limit) for key, limit in
+                    [('slug', 64), ('name', 140), ('title', 240), ('description', 700), ('lang', 24)]}
+            slug = page['slug']
+            if not SLUG.fullmatch(slug) or slug in slugs or not page['name'].strip() or not LANG.fullmatch(page['lang']):
+                raise ValueError('Проверьте имя, язык и уникальность адреса страницы.')
+            slugs.add(slug)
+            page['blocks'] = clean_blocks(raw.get('blocks'), seen)
+            result['pages'].append(page)
+    if len(json.dumps(result, ensure_ascii=False).encode()) > 1_400_000:
+        raise ValueError('Размер структуры проекта превышает 1,4 МБ.')
     return result
 
 class Conflict(ValueError):

@@ -5,7 +5,7 @@ import os
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 
-from render import asset_path
+from render import all_blocks, asset_path
 from storage import clean
 
 LIMIT = 45 * 1024 * 1024
@@ -16,7 +16,7 @@ def make_backup(project, directory):
     total = 0
     with ZipFile(result, 'w', ZIP_DEFLATED) as archive:
         archive.writestr('project.json', json.dumps({'format': 1, 'project': clean(project)}, ensure_ascii=False))
-        for name in sorted({b['image'] for b in project['blocks']} - {''}):
+        for name in sorted({b['image'] for b in all_blocks(project)} - {''}):
             path = asset_path(name, directory)
             if not path:
                 raise ValueError(f'Файл проекта отсутствует: {name}.')
@@ -34,7 +34,7 @@ def restore_backup(raw, store):
         with ZipFile(BytesIO(raw)) as archive:
             entries = archive.infolist()
             names = [entry.filename for entry in entries]
-            if len(entries) > 101 or len(names) != len(set(names)) or sum(e.file_size for e in entries) > LIMIT:
+            if len(entries) > 3101 or len(names) != len(set(names)) or sum(e.file_size for e in entries) > LIMIT:
                 raise ValueError('В архиве слишком много данных или повторяются имена файлов.')
             if 'project.json' not in names or archive.getinfo('project.json').file_size > 2 * 1024 * 1024:
                 raise ValueError('В архиве отсутствует корректный project.json.')
@@ -42,7 +42,7 @@ def restore_backup(raw, store):
             if not isinstance(data, dict) or data.get('format') != 1:
                 raise ValueError('Версия резервной копии не поддерживается.')
             project = clean(data.get('project'))
-            assets = {b['image'] for b in project['blocks'] if b['image']}
+            assets = {b['image'] for b in all_blocks(project) if b['image']}
             custom = {name for name in assets if len(name.split('.')[0]) == 64}
             if set(names) != {'project.json'} | {'assets/' + name for name in custom}:
                 raise ValueError('Архив содержит неожиданные файлы или в нём отсутствуют медиа.')

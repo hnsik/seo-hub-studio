@@ -7,6 +7,7 @@ from io import BytesIO
 
 WEB = Path(__file__).resolve().parent / 'web'
 HEX = re.compile(r'#[0-9a-fA-F]{6}\Z')
+SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*\Z')
 LANG = re.compile(r'[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?\Z')
 ASSET = re.compile(r'(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg|mp4)\Z')
 
@@ -38,20 +39,39 @@ def asset_path(name, directory):
             return path
     return None
 
-def render(project, directory, preview=False):
+def page_data(project, slug=''):
+    if not slug:
+        return project
+    page = next((page for page in project.get('pages', []) if page['slug'] == slug), None)
+    if not page:
+        raise KeyError('Страница не найдена.')
+    return page
+
+def all_blocks(project):
+    yield from project['blocks']
+    for page in project.get('pages', []):
+        yield from page['blocks']
+
+def render(project, directory, preview=False, slug=''):
+    page = page_data(project, slug)
+    extra = project.get('pages', [])
+    page_links = {'index.html': ('?page=' if preview else 'index.html')}
+    for item in extra:
+        page_links[item['slug'] + '.html'] = '?page=' + item['slug'] if preview else item['slug'] + '.html'
+
     assets = set()
     sections = []
     anchor = False
     top_anchor = False
-    available_anchors = {'#top'} if any(b['kind'] == 'hero' for b in project['blocks']) else set()
-    if any(b['kind'] == 'text' for b in project['blocks']):
+    available_anchors = {'#top'} if any(b['kind'] == 'hero' for b in page['blocks']) else set()
+    if any(b['kind'] == 'text' for b in page['blocks']):
         available_anchors.add('#about')
 
     def page_link(value):
         if value.startswith('#') and value not in available_anchors:
             return ''
-        return link(value)
-    for b in project['blocks']:
+        return page_links.get(value) or link(value)
+    for b in page['blocks']:
         kind = b['kind']
         title, body = escape(b['title']), escape(b['body'])
         path = asset_path(b['image'], directory)
@@ -76,6 +96,9 @@ def render(project, directory, preview=False):
         if kind == 'header':
             nav = ''.join(f'<a href="{href}">{label}</a>' for href, label in
                           (('#top', 'Главная'), ('#about', 'Обзор')) if href in available_anchors)
+            if extra:
+                entries = [('index.html', 'Главная')] + [(item['slug'] + '.html', item['name']) for item in extra]
+                nav = ''.join(f'<a href="{page_links[ref]}">{escape(name)}</a>' for ref, name in entries)
             sections.append(f'<header><div class="wrap"><strong>{title}</strong><nav>{nav}</nav>{button}</div></header>')
         elif kind == 'hero':
             hero_id = '' if top_anchor else ' id="top"'
@@ -107,17 +130,19 @@ def render(project, directory, preview=False):
         else:
             sections.append(f'{prefix}>{heading}{media}{paragraph}{button}</section>')
     base = canonical(project)
+    if base and slug:
+        base += slug + '.html'
     canonical_tag = f'<link rel="canonical" href="{escape(base)}">' if base else ''
     robots = '<meta name="robots" content="noindex">' if preview or not base else ''
     css_path = '/site.css' if preview else 'site.css'
     motion = ' motion' if project['motion'] else ''
     html = f"""<!doctype html>
-<html lang="{escape(project['lang'])}"><head><meta charset="utf-8">
+<html lang="{escape(page['lang'])}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{escape(project['title'])}</title>
-<meta name="description" content="{escape(project['description'])}">
-<meta property="og:title" content="{escape(project['title'])}">
-<meta property="og:description" content="{escape(project['description'])}">
+<title>{escape(page['title'])}</title>
+<meta name="description" content="{escape(page['description'])}">
+<meta property="og:title" content="{escape(page['title'])}">
+<meta property="og:description" content="{escape(page['description'])}">
 {robots}{canonical_tag}<link rel="stylesheet" href="{css_path}">
 <style>:root{{--accent:{project['accent']};--bg:{project['background']}}}</style>
 </head><body class="site{motion}">{''.join(sections)}</body></html>"""
@@ -132,34 +157,47 @@ def canonical(project):
         return ''
     return value.rstrip('/') + '/'
 
-def audit(project, directory):
+def audit(project, directory, slug=''):
+    page = page_data(project, slug)
     return [
-        ('SEO-заголовок (рекомендуется 1–60 символов)', 0 < len(project['title'].strip()) <= 60),
-        ('Описание (рекомендуется 1–160 символов)', 0 < len(project['description'].strip()) <= 160),
-        ('Один непустой H1', len([b for b in project['blocks'] if b['kind'] == 'hero']) == 1 and
-         any(b['kind'] == 'hero' and b['title'].strip() for b in project['blocks'])),
+        ('SEO-заголовок (рекомендуется 1–60 символов)', 0 < len(page['title'].strip()) <= 60),
+        ('Описание (рекомендуется 1–160 символов)', 0 < len(page['description'].strip()) <= 160),
+        ('Один непустой H1', len([b for b in page['blocks'] if b['kind'] == 'hero']) == 1 and
+         any(b['kind'] == 'hero' and b['title'].strip() for b in page['blocks'])),
         ('Canonical и sitemap: указан адрес сайта', bool(canonical(project))),
         ('Все указанные медиа доступны', all(not b['image'] or asset_path(b['image'], directory)
-                                               for b in project['blocks'])),
+                                               for b in page['blocks'])),
         ('Заполнен alt у изображений', all(not b['image'] or b['image'].endswith('.mp4') or b['alt'].strip()
-                                            for b in project['blocks'])),
-        ('Язык документа указан', bool(LANG.fullmatch(project['lang']))),
+                                            for b in page['blocks'])),
+        ('Язык документа указан', bool(LANG.fullmatch(page['lang']))),
     ]
 
+def site_files(project, directory):
+    pages = [('', 'index.html')] + [(p['slug'], p['slug'] + '.html') for p in project.get('pages', [])]
+    files = {'site.css': WEB / 'site.css'}
+    for slug, filename in pages:
+        html, assets = render(project, directory, slug=slug)
+        files[filename] = html.encode()
+        for path in sorted(assets):
+            files['assets/' + path.name] = path
+    base = canonical(project)
+    if base:
+        files['robots.txt'] = f'User-agent: *\nAllow: /\nSitemap: {base}sitemap.xml\n'.encode()
+        locations = [base] + [base + filename for _, filename in pages[1:]]
+        urls = ''.join(f'<url><loc>{escape(location)}</loc></url>' for location in locations)
+        files['sitemap.xml'] = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                                f'{urls}</urlset>').encode()
+    else:
+        files['robots.txt'] = b'User-agent: *\nDisallow: /\n'
+    return files
+
 def export(project, directory):
-    html, assets = render(project, directory)
     result = BytesIO()
     with ZipFile(result, 'w', ZIP_DEFLATED) as archive:
-        archive.writestr('index.html', html)
-        archive.write(WEB / 'site.css', 'site.css')
-        base = canonical(project)
-        if base:
-            archive.writestr('robots.txt', f'User-agent: *\nAllow: /\nSitemap: {base}sitemap.xml\n')
-            archive.writestr('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n'
-                             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-                             f'<url><loc>{escape(base)}</loc></url></urlset>')
-        else:
-            archive.writestr('robots.txt', 'User-agent: *\nDisallow: /\n')
-        for path in sorted(assets):
-            archive.write(path, 'assets/' + path.name)
+        for name, value in site_files(project, directory).items():
+            if isinstance(value, Path):
+                archive.write(value, name)
+            else:
+                archive.writestr(name, value)
     return result.getvalue()

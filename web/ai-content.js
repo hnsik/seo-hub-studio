@@ -4,7 +4,9 @@ $('ai-content').onclick = action(async () => {
   await save();
   if (!state.project) return;
   const project = state.project;
-  const chosen = project.blocks.find((item) => item.id === state.selected);
+  const slug = state.slug;
+  const currentPage = activePage();
+  const chosen = currentPage.blocks.find((item) => item.id === state.selected);
   const provider = selectFrom({openai: 'OpenAI', gemini: 'Google Gemini', anthropic: 'Anthropic Claude'});
   const operation = selectFrom({rewrite: 'Переписать', translate: 'Перевести', summarize: 'Сократить',
     expand: 'Расширить', generate: 'Написать новый текст'});
@@ -19,7 +21,7 @@ $('ai-content').onclick = action(async () => {
   key.type = 'password';
   key.autocomplete = 'off';
   const language = element('input');
-  language.value = project.lang;
+  language.value = currentPage.lang;
   language.maxLength = 32;
   const tokens = element('input');
   tokens.type = 'number';
@@ -63,7 +65,7 @@ $('ai-content').onclick = action(async () => {
       view.value = value;
       compare.append(label(name, view));
     }
-    const current = project.blocks.find((item) => item.id === active.block);
+    const current = (project.pages?.find((item) => item.slug === active.page) ?? project).blocks.find((item) => item.id === active.block);
     const caption = active.block ? (current?.title || 'Блок') : 'SEO';
     information.textContent = `${caption} · ${active.provider} / ${active.model}`;
   }
@@ -82,7 +84,7 @@ $('ai-content').onclick = action(async () => {
     apply.disabled = true;
     information.textContent = 'Генерируем черновик…';
     try {
-      const draft = await api('ai/generate', { id: project.id, revision: project.revision, block: chosen?.id,
+      const draft = await api('ai/generate', { id: project.id, revision: project.revision, block: chosen?.id, page: slug,
         provider: provider.value, operation: operation.value, field: field.value,
         key: key.value, model: model.value, language: language.value, goal: goal.value,
         max_tokens: Number(tokens.value), confirmed: consent.checked });
@@ -104,7 +106,7 @@ $('ai-content').onclick = action(async () => {
     try {
       const saved = await api('ai/apply', { id: project.id, revision: project.revision, draft: active.id });
       $('dialog').close();
-      open(saved);
+      open(saved, active.page || '');
     } catch (error) {
       information.textContent = error.message;
       apply.disabled = false;

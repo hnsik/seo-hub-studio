@@ -165,6 +165,21 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(result['proposal']['status'], 'applied')
         self.assertEqual(result['project']['title'], 'MCP title')
 
+    def test_new_page_preview_and_page_audit(self):
+        _, catalog = self.request('/api/library')
+        project = catalog['projects'][0]
+        status, site = self.request('/api/page', {'id': project['id'], 'revision': project['revision'],
+                                                 'action': 'create', 'name': 'Guide', 'slug': 'guide'})
+        self.assertEqual(status, 200)
+        status, preview = self.request('/preview/' + project['id'] + '?page=guide')
+        self.assertEqual(status, 200)
+        self.assertIn(b'<title>Guide</title>', preview)
+        status, _ = self.request('/preview/' + project['id'] + '?page=missing')
+        self.assertEqual(status, 404)
+        status, checks = self.request('/api/audit', dict(site, audit_page='guide'))
+        self.assertEqual(status, 200)
+        self.assertFalse(checks[1][1])
+
     def test_untrusted_origin_and_non_zip(self):
         self.assertEqual(self.request('/api/new', {'index': 0}, 'https://outside.test')[0], 403)
         self.assertEqual(self.request('/api/restore-backup', b'plain text')[0], 400)

@@ -6,6 +6,7 @@ import re
 from urllib.parse import quote
 from uuid import uuid4
 
+from render import page_data
 from storage import Conflict
 
 PROVIDERS = {
@@ -149,9 +150,10 @@ def generate(provider, model, key, cap, instructions, prompt):
 def make_draft(project, raw):
     provider, model, key, cap = configuration(raw)
     field, block_id = raw.get('field'), raw.get('block')
-    container, key_name = target(project, field, block_id)
+    page = text_field(raw, 'page', 64)
+    container, key_name = target(page_data(project, page), field, block_id)
     original = container[key_name]
-    language = text_field(raw, 'language', 32) or project['lang']
+    language = text_field(raw, 'language', 32) or page_data(project, page)['lang']
     goal = text_field(raw, 'goal', 2000)
     operation = text_field(raw, 'operation', 20)
     if operation not in OPERATIONS:
@@ -170,7 +172,7 @@ def make_draft(project, raw):
     candidate = generate(provider, model, key, cap, instructions, prompt)
     if len(candidate) > LIMITS[field]:
         raise ValueError(f'Черновик превышает лимит поля в {LIMITS[field]} символов.')
-    return dict(id=uuid4().hex, project=project['id'], revision=project['revision'],
+    return dict(id=uuid4().hex, project=project['id'], revision=project['revision'], page=page,
                 block=block_id if field not in {'title', 'description'} else None,
                 field=field, original=original, candidate=candidate, provider=provider, model=model,
                 created=datetime.now(UTC).isoformat())
@@ -178,7 +180,8 @@ def make_draft(project, raw):
 def apply_draft(store, project, draft, revision):
     if type(revision) is not int or revision != project['revision']:
         raise Conflict('Проект изменился. Откройте текущую версию перед применением.')
-    container, key = target(project, draft['field'], draft['block'])
+    page = page_data(project, draft.get('page', ''))
+    container, key = target(page, draft['field'], draft['block'])
     if container[key] != draft['original']:
         raise Conflict('Целевое поле изменилось после генерации. Создайте новый черновик.')
     container[key] = draft['candidate']

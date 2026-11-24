@@ -12,6 +12,7 @@ import webbrowser
 
 from backup import LIMIT, MEDIA_LIMIT, make_backup, media_type, restore_backup, write_asset
 from importer import import_url
+from pages import change_page
 from presets import TYPES, block, default_body, presets
 from render import WEB, asset_path, audit, export, render
 from storage import Conflict, Store, clean
@@ -76,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             target = urlsplit(self.path)
-            self.route(target.path, write, parse_qs(target.query))
+            self.route(target.path, write, parse_qs(target.query, keep_blank_values=True))
         except Conflict as exc:
             self.json({'error': str(exc)}, 409)
         except KeyError as exc:
@@ -121,7 +122,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(dict(projects=store.list(), templates=[p['name'] for p in catalog], types=TYPES))
             if path.startswith('/preview/'):
                 ident = path.removeprefix('/preview/')
-                html, _ = render(store.get(ident), directory, preview=True)
+                html, _ = render(store.get(ident), directory, preview=True, slug=query.get('page', [''])[0])
                 return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)
             if path.startswith('/api/project/'):
                 ident = path.removeprefix('/api/project/')
@@ -198,6 +199,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/mcp/review':
             return self.json(mcp_proposals.review(store, data.get('id'), data.get('proposal'),
                                                   data.get('decision'), data.get('revision')))
+        if path == '/api/page':
+            return self.json(change_page(store, data))
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -222,7 +225,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/backup':
             return self.reply(make_backup(data, directory), 'application/zip', download='project-backup.zip')
         if path == '/api/audit':
-            return self.json(audit(clean(data), directory))
+            return self.json(audit(clean(data), directory, data.get('audit_page', '')))
         if path == '/api/export':
             return self.reply(export(clean(data), directory), 'application/zip', download='site.zip')
         raise KeyError('Действие не найдено.')

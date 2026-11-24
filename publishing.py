@@ -1,12 +1,13 @@
 """Publish a saved page to a Vercel Preview deployment."""
 from base64 import b64encode
 from datetime import UTC, datetime
+from pathlib import Path
 from http.client import HTTPSConnection, HTTPException
 import json
 import re
 from urllib.parse import urlencode
 
-from render import WEB, asset_path, render
+from render import all_blocks, asset_path, site_files
 
 BODY_LIMIT = 3 * 1024 * 1024
 PROJECT_ID = re.compile(r'prj_[A-Za-z0-9]{1,100}\Z')
@@ -98,25 +99,18 @@ def api_request(method, path, token, team='', data=None):
         connection.close()
 
 def preview_files(project, directory):
-    for block in project['blocks']:
-        # Missing assets are also reported by the editor audit.
-        if block['image']:
-            if not asset_path(block['image'], directory):
-                raise ValueError('В проекте есть недоступные медиа. Сначала замените или уберите их.')
-    html, assets = render(dict(project, base=''), directory)
-    files = {
-        'index.html': html.encode(), 'site.css': (WEB / 'site.css').read_bytes(),
-        'robots.txt': b'User-agent: *\nDisallow: /\n',
-        'vercel.json': json.dumps({'headers': [{'source': '/(.*)', 'headers': [
-            {'key': 'X-Robots-Tag', 'value': 'noindex'}
-        ]}]}).encode(),
-    }
-    if sum(path.stat().st_size for path in assets) + sum(map(len, files.values())) > BODY_LIMIT:
+    if any(block['image'] and not asset_path(block['image'], directory) for block in all_blocks(project)):
+        raise ValueError('В проекте есть недоступные медиа. Сначала замените или уберите их.')
+    files = site_files(dict(project, base=''), directory)
+    files['vercel.json'] = json.dumps({'headers': [{'source': '/(.*)', 'headers': [
+        {'key': 'X-Robots-Tag', 'value': 'noindex'}
+    ]}]}).encode()
+    if sum(value.stat().st_size if isinstance(value, Path) else len(value)
+           for value in files.values()) > BODY_LIMIT:
         raise ValueError('Встроенный Preview поддерживает до 3 МБ файлов. Используйте ZIP для более крупных сайтов.')
-    for path in sorted(assets):
-        files['assets/' + path.name] = path.read_bytes()
-    return [{'file': path, 'data': b64encode(data).decode(), 'encoding': 'base64'}
-            for path, data in files.items()]
+    return [{'file': filename,
+             'data': b64encode(value.read_bytes() if isinstance(value, Path) else value).decode(),
+             'encoding': 'base64'} for filename, value in files.items()]
 
 def summarize(response, expected=None):
     ident = response.get('id', '')
