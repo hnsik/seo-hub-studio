@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from pathlib import Path
 import os
 from tempfile import TemporaryDirectory
@@ -9,11 +10,20 @@ from playwright.sync_api import sync_playwright, expect
 
 from app import make_server
 
+@contextmanager
+def browser_server(root):
+    with make_server(root) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            worker.join(timeout=5)
+
 class BrowserTests(unittest.TestCase):
     def test_editor_and_mobile_export(self):
-        with TemporaryDirectory() as directory, make_server(directory) as server, sync_playwright() as tools:
-            worker = Thread(target=server.serve_forever, daemon=True)
-            worker.start()
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
             page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
             errors = []
@@ -67,7 +77,7 @@ class BrowserTests(unittest.TestCase):
             page.get_by_role('button', name='Языковая версия', exact=True).click()
             page.get_by_label('Название в меню').fill('Português')
             page.get_by_label('Адрес без .html').fill('pt')
-            page.get_by_label('Код языка').fill('pt-BR')
+            page.get_by_role('dialog').get_by_label('Код языка').fill('pt-BR')
             page.get_by_role('button', name='Создать языковую версию').click()
             expect(page.frame_locator('#preview').locator('html')).to_have_attribute('lang', 'pt-BR')
             expect(page.frame_locator('#preview').locator('.language-links')).to_contain_text('pt-BR')
@@ -89,8 +99,6 @@ class BrowserTests(unittest.TestCase):
                 landing.close()
             self.assertEqual(errors, [])
             browser.close()
-            server.shutdown()
-            worker.join(timeout=5)
 
 if __name__ == '__main__':
     unittest.main()
