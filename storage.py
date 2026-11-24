@@ -68,7 +68,23 @@ def clean(data):
                 raise ValueError('Проверьте имя, язык и уникальность адреса страницы.')
             slugs.add(slug)
             page['blocks'] = clean_blocks(raw.get('blocks'), seen)
+            translation = field(raw, 'translation_of', 64)
+            if translation:
+                page['translation_of'] = translation
             result['pages'].append(page)
+        by_slug = {page['slug']: page for page in result['pages']}
+        locales = {}
+        for page in result['pages']:
+            original = page.get('translation_of')
+            if not original:
+                continue
+            reference = result if original == 'index' else by_slug.get(original)
+            if not reference or original == page['slug'] or reference.get('translation_of'):
+                raise ValueError('Языковая версия должна ссылаться на исходную страницу.')
+            known = locales.setdefault(original, {reference['lang'].casefold()})
+            if page['lang'].casefold() in known:
+                raise ValueError('Для этой страницы уже есть версия на выбранном языке.')
+            known.add(page['lang'].casefold())
     if len(json.dumps(result, ensure_ascii=False).encode()) > 1_400_000:
         raise ValueError('Размер структуры проекта превышает 1,4 МБ.')
     return result

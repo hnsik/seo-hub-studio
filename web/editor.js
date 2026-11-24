@@ -99,7 +99,7 @@ function activePage() {
 function displayPagePicker() {
   const picker = $('pages');
   picker.replaceChildren(new Option('Главная', ''));
-  for (const page of state.project.pages ?? []) picker.add(new Option(page.name, page.slug));
+  for (const page of state.project.pages ?? []) picker.add(new Option(page.translation_of ? `${page.name} · ${page.lang}` : page.name, page.slug));
   picker.value = state.slug;
   $('page-remove').disabled = !state.slug;
 }
@@ -369,7 +369,7 @@ $('pages').onchange = action(async () => {
   selectPage(slug);
 });
 
-function pageForm(copy) {
+function pageForm(copy, localized = false) {
   const previous = state.slug;
   const name = element('input');
   name.maxLength = 140;
@@ -380,9 +380,12 @@ function pageForm(copy) {
     name.value = (activePage().name + ' — копия').slice(0, 140);
     slug.value = previous ? (previous.slice(0, 58).replace(/-+$/, '') + '-copy') : 'home-copy';
   }
+  const language = element('input');
+  language.maxLength = 24;
+  language.placeholder = 'pt-BR';
   const feedback = element('p');
   feedback.setAttribute('role', 'status');
-  const submit = element('button', copy ? 'Копировать' : 'Создать', 'primary');
+  const submit = element('button', localized ? 'Создать языковую версию' : copy ? 'Копировать' : 'Создать', 'primary');
   function label(title, control) {
     const item = element('label', title);
     item.append(control);
@@ -394,8 +397,8 @@ function pageForm(copy) {
       await save();
       const requested = slug.value.trim();
       const result = await api('page', {
-        id: state.project.id, revision: state.project.revision, action: copy ? 'duplicate' : 'create',
-        name: name.value, slug: requested, from: previous
+        id: state.project.id, revision: state.project.revision, action: localized ? 'localize' : copy ? 'duplicate' : 'create',
+        name: name.value, slug: requested, from: previous, language: language.value.trim()
       });
       $('dialog').close();
       open(result, requested);
@@ -405,12 +408,19 @@ function pageForm(copy) {
       submit.disabled = false;
     }
   };
-  dialog(copy ? 'Копирование страницы' : 'Новая страница',
-    [label('Название в меню', name), label('Адрес без .html', slug), submit, feedback]);
+  const inputs = [label('Название в меню', name), label('Адрес без .html', slug)];
+  if (localized) {
+    slug.value = '';
+    name.value = '';
+    inputs.push(label('Код языка', language), element('small', 'Содержимое копируется из выбранной страницы. Переведите нужные блоки и SEO-поля. Языковые ссылки будут связаны с оригиналом.'));
+  }
+  dialog(localized ? 'Языковая версия' : copy ? 'Копирование страницы' : 'Новая страница',
+    [...inputs, submit, feedback]);
 }
 
 $('page-new').onclick = () => { if (state.project) pageForm(false); };
 $('page-copy').onclick = () => { if (state.project) pageForm(true); };
+$('page-localize').onclick = () => { if (state.project) pageForm(true, true); };
 $('page-remove').onclick = action(async () => {
   if (!state.slug || !window.confirm('Убрать страницу «' + activePage().name + '»? Её можно вернуть из истории.')) return;
   await save();

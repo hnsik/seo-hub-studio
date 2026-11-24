@@ -13,17 +13,23 @@ def change_page(store, data):
         raise ValueError('Укажите короткий адрес страницы, например guide.')
     if action == 'remove':
         pages.remove(page_data(project, slug))
-    elif action in ('create', 'duplicate'):
+        for item in pages:
+            if item.get('translation_of') == slug:
+                item.pop('translation_of')
+    elif action in ('create', 'duplicate', 'localize'):
         name = data.get('name')
         if not isinstance(name, str) or not name.strip() or len(name) > 140:
             raise ValueError('Укажите название страницы длиной до 140 символов.')
         name = name.strip()
-        if action == 'duplicate':
+        if action in ('duplicate', 'localize'):
             source_slug = data.get('from', '')
             if not isinstance(source_slug, str):
                 raise ValueError('Некорректный адрес исходной страницы.')
             source = page_data(project, source_slug)
             entry = {key: deepcopy(source[key]) for key in ('title', 'description', 'lang', 'blocks')}
+            if action == 'localize':
+                entry['lang'] = data.get('language')
+                entry['translation_of'] = source.get('translation_of') or source_slug or 'index'
             for content in entry['blocks']:
                 content['id'] = uuid4().hex
         else:

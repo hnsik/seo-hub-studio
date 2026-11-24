@@ -49,6 +49,16 @@ def page_data(project, slug=''):
         raise KeyError('Страница не найдена.')
     return page
 
+def translations(project, slug=''):
+    current = page_data(project, slug)
+    origin = current.get('translation_of') or slug or 'index'
+    reference_slug = '' if origin == 'index' else origin
+    reference = page_data(project, reference_slug)
+    options = [(reference_slug, reference['lang'])]
+    options.extend((page['slug'], page['lang']) for page in project.get('pages', [])
+                   if page.get('translation_of') == origin)
+    return options if len(options) > 1 else []
+
 def all_blocks(project):
     yield from project['blocks']
     for page in project.get('pages', []):
@@ -57,6 +67,7 @@ def all_blocks(project):
 def render(project, directory, preview=False, slug=''):
     page = page_data(project, slug)
     extra = project.get('pages', [])
+    locales = translations(project, slug)
     page_links = {'index.html': ('?page=' if preview else 'index.html')}
     for item in extra:
         page_links[item['slug'] + '.html'] = '?page=' + item['slug'] if preview else item['slug'] + '.html'
@@ -100,9 +111,17 @@ def render(project, directory, preview=False, slug=''):
             nav = ''.join(f'<a href="{href}">{label}</a>' for href, label in
                           (('#top', 'Главная'), ('#about', 'Обзор')) if href in available_anchors)
             if extra:
-                entries = [('index.html', 'Главная')] + [(item['slug'] + '.html', item['name']) for item in extra]
+                entries = [('index.html', 'Главная')] + [(item['slug'] + '.html', item['name']) for item in extra if not item.get('translation_of')]
                 nav = ''.join(f'<a href="{page_links[ref]}">{escape(name)}</a>' for ref, name in entries)
-            sections.append(f'<header{block_attr}><div class="wrap"><strong>{title}</strong><nav>{nav}</nav>{button}</div></header>')
+            languages = ''
+            if locales:
+                language_links = []
+                for locale_slug, code in locales:
+                    ref = (locale_slug or 'index') + '.html'
+                    current = ' aria-current="page"' if locale_slug == slug else ''
+                    language_links.append(f'<a href="{page_links[ref]}" lang="{escape(code)}"{current}>{escape(code)}</a>')
+                languages = '<nav class="language-links" aria-label="Languages">' + ''.join(language_links) + '</nav>'
+            sections.append(f'<header{block_attr}><div class="wrap"><strong>{title}</strong><nav>{nav}</nav>{languages}{button}</div></header>')
         elif kind == 'hero':
             hero_id = '' if top_anchor else ' id="top"'
             top_anchor = True
@@ -133,20 +152,28 @@ def render(project, directory, preview=False, slug=''):
         else:
             sections.append(f'{prefix}>{heading}{media}{paragraph}{button}</section>')
     base = canonical(project)
+    alternates = ''
+    if base and locales:
+        options = locales + [(locales[0][0], 'x-default')]
+        for locale_slug, code in options:
+            alt_url = base + (locale_slug + '.html' if locale_slug else '')
+            alternates += f'<link rel="alternate" hreflang="{escape(code)}" href="{escape(alt_url)}">'
     if base and slug:
         base += slug + '.html'
     canonical_tag = f'<link rel="canonical" href="{escape(base)}">' if base else ''
     robots = '<meta name="robots" content="noindex">' if preview or not base else ''
     css_path = '/site.css' if preview else 'site.css'
+    rtl = page['lang'].lower().split('-')[0] in {'ar', 'fa', 'he', 'ur', 'ps', 'dv', 'yi', 'sd', 'ug'}
+    direction = ' dir="rtl"' if rtl else ''
     motion = ' motion' if project['motion'] else ''
     html = f"""<!doctype html>
-<html lang="{escape(page['lang'])}"><head><meta charset="utf-8">
+<html lang="{escape(page['lang'])}"{direction}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(page['title'])}</title>
 <meta name="description" content="{escape(page['description'])}">
 <meta property="og:title" content="{escape(page['title'])}">
 <meta property="og:description" content="{escape(page['description'])}">
-{robots}{canonical_tag}<link rel="stylesheet" href="{css_path}">
+{robots}{canonical_tag}{alternates}<link rel="stylesheet" href="{css_path}">
 <style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{styles(page['blocks'])}</style>
 </head><body class="site{motion}">{''.join(sections)}</body></html>"""
     return html, assets
@@ -202,11 +229,22 @@ def site_files(project, directory):
     base = canonical(project)
     if base:
         files['robots.txt'] = f'User-agent: *\nAllow: /\nSitemap: {base}sitemap.xml\n'.encode()
-        locations = [base] + [base + filename for _, filename in pages[1:]]
-        urls = ''.join(f'<url><loc>{escape(location)}</loc></url>' for location in locations)
+        urls = []
+        has_locales = False
+        for slug, filename in pages:
+            location = base + (filename if slug else '')
+            variants = translations(project, slug)
+            alternatives = ''
+            if variants:
+                has_locales = True
+                for locale_slug, code in variants + [(variants[0][0], 'x-default')]:
+                    href = base + (locale_slug + '.html' if locale_slug else '')
+                    alternatives += f'<xhtml:link rel="alternate" hreflang="{escape(code)}" href="{escape(href)}"/>'
+            urls.append(f'<url><loc>{escape(location)}</loc>{alternatives}</url>')
+        namespace = ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' if has_locales else ''
         files['sitemap.xml'] = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-                                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-                                f'{urls}</urlset>').encode()
+                                f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"{namespace}>'
+                                f'{"".join(urls)}</urlset>').encode()
     else:
         files['robots.txt'] = b'User-agent: *\nDisallow: /\n'
     return files

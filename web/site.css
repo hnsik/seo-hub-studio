@@ -40,3 +40,6 @@ hr{border:0;border-top:1px solid #ffffff18}
 }
 @media(prefers-reduced-motion:no-preference){.motion .hero img{animation:reveal .55s ease-out both}.motion .cta{transition:filter .2s}.motion .cta:hover{filter:brightness(1.2)}}
 @keyframes reveal{from{opacity:.5}to{opacity:1}}
+.language-links{padding-inline:6px}
+.language-links a[aria-current=page]{font-weight:700;text-decoration:none}
+[dir=rtl] .hero img{inset-inline-start:auto;inset-inline-end:0}

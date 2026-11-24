@@ -64,6 +64,16 @@ class BrowserTests(unittest.TestCase):
             expect(page.frame_locator('#preview').locator('h1')).to_have_text('My Guide')
             page.get_by_label('Страница', exact=True).select_option('')
             expect(page.frame_locator('#preview').locator('h1')).to_have_text('Мой новый обзор')
+            page.get_by_role('button', name='Языковая версия', exact=True).click()
+            page.get_by_label('Название в меню').fill('Português')
+            page.get_by_label('Адрес без .html').fill('pt')
+            page.get_by_label('Код языка').fill('pt-BR')
+            page.get_by_role('button', name='Создать языковую версию').click()
+            expect(page.frame_locator('#preview').locator('html')).to_have_attribute('lang', 'pt-BR')
+            expect(page.frame_locator('#preview').locator('.language-links')).to_contain_text('pt-BR')
+            page.get_by_role('button', name='Медиатека', exact=True).click()
+            expect(page.locator('.media-card')).to_have_count(3)
+            page.get_by_role('button', name='Закрыть').click()
             projects = page.request.get(origin + '/api/library').json()['projects']
             for name in ('Crash Miner', 'Aviamasters', 'Falling Pickaxe'):
                 project = next(p for p in projects if p['name'] == name)

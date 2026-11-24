@@ -47,6 +47,27 @@ class PageTests(unittest.TestCase):
         result = self.change(site, action='remove', slug='home-copy')
         self.assertNotIn('pages', result)
 
+    def test_language_versions_link_reciprocally_and_export(self):
+        site = self.change(self.project, action='localize', name='العربية', slug='ar', language='ar', **{'from': ''})
+        site['base'] = 'https://example.org/'
+        with ZipFile(BytesIO(export(site, self.store.assets))) as archive:
+            original = archive.read('index.html')
+            translated = archive.read('ar.html')
+            sitemap = archive.read('sitemap.xml')
+            self.assertIn(b'hreflang="ar" href="https://example.org/ar.html"', original)
+            self.assertIn(b'hreflang="x-default" href="https://example.org/"', translated)
+            self.assertIn(b'<html lang="ar" dir="rtl">', translated)
+            self.assertIn(b'xmlns:xhtml="http://www.w3.org/1999/xhtml"', sitemap)
+        with self.assertRaises(ValueError):
+            self.change(site, action='localize', name='Duplicate', slug='duplicate', language='AR', **{'from': 'ar'})
+
+    def test_removing_source_keeps_translation_as_independent_page(self):
+        site = self.change(self.project, action='create', name='Guide', slug='guide')
+        site = self.change(site, action='localize', name='Guia', slug='guia', language='pt-BR', **{'from': 'guide'})
+        site = self.change(site, action='remove', slug='guide')
+        self.assertEqual(len(site['pages']), 1)
+        self.assertNotIn('translation_of', site['pages'][0])
+
     def test_backup_contains_custom_media_on_additional_page(self):
         site = self.change(self.project, action='create', name='Guide', slug='game-guide')
         payload = (WEB / 'assets' / 'crash.webp').read_bytes()
