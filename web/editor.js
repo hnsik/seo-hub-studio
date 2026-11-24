@@ -3,6 +3,9 @@
 const $ = (id) => document.getElementById(id);
 const state = { project: null, selected: null, slug: '', tab: 'content', dirty: false, saveTask: null, timer: null };
 const preview = $('preview');
+let draggedBlock = null;
+let targetWidth = 1366;
+let responsiveDevice = 'mobile';
 let catalog;
 
 function element(tag, text, className) {
@@ -131,6 +134,40 @@ function displayBlocks() {
       setTab('content');
       displayBlocks();
     };
+    button.draggable = true;
+    button.ondragstart = (event) => {
+      draggedBlock = block.id;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', block.id);
+      button.classList.add('dragging');
+    };
+    button.ondragend = () => {
+      draggedBlock = null;
+      button.classList.remove('dragging');
+      document.querySelectorAll('#blocks .drop-target').forEach((item) => item.classList.remove('drop-target'));
+    };
+    row.ondragover = (event) => {
+      if (!draggedBlock || draggedBlock === block.id) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      row.classList.add('drop-target');
+    };
+    row.ondragleave = () => row.classList.remove('drop-target');
+    row.ondrop = (event) => {
+      if (!draggedBlock || event.dataTransfer.getData('text/plain') !== draggedBlock) return;
+      event.preventDefault();
+      const blocks = activePage().blocks;
+      const from = blocks.findIndex((item) => item.id === draggedBlock);
+      const to = blocks.indexOf(block);
+      if (from === -1 || to === -1 || from === to) return;
+      const [moved] = blocks.splice(from, 1);
+      blocks.splice(to, 0, moved);
+      draggedBlock = null;
+      state.selected = moved.id;
+      displayBlocks();
+      fields();
+      changed();
+    };
     row.append(button);
     return row;
   });
@@ -159,12 +196,64 @@ function setTab(tab) {
   fields();
 }
 
+function responsiveFields(box, page) {
+  const block = page.blocks.find((item) => item.id === state.selected);
+  if (!block) {
+    box.append(element('small', 'Выберите блок для настройки.'));
+    return;
+  }
+  const devices = { mobile: 'Смартфон', tablet: 'Планшет', desktop: 'Десктоп' };
+  const choices = element('select');
+  Object.entries(devices).forEach(([key, caption]) => choices.add(new Option(caption, key)));
+  choices.value = responsiveDevice;
+  choices.onchange = () => {
+    responsiveDevice = choices.value;
+    setViewport({ mobile: 390, tablet: 768, desktop: 1366 }[responsiveDevice]);
+    fields();
+  };
+  const layout = block.layout?.[responsiveDevice] ?? {};
+  const hidden = element('input');
+  hidden.type = 'checkbox';
+  hidden.checked = layout.hidden ?? false;
+  const padding = element('input');
+  padding.type = 'number';
+  padding.min = 0;
+  padding.max = 128;
+  padding.placeholder = 'По теме';
+  padding.value = layout.padding ?? '';
+  const align = element('select');
+  Object.entries({ '': 'По теме', left: 'Слева', center: 'По центру', right: 'Справа' })
+    .forEach(([key, caption]) => align.add(new Option(caption, key)));
+  align.value = layout.align ?? '';
+  function wrap(text, control) {
+    const label = element('label', text);
+    label.append(control);
+    return label;
+  }
+  function update() {
+    if (!padding.validity.valid) {
+      status('Укажите целый отступ от 0 до 128.', true);
+      return;
+    }
+    block.layout ??= {};
+    block.layout[responsiveDevice] = {
+      hidden: hidden.checked, padding: padding.value === '' ? null : Number(padding.value), align: align.value
+    };
+    changed();
+  }
+  hidden.onchange = padding.oninput = align.onchange = update;
+  box.append(wrap('Устройство', choices), wrap('Скрыть блок', hidden),
+    wrap('Вертикальный отступ, px', padding), wrap('Выравнивание текста', align),
+    element('small', 'Смартфон до 599 px, планшет 600–1023 px, десктоп от 1024 px.'));
+}
+
 function fields() {
   const project = state.project;
   const box = $('fields');
   box.replaceChildren();
   if (!project) return;
   const page = activePage();
+  if (state.tab === 'responsive') { responsiveFields(box, page); return; }
   if (state.tab === 'design') {
     box.append(field('Цвет фона', project, 'background', { type: 'color' }),
       field('Цвет акцента', project, 'accent', { type: 'color' }),
@@ -328,10 +417,16 @@ $('page-remove').onclick = action(async () => {
   open(await api('page', { action: 'remove', id: state.project.id, revision: state.project.revision, slug: state.slug }));
 });
 
-$('audit').onclick = action(async () => {
-  const checks = await api('audit', { ...state.project, audit_page: state.slug });
-  dialog('Локальный SEO-аудит', checks.map(([label, ok]) => element('p', (ok ? '✓ ' : '△ ') + label, ok ? 'pass' : 'warn')));
-});
+function localAudit(mobile) {
+  return action(async () => {
+    const checks = await api(mobile ? 'audit-mobile' : 'audit', { ...state.project, audit_page: state.slug });
+    const items = checks.map(([label, ok]) => element('p', (ok ? '✓ ' : '△ ') + label, ok ? 'pass' : 'warn'));
+    if (mobile) items.push(element('small', 'Проверки структуры и ресурсов. Скорость загрузки здесь не измеряется.'));
+    dialog(mobile ? 'Мобильные проверки' : 'Локальный SEO-аудит', items);
+  });
+}
+$('audit').onclick = localAudit(false);
+$('audit-mobile').onclick = localAudit(true);
 async function download(endpoint, suffix) {
   await save();
   const blob = await api(endpoint, state.project);
@@ -399,13 +494,32 @@ $('history').onclick = action(async () => {
 });
 $('close').onclick = () => $('dialog').close();
 document.querySelectorAll('[data-tab]').forEach((button) => { button.onclick = () => setTab(button.dataset.tab); });
+const widthPicker = $('viewport');
+[320, 360, 375, 390, 414, 430, 599, 768, 1024, 1366, 1600, 1920]
+  .forEach((width) => widthPicker.add(new Option(width + ' px', width)));
+
+function fitViewport() {
+  const area = preview.parentElement.clientWidth - 12;
+  if (area <= 0) return;
+  preview.style.width = targetWidth + 'px';
+  preview.style.zoom = Math.min(1, area / targetWidth);
+}
+
+function setViewport(width) {
+  targetWidth = width;
+  widthPicker.value = String(width);
+  document.querySelectorAll('[data-size]').forEach((button) => {
+    button.setAttribute('aria-pressed', String(Number(button.dataset.size) === width));
+  });
+  fitViewport();
+}
+
+widthPicker.onchange = () => setViewport(Number(widthPicker.value));
 document.querySelectorAll('[data-size]').forEach((button) => {
-  button.onclick = () => {
-    document.querySelectorAll('[data-size]').forEach((item) => item.setAttribute('aria-pressed', String(item === button)));
-    preview.style.width = Number(button.dataset.size) ? button.dataset.size + 'px' : '100%';
-    preview.style.maxWidth = '100%';
-  };
+  button.onclick = () => setViewport(Number(button.dataset.size));
 });
+new ResizeObserver(fitViewport).observe(preview.parentElement);
+setViewport(1366);
 window.addEventListener('beforeunload', (event) => { if (state.dirty || state.saveTask) event.preventDefault(); });
 document.addEventListener('keydown', (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {

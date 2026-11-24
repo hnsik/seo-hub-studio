@@ -14,7 +14,7 @@ from backup import LIMIT, MEDIA_LIMIT, make_backup, media_type, restore_backup, 
 from importer import import_url
 from pages import change_page
 from presets import TYPES, block, default_body, presets
-from render import WEB, asset_path, audit, export, render
+from render import WEB, asset_path, audit, export, mobile_audit, render
 from storage import Conflict, Store, clean
 import ai_content
 import analytics
@@ -224,6 +224,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(store.restore(data.get('id'), data.get('version'), data.get('revision')))
         if path == '/api/backup':
             return self.reply(make_backup(data, directory), 'application/zip', download='project-backup.zip')
+        if path == '/api/audit-mobile':
+            return self.json(mobile_audit(clean(data), directory, data.get('audit_page', '')))
         if path == '/api/audit':
             return self.json(audit(clean(data), directory, data.get('audit_page', '')))
         if path == '/api/export':

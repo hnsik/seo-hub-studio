@@ -70,3 +70,6 @@ dialog::backdrop{background:#05070bbb}
 .deployments{display:grid;gap:7px;max-height:38vh;overflow:auto}
 .deployment{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px;border:1px solid var(--line);border-radius:8px}
 .deployment small{margin:0}
+.canvas iframe{flex:0 0 auto;max-width:none}
+#blocks button.dragging{opacity:.5}
+#blocks li.drop-target{outline:2px solid var(--violet);outline-offset:-2px;border-radius:8px}

@@ -6,6 +6,7 @@ import re
 import sqlite3
 from uuid import uuid4
 
+from responsive import clean_layout
 from presets import TYPES, presets
 from render import ASSET, HEX, LANG, SLUG
 
@@ -34,6 +35,7 @@ def clean(data):
         for raw in blocks:
             if not isinstance(raw, dict):
                 raise ValueError('Некорректный блок.')
+            layout = clean_layout(raw.get('layout'))
             row = {key: field(raw, key, limit) for key, limit in
                    [('id', 32), ('kind', 20), ('title', 240), ('body', 12000),
                     ('image', 80), ('alt', 240), ('button', 100), ('url', 2000)]}
@@ -42,6 +44,8 @@ def clean(data):
             if row['image'] and not ASSET.fullmatch(row['image']):
                 raise ValueError('Некорректное имя медиафайла.')
             seen.add(row['id'])
+            if layout:
+                row['layout'] = layout
             result.append(row)
         return result
 

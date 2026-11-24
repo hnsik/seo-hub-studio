@@ -1,6 +1,14 @@
 name: Windows x64
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/windows.yml"
+      - "build-windows.ps1"
+      - "test-windows-install.ps1"
+      - "SEOHubStudio.iss"
+permissions:
+  contents: read
 jobs:
   package:
     runs-on: windows-2022
@@ -13,7 +21,9 @@ jobs:
           architecture: x64
       - run: choco install innosetup --yes --no-progress
       - run: ./build-windows.ps1
+      - run: ./test-windows-install.ps1
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: SEOHubStudio-Setup-x64
           path: installer/SEOHubStudio-Setup-x64.exe

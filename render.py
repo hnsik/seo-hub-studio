@@ -5,6 +5,8 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile, ZIP_DEFLATED
 from io import BytesIO
 
+from responsive import styles, visible
+
 WEB = Path(__file__).resolve().parent / 'web'
 HEX = re.compile(r'#[0-9a-fA-F]{6}\Z')
 SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*\Z')
@@ -86,7 +88,8 @@ def render(project, directory, preview=False, slug=''):
                 media = f'<img src="{source}" alt="{escape(b["alt"] or b["title"])}" loading="{loading}">'
         href = page_link(b['url'])
         button = f'<a class="cta" href="{escape(href)}">{escape(b["button"])}</a>' if href and b['button'] else ''
-        prefix = f'<section class="{kind} wrap"'
+        block_attr = f' data-block="{b["id"]}"'
+        prefix = f'<section class="{kind} wrap"{block_attr}'
         if kind == 'text' and not anchor:
             prefix += ' id="about"'
             anchor = True
@@ -99,11 +102,11 @@ def render(project, directory, preview=False, slug=''):
             if extra:
                 entries = [('index.html', 'Главная')] + [(item['slug'] + '.html', item['name']) for item in extra]
                 nav = ''.join(f'<a href="{page_links[ref]}">{escape(name)}</a>' for ref, name in entries)
-            sections.append(f'<header><div class="wrap"><strong>{title}</strong><nav>{nav}</nav>{button}</div></header>')
+            sections.append(f'<header{block_attr}><div class="wrap"><strong>{title}</strong><nav>{nav}</nav>{button}</div></header>')
         elif kind == 'hero':
             hero_id = '' if top_anchor else ' id="top"'
             top_anchor = True
-            sections.append(f'<section class="hero"{hero_id}>{media}<div class="wrap"><h1>{title}</h1>{paragraph}{button}</div></section>')
+            sections.append(f'<section class="hero"{hero_id}{block_attr}>{media}<div class="wrap"><h1>{title}</h1>{paragraph}{button}</div></section>')
         elif kind == 'features':
             cards = ''.join(f'<article><span aria-hidden="true">◇</span><h3>{a}</h3><p>{v}</p></article>' for a,v in terms)
             sections.append(f'{prefix}>{heading}<div class="cards">{cards}</div></section>')
@@ -121,9 +124,9 @@ def render(project, directory, preview=False, slug=''):
                             for label, value in pairs(b['body']) if (url := page_link(value)))
             sections.append(f'{prefix}>{heading}<ul>{links}</ul>{button}</section>')
         elif kind == 'footer':
-            sections.append(f'<footer><div class="wrap"><strong>{title}</strong>{paragraph}{button}</div></footer>')
+            sections.append(f'<footer{block_attr}><div class="wrap"><strong>{title}</strong>{paragraph}{button}</div></footer>')
         elif kind == 'divider':
-            sections.append('<hr class="wrap">')
+            sections.append(f'<hr class="wrap"{block_attr}>')
         elif kind in {'image', 'video'}:
             if media or body:
                 sections.append(f'{prefix}>{heading}{media}{paragraph}{button}</section>')
@@ -144,7 +147,7 @@ def render(project, directory, preview=False, slug=''):
 <meta property="og:title" content="{escape(page['title'])}">
 <meta property="og:description" content="{escape(page['description'])}">
 {robots}{canonical_tag}<link rel="stylesheet" href="{css_path}">
-<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}</style>
+<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{styles(page['blocks'])}</style>
 </head><body class="site{motion}">{''.join(sections)}</body></html>"""
     return html, assets
 
@@ -171,6 +174,22 @@ def audit(project, directory, slug=''):
                                             for b in page['blocks'])),
         ('Язык документа указан', bool(LANG.fullmatch(page['lang']))),
     ]
+
+def mobile_audit(project, directory, slug=''):
+    page = page_data(project, slug)
+    blocks = [block for block in page['blocks'] if visible(block, 'mobile')]
+    heroes = [block for block in blocks if block['kind'] == 'hero']
+    images = [block for block in blocks if block['image'] and not block['image'].endswith('.mp4')]
+    media = {path for block in page['blocks'] if block['image'] and (path := asset_path(block['image'], directory))}
+    missing = any(block['image'] and not asset_path(block['image'], directory) for block in blocks)
+    report = [
+        ('Один видимый непустой H1 на смартфоне', len(heroes) == 1 and bool(heroes[0]['title'].strip())),
+        ('Видимые изображения имеют alt', all(block['alt'].strip() for block in images)),
+        ('Мобильные медиа доступны', not missing),
+        ('Общий вес медиа страницы до 2 МБ', sum(path.stat().st_size for path in media) <= 2_000_000),
+        ('Страница содержит видимые блоки', bool(blocks)),
+    ]
+    return report
 
 def site_files(project, directory):
     pages = [('', 'index.html')] + [(p['slug'], p['slug'] + '.html') for p in project.get('pages', [])]
