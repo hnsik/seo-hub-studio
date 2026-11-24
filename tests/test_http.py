@@ -134,6 +134,22 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b'term,1,2,50,7', data)
 
+    def test_ai_draft_review_and_application(self):
+        _, catalog = self.request('/api/library')
+        project = catalog['projects'][0]
+        data = {'id': project['id'], 'revision': project['revision'], 'provider': 'openai',
+                'model': 'test-model', 'key': 'sample-key', 'field': 'title',
+                'operation': 'rewrite', 'max_tokens': 200, 'confirmed': True}
+        with patch('ai_content.generate', return_value='New SEO title'):
+            status, draft = self.request('/api/ai/generate', data)
+        self.assertEqual(status, 200)
+        status, history = self.request('/api/ai/drafts/' + project['id'])
+        self.assertEqual(history, [draft])
+        self.assertNotIn('sample-key', str(history))
+        status, saved = self.request('/api/ai/apply', dict(data, draft=draft['id']))
+        self.assertEqual(status, 200)
+        self.assertEqual(saved['title'], 'New SEO title')
+
     def test_untrusted_origin_and_non_zip(self):
         self.assertEqual(self.request('/api/new', {'index': 0}, 'https://outside.test')[0], 403)
         self.assertEqual(self.request('/api/restore-backup', b'plain text')[0], 400)

@@ -15,6 +15,7 @@ from importer import import_url
 from presets import TYPES, block, default_body, presets
 from render import WEB, asset_path, audit, export, render
 from storage import Conflict, Store, clean
+import ai_content
 import analytics
 import publishing
 import research
@@ -89,6 +90,11 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path.startswith('/api/ai/drafts/'):
+                ident = path.removeprefix('/api/ai/drafts/')
+                store.get(ident)
+                with store.connect() as db:
+                    return self.json(ai_content.drafts(db, ident))
             if path.startswith('/api/analytics/'):
                 ident = path.removeprefix('/api/analytics/')
                 store.get(ident)
@@ -101,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/site.css'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/site.css'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -170,6 +176,19 @@ class Handler(BaseHTTPRequestHandler):
             if report is None:
                 raise KeyError('Сохранённый отчёт не найден.')
             return self.reply(analytics.export_csv(report), 'text/csv; charset=utf-8', download='search-analytics.csv')
+        if path == '/api/ai/generate':
+            project = store.get(data.get('id'))
+            if project['revision'] != data.get('revision'):
+                raise Conflict('Открыта устаревшая версия проекта.')
+            draft = ai_content.make_draft(project, data)
+            with store.connect() as db:
+                ai_content.save_draft(db, draft)
+            return self.json(draft)
+        if path == '/api/ai/apply':
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                draft = ai_content.get_draft(db, project['id'], data.get('draft'))
+            return self.json(ai_content.apply_draft(store, project, draft, data.get('revision')))
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -206,6 +225,7 @@ def make_server(root, port=0):
         research.create_tables(db)
         publishing.create_tables(db)
         analytics.create_tables(db)
+        ai_content.create_tables(db)
     server.catalog = presets()
     return server
 
