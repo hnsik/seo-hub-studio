@@ -580,6 +580,8 @@ function fields() {
       field('Метаописание', page, 'description', { multiline: true, limit: 700 }),
       field('Код языка', page, 'lang', { limit: 24 }),
       field('Публичный адрес', project, 'base', { placeholder: 'https://example.com/', limit: 400 }),
+      state.slug === '404' ? element('small', 'Страница 404 всегда исключена из индекса.')
+        : field('Исключить эту страницу из индекса', page, 'noindex', { type: 'checkbox' }),
       element('small', 'Публичный адрес нужен для canonical, sitemap и разрешения индексации.'),
       socialSettings(page, project));
     return;
@@ -1051,7 +1053,11 @@ $('audit-site').onclick = action(async () => {
     list.append(element('p', `${finding.page} · ${finding.message}`, finding.level === 'error' ? 'error-text' : 'warn'));
   }
   if (report.total > report.findings.length) list.append(element('small', 'Показаны первые 300 замечаний.'));
-  dialog('SEO-аудит всего сайта', [summary, list]);
+  const indexing = element('p', report.indexing.public_address
+    ? (report.indexing.excluded.length ? 'Исключены из индекса: ' + report.indexing.excluded.join(', ')
+      : 'Все страницы сайта разрешены к индексации.')
+    : 'Индексация отключена до указания публичного адреса.');
+  dialog('SEO-аудит всего сайта', [summary, indexing, list]);
 });
 async function download(endpoint, suffix) {
   await save();

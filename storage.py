@@ -43,6 +43,8 @@ def clean(data):
             raise ValueError('Favicon должен быть файлом PNG.')
         result['favicon'] = favicon
     add_social(result, data)
+    if data.get('noindex') is True:
+        result['noindex'] = True
     result['motion'] = data.get('motion') is True
     def clean_blocks(blocks, seen):
         if not isinstance(blocks, list) or len(blocks) > 100:
@@ -90,6 +92,8 @@ def clean(data):
             slugs.add(slug)
             page['blocks'] = clean_blocks(raw.get('blocks'), seen)
             add_social(page, raw)
+            if raw.get('noindex') is True:
+                page['noindex'] = True
             translation = field(raw, 'translation_of', 64)
             if translation:
                 page['translation_of'] = translation

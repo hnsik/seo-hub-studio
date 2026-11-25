@@ -5,7 +5,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from block_catalog import LINK_LIST_TYPES
-from render import asset_path, block_images, audit, pairs, page_data, render
+from render import asset_path, block_images, audit, canonical, indexable, pairs, page_data, render
 
 class PageMarkup(HTMLParser):
     def __init__(self):
@@ -53,7 +53,7 @@ def check_site(project, directory):
             address = urlsplit(target)
             if address.scheme or address.netloc:
                 continue
-            filename = unquote(address.path) or name
+            filename = ('index.html' if address.path == '/' else unquote(address.path).lstrip('/')) or name
             destination = pages.get(filename)
             if destination is None or address.fragment and unquote(address.fragment) not in destination[2].ids:
                 findings.append(dict(page=name, message=f'Внутренняя ссылка недоступна: {target}', level='error'))
@@ -68,4 +68,6 @@ def check_site(project, directory):
             for filename, _ in block_images(block):
                 if not asset_path(filename, directory):
                     findings.append(dict(page=name, message=f'Недоступный медиафайл: {filename}', level='error'))
-    return dict(pages=len(pages), findings=findings[:300], total=len(findings))
+    excluded = [name for name, (_, page, _) in pages.items() if not indexable(page)]
+    return dict(pages=len(pages), findings=findings[:300], total=len(findings),
+                indexing=dict(public_address=bool(canonical(project)), excluded=excluded))

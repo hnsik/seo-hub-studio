@@ -1,4 +1,6 @@
 from hashlib import sha256
+import json
+import re
 from io import BytesIO
 from tempfile import TemporaryDirectory
 import unittest
@@ -34,6 +36,57 @@ class PageTests(unittest.TestCase):
             self.assertIn(b'<loc>https://example.org/game-guide.html</loc>', archive.read('sitemap.xml'))
         html, _ = render(site, self.store.assets, preview=True, slug='game-guide')
         self.assertIn('href="?page="', html)
+
+    def test_noindex_keeps_navigation_and_filters_sitemap_and_hreflang(self):
+        site = self.change(self.project, action='localize', name='French', slug='fr', language='fr')
+        site = self.change(site, action='localize', name='German', slug='de', language='de')
+        site['base'] = 'https://example.org/'
+        site['noindex'] = True
+        saved = self.store.save(site['id'], site, site['revision'])
+        self.assertTrue(self.store.get(saved['id'])['noindex'])
+        with ZipFile(BytesIO(export(saved, self.store.assets))) as archive:
+            home = archive.read('index.html').decode()
+            self.assertIn('name="robots" content="noindex"', home)
+            self.assertIn('href="fr.html"', home)
+            self.assertNotIn('rel="alternate"', home)
+            self.assertNotIn('application/ld+json', home)
+            french = archive.read('fr.html').decode()
+            self.assertNotIn('name="robots" content="noindex"', french)
+            self.assertIn('hreflang="de" href="https://example.org/de.html"', french)
+            self.assertIn('hreflang="x-default" href="https://example.org/fr.html"', french)
+            self.assertNotIn(b'<loc>https://example.org/</loc>', archive.read('sitemap.xml'))
+            self.assertIn(b'<loc>https://example.org/fr.html</loc>', archive.read('sitemap.xml'))
+            self.assertIn(b'Sitemap: https://example.org/sitemap.xml', archive.read('robots.txt'))
+        for page in saved['pages']:
+            page['noindex'] = True
+        with ZipFile(BytesIO(export(saved, self.store.assets))) as archive:
+            self.assertNotIn('sitemap.xml', archive.namelist())
+            self.assertEqual(archive.read('robots.txt'), b'User-agent: *\nAllow: /\n')
+
+    def test_export_structured_metadata_is_safe_and_404_is_replaceable(self):
+        site = dict(self.project, base='https://example.org/', title='Guide </script><p>unsafe</p>')
+        html, _ = render(site, self.store.assets)
+        payload = re.search(r'<script type="application/ld\+json">(.*?)</script>', html).group(1)
+        document = json.loads(payload)['@graph'][1]
+        self.assertEqual(document['name'], site['title'])
+        self.assertEqual(document['url'], 'https://example.org/')
+        self.assertNotIn('<', payload)
+        self.assertNotIn('application/ld+json', render(site, self.store.assets, preview=True)[0])
+        with ZipFile(BytesIO(export(site, self.store.assets))) as archive:
+            error = archive.read('404.html')
+            self.assertIn(b'<h1>404', error)
+            self.assertIn(b'href="/"', error)
+            self.assertNotIn(b'404.html', archive.read('sitemap.xml'))
+
+        custom = self.change(self.project, action='create', name='Custom error', slug='404')
+        custom['base'] = site['base']
+        with ZipFile(BytesIO(export(custom, self.store.assets))) as archive:
+            error = archive.read('404.html')
+            self.assertIn(b'<h1>Custom error</h1>', error)
+            self.assertIn(b'<meta name="robots" content="noindex">', error)
+            self.assertIn(b'href="/site.css"', error)
+            self.assertNotIn(b'404.html', archive.read('sitemap.xml'))
+            self.assertNotIn(b'rel="canonical"', error)
 
     def test_copy_unique_ids_removal_and_conflicts(self):
         site = self.change(self.project, action='duplicate', name='Home copy', slug='home-copy')

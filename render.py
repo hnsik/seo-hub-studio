@@ -1,5 +1,6 @@
 from datetime import date
 from html import escape
+import json
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
@@ -62,6 +63,29 @@ def translations(project, slug=''):
                    if page.get('translation_of') == origin)
     return options if len(options) > 1 else []
 
+def indexable(page):
+    return not page.get('noindex') and page.get('slug') != '404'
+
+
+def indexable_translations(project, slug, locales):
+    if not indexable(page_data(project, slug)):
+        return []
+    options = [(locale, code) for locale, code in locales if indexable(page_data(project, locale))]
+    return options + [(options[0][0], 'x-default')] if len(options) > 1 else []
+
+
+def structured_page(project, page, root, address):
+    site_id = root + '#website'
+    site = {'@type': 'WebSite', '@id': site_id, 'url': root, 'name': project['name']}
+    document = {'@type': 'WebPage', '@id': address + '#webpage', 'url': address,
+                'name': page['title'] or page['name'], 'inLanguage': page['lang'],
+                'isPartOf': {'@id': site_id}}
+    if page['description'].strip():
+        document['description'] = page['description']
+    payload = json.dumps({'@context': 'https://schema.org', '@graph': [site, document]}, ensure_ascii=False)
+    return '<script type="application/ld+json">' + payload.replace('<', r'\u003c') + '</script>'
+
+
 def all_blocks(project):
     yield from project['blocks']
     for page in project.get('pages', []):
@@ -110,10 +134,15 @@ def render(project, directory, preview=False, slug='', version=None):
     extra = project.get('pages', [])
     locales = translations(project, slug)
     version_query = f'&version={version}' if version is not None else ''
-    page_links = {'index.html': ('?page=' + version_query if preview else 'index.html')}
+    is_error_page = slug == '404'
+    file_prefix = '/' if is_error_page else ''
+    resource_prefix = '/' if preview or is_error_page else ''
+    asset_prefix = resource_prefix + 'assets/'
+    home = '/' if is_error_page else 'index.html'
+    page_links = {'index.html': '?page=' + version_query if preview else home}
     for item in extra:
         name = item['slug'] + '.html'
-        page_links[name] = '?page=' + item['slug'] + version_query if preview else name
+        page_links[name] = '?page=' + item['slug'] + version_query if preview else file_prefix + name
 
     assets = set()
     sections = []
@@ -149,13 +178,12 @@ def render(project, directory, preview=False, slug='', version=None):
         title, body = escape(b['title']), escape(b['body'])
         path = asset_path(b['image'], directory)
         media = ''
-        base_path = '/assets/' if preview else 'assets/'
         if kind != 'gallery':
             sources = {device: asset_path(name, directory) for device, name in adaptive_images(b).items() if name}
             fallback = path or next((item for item in reversed(sources.values()) if item), None)
             if fallback and (kind != 'background_video' or fallback.suffix == '.mp4'):
                 assets.add(fallback)
-                source = base_path + fallback.name
+                source = asset_prefix + fallback.name
                 if fallback.suffix == '.mp4':
                     if kind == 'background_video':
                         media = f'<video controls muted playsinline preload="none" src="{source}"></video>'
@@ -168,7 +196,7 @@ def render(project, directory, preview=False, slug='', version=None):
                     for device, alternate in sources.items():
                         if alternate:
                             assets.add(alternate)
-                            variants.append(f'<source media="{QUERIES[device]}" srcset="{base_path + alternate.name}">')
+                            variants.append(f'<source media="{QUERIES[device]}" srcset="{asset_prefix + alternate.name}">')
                     if variants:
                         media = '<picture class="adaptive-picture">' + ''.join(variants) + media + '</picture>'
         href = page_link(b['url'])
@@ -248,7 +276,7 @@ def render(project, directory, preview=False, slug='', version=None):
             for name, alt in block_images(b):
                 if path := asset_path(name, directory):
                     assets.add(path)
-                    source = ('/assets/' if preview else 'assets/') + path.name
+                    source = asset_prefix + path.name
                     caption = f'<figcaption>{escape(alt)}</figcaption>' if b['kind'] == 'image_comparison' and alt else ''
                     images.append(f'<figure><img src="{source}" alt="{escape(alt)}" loading="lazy" decoding="async">'
                                   f'{caption}</figure>')
@@ -334,15 +362,14 @@ def render(project, directory, preview=False, slug='', version=None):
             sections.append(f'{prefix}>{heading}{media}{paragraph}{button}</section>')
     base = canonical(project)
     alternates = ''
-    if base and locales:
-        options = locales + [(locales[0][0], 'x-default')]
-        for locale_slug, code in options:
+    if base:
+        for locale_slug, code in indexable_translations(project, slug, locales):
             alt_url = base + (locale_slug + '.html' if locale_slug else '')
             alternates += f'<link rel="alternate" hreflang="{escape(code)}" href="{escape(alt_url)}">'
+    root = base
     if base and slug:
-        base += slug + '.html'
+        base = '' if is_error_page else base + slug + '.html'
     canonical_tag = f'<link rel="canonical" href="{escape(base)}">' if base else ''
-    root = canonical(project)
     social_title = escape(page.get('social_title') or page['title'])
     social_description = escape(page.get('social_description') or page['description'])
     social = (f'<meta property="og:title" content="{social_title}">'
@@ -368,13 +395,15 @@ def render(project, directory, preview=False, slug='', version=None):
     favicon = asset_path(project.get('favicon', ''), directory)
     if favicon:
         assets.add(favicon)
-        icon_url = ('/assets/' if preview else 'assets/') + favicon.name
+        icon_url = asset_prefix + favicon.name
         favicon_tag = f'<link rel="icon" type="image/png" href="{icon_url}">'
-    robots = '<meta name="robots" content="noindex">' if preview or not base else ''
-    css_path = '/site.css' if preview else 'site.css'
+    allow_index = not preview and bool(base) and indexable(page)
+    robots = '' if allow_index else '<meta name="robots" content="noindex">'
+    structured = structured_page(project, page, root, base) if allow_index else ''
+    css_path = resource_prefix + 'site.css'
     behavior_script = ''
     if responsive_order or sticky_scroll:
-        script_path = '/site-order.js' if preview else 'site-order.js'
+        script_path = resource_prefix + 'site-order.js'
         behavior_script = f'<script defer src="{script_path}"></script>'
     language, *subtags = page['lang'].lower().split('-')
     script = next((part for part in subtags if len(part) == 4 and part.isalpha()), '')
@@ -388,7 +417,7 @@ def render(project, directory, preview=False, slug='', version=None):
 <title>{escape(page['title'])}</title>
 <meta name="description" content="{escape(page['description'])}">
 {social}{favicon_tag}
-{robots}{canonical_tag}{alternates}<link rel="stylesheet" href="{css_path}">
+{robots}{canonical_tag}{alternates}{structured}<link rel="stylesheet" href="{css_path}">
 <style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{styles(page['blocks'])}</style>{behavior_script}
 </head><body class="site{motion}{" has-mobile-cta" if sticky_button else ""}">{''.join(sections)}</body></html>"""
     return html, assets
@@ -451,7 +480,7 @@ def mobile_performance(project, directory, slug=''):
     html, _ = render(project, directory, slug=slug)
     files = {'index.html' if not slug else slug + '.html': (len(html.encode()), 'initial'),
              'site.css': ((WEB / 'site.css').stat().st_size, 'initial')}
-    if '<script defer src="site-order.js">' in html:
+    if any(f'<script defer src="{prefix}site-order.js">' in html for prefix in ('', '/')):
         files['site-order.js'] = ((WEB / 'site-order.js').stat().st_size, 'initial')
     selected = {}
     usages = {}
@@ -484,6 +513,20 @@ def mobile_performance(project, directory, slug=''):
     return dict(totals=totals, resources=resources[:20], resource_count=len(resources), missing=missing)
 
 
+def missing_page(project):
+    is_russian = project['lang'].split('-')[0] == 'ru'
+    language = 'ru' if is_russian else 'en'
+    heading, link = ('Страница не найдена', 'На главную') if is_russian else ('Page not found', 'Back to the home page')
+    return (f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<meta name="robots" content="noindex">'
+            f'<title>404 · {heading} · {escape(project["name"])}</title>'
+            f'<style>body{{margin:0;background:{project["background"]};color:#fff;font:1rem system-ui}}'
+            'main{box-sizing:border-box;width:min(48rem,calc(100% - 2rem));margin:12vh auto;'
+            'padding:1.5rem;background:#191d2b;border-radius:.75rem}a{color:inherit}</style>'
+            f'</head><body><main><h1>404 · {heading}</h1><p><a href="/">{link}</a></p></main></body></html>').encode()
+
+
 def site_files(project, directory):
     pages = [('', 'index.html')] + [(p['slug'], p['slug'] + '.html') for p in project.get('pages', [])]
     files = {'site.css': WEB / 'site.css'}
@@ -496,25 +539,30 @@ def site_files(project, directory):
         files[filename] = html.encode()
         for path in sorted(assets):
             files['assets/' + path.name] = path
+    files.setdefault('404.html', missing_page(project))
     base = canonical(project)
     if base:
-        files['robots.txt'] = f'User-agent: *\nAllow: /\nSitemap: {base}sitemap.xml\n'.encode()
+        files['robots.txt'] = b'User-agent: *\nAllow: /\n'
         urls = []
         has_locales = False
         for slug, filename in pages:
+            if not indexable(page_data(project, slug)):
+                continue
             location = base + (filename if slug else '')
-            variants = translations(project, slug)
+            variants = indexable_translations(project, slug, translations(project, slug))
             alternatives = ''
             if variants:
                 has_locales = True
-                for locale_slug, code in variants + [(variants[0][0], 'x-default')]:
+                for locale_slug, code in variants:
                     href = base + (locale_slug + '.html' if locale_slug else '')
                     alternatives += f'<xhtml:link rel="alternate" hreflang="{escape(code)}" href="{escape(href)}"/>'
             urls.append(f'<url><loc>{escape(location)}</loc>{alternatives}</url>')
-        namespace = ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' if has_locales else ''
-        files['sitemap.xml'] = ('<?xml version="1.0" encoding="UTF-8"?>\n'
-                                f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"{namespace}>'
-                                f'{"".join(urls)}</urlset>').encode()
+        if urls:
+            namespace = ' xmlns:xhtml="http://www.w3.org/1999/xhtml"' if has_locales else ''
+            files['sitemap.xml'] = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                                    f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"{namespace}>'
+                                    f'{"".join(urls)}</urlset>').encode()
+            files['robots.txt'] += f'Sitemap: {base}sitemap.xml\n'.encode()
     else:
         files['robots.txt'] = b'User-agent: *\nDisallow: /\n'
     return files

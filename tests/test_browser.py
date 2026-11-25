@@ -293,6 +293,28 @@ class BrowserTests(unittest.TestCase):
             expect(project_buttons).to_have_count(4)
             browser.close()
 
+    def test_excluding_page_from_index_changes_export(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='SEO', exact=True).click()
+            page.get_by_label('Публичный адрес', exact=True).fill('https://example.org/')
+            page.get_by_label('Исключить эту страницу из индекса', exact=True).check()
+            page.get_by_role('button', name='Проверить весь сайт').click()
+            expect(page.get_by_role('dialog')).to_contain_text('Исключены из индекса: index.html')
+            page.get_by_role('button', name='Закрыть', exact=True).click()
+            with page.expect_download() as exported:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(exported.value.path()) as archive:
+                self.assertIn(b'name="robots" content="noindex"', archive.read('index.html'))
+                self.assertNotIn('sitemap.xml', archive.namelist())
+                self.assertIn('404.html', archive.namelist())
+            page.reload()
+            page.get_by_role('button', name='SEO', exact=True).click()
+            expect(page.get_by_label('Исключить эту страницу из индекса', exact=True)).to_be_checked()
+            browser.close()
+
     def test_rank_history_from_manual_observations(self):
         from test_rank_tracker import snapshots
 

@@ -19,7 +19,7 @@
 | 13 | AI Image Studio | Не начато |
 | 14 | Localization Studio | Частично — языковые версии, переключатель, hreflang, x-default и RTL |
 | 15 | Internal Linking | Частично — локальные предложения по общим словам и добавление блока ссылок |
-| 16 | Technical SEO Audit | Частично — аудит страницы и всего сайта, внутренние ссылки и повторяющиеся метаданные |
+| 16 | Technical SEO Audit | Частично — аудит страницы и сайта, внутренние ссылки, повторяющиеся метаданные и отчёт об исключениях из индекса |
 | 17 | Index Monitor | Частично — Google URL Inspection по запросу и история |
 | 18 | Rank Tracker | Проверено — ручные снимки, позиции и динамика по серии |
 | 19 | Backlink Monitor | Не начато |
@@ -88,7 +88,7 @@
 | 82 | Search Intent Analyzer | Частично — классификация по словам в запросе с указанием основания |
 | 83 | SEO Forecast | Частично — расчёт трёх сценариев по заданной частотности и CTR |
 | 84 | Cannibalization Checker | Частично — группы общих запросов по данным Search Console |
-| 85 | Indexing Diagnostics | Частично — canonical, noindex, robots.txt и sitemap |
+| 85 | Indexing Diagnostics | Частично — canonical, исключение отдельных страниц, robots.txt, sitemap и hreflang |
 | 86 | Multi-Page Builder | Проверено — страницы, меню, SEO-поля, аудит и экспорт |
 | 87 | AI Theme Generator | Не начато |
 | 88 | Animation Studio | Частично — переключаемая анимация баннера |
