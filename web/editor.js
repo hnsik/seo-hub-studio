@@ -1045,16 +1045,31 @@ $('history').onclick = action(async () => {
   await save();
   const project = state.project;
   const entries = await api('history/' + project.id);
-  const buttons = entries.map((entry) => {
-    const button = element('button', `Версия ${entry.revision} · ${new Date(entry.updated).toLocaleString('ru')}`);
-    button.onclick = action(async () => {
+  if (state.project !== project) return;
+  const rows = entries.map((entry) => {
+    const row = element('div', undefined, 'history-entry');
+    const compare = element('button', 'Сравнить');
+    compare.setAttribute('aria-label', `Сравнить версию ${entry.revision}`);
+    compare.onclick = action(async () => {
+      await save();
+      if (state.project !== project) return;
+      const pages = await api(`history/${project.id}?version=${entry.revision}`);
+      if (state.project !== project || !$('dialog').open) return;
+      $('dialog').close();
+      compareVersions(project, entry.revision, pages);
+    });
+    const restore = element('button', 'Восстановить');
+    restore.setAttribute('aria-label', `Восстановить версию ${entry.revision}`);
+    restore.onclick = action(async () => {
       const restored = await api('restore', { id: project.id, revision: project.revision, version: entry.revision });
       $('dialog').close();
       open(restored);
     });
-    return button;
+    row.append(element('span', `Версия ${entry.revision} · ${new Date(entry.updated).toLocaleString('ru')}`),
+      compare, restore);
+    return row;
   });
-  dialog('История сохранений', buttons.length ? buttons : [element('p', 'Пока нет предыдущих версий.')]);
+  dialog('История сохранений', rows.length ? rows : [element('p', 'Пока нет предыдущих версий.')]);
 });
 $('close').onclick = () => $('dialog').close();
 document.querySelectorAll('[data-tab]').forEach((button) => { button.onclick = () => setTab(button.dataset.tab); });

@@ -194,9 +194,17 @@ class Store:
         with self.connect() as db:
             return [dict(row) for row in db.execute('SELECT revision,updated FROM history WHERE project=? ORDER BY revision DESC', (ident,))]
 
-    def restore(self, ident, revision, expected):
+    def snapshot(self, ident, revision, include_current=False):
+        query = 'SELECT body,revision FROM history WHERE project=? AND revision=?'
+        parameters = (ident, revision)
+        if include_current:
+            query += ' UNION ALL SELECT body,revision FROM projects WHERE id=? AND revision=?'
+            parameters += (ident, revision)
         with self.connect() as db:
-            row = db.execute('SELECT body FROM history WHERE project=? AND revision=?', (ident, revision)).fetchone()
+            row = db.execute(query, parameters).fetchone()
         if not row:
             raise KeyError('Версия не найдена.')
-        return self.save(ident, json.loads(row['body']), expected)
+        return dict(id=ident, revision=row['revision'], **json.loads(row['body']))
+
+    def restore(self, ident, revision, expected):
+        return self.save(ident, self.snapshot(ident, revision), expected)

@@ -89,3 +89,18 @@ dialog::backdrop{background:#05070bbb}
 
 .webp-comparison:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .webp-comparison img{width:100%;height:min(27vh,200px);object-fit:contain;background:var(--bg);border-radius:6px}
+
+.history-entry{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.history-entry span{flex:1 0 180px}
+#comparison-dialog{width:min(1440px,94vw);max-height:90vh}
+#comparison-body,.comparison-grid section{display:grid;gap:10px;min-width:0}
+.comparison-controls{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px}
+.comparison-controls label{min-width:135px}
+.comparison-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.comparison-grid section{padding:8px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere}
+.comparison-grid section h3{margin:0}
+.comparison-grid input{max-width:100%}
+.comparison-viewport{overflow:hidden;min-height:420px;background:var(--bg)}
+.comparison-viewport iframe{display:block;min-height:0;max-width:none;border:0}
+#comparison-body canvas{width:auto;max-width:100%;height:auto;justify-self:center}
+#comparison-dialog [hidden]{display:none}

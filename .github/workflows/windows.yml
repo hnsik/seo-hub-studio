@@ -25,7 +25,30 @@ jobs:
           architecture: x64
       - run: choco install innosetup --yes --no-progress
       - run: ./build-windows.ps1
-      - run: ./test-windows-install.ps1
+      - name: Download the verified 0.1.0 installer for upgrade testing
+        if: >-
+          github.repository == 'hnsik/seo-hub-studio' &&
+          (github.event_name == 'workflow_dispatch' ||
+          github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $directory = Join-Path $env:RUNNER_TEMP 'seo-studio-baseline'
+          gh release download windows-validation-45682293698-1 --pattern SEOHubStudio-Setup-x64.exe --dir $directory
+          $baseline = Join-Path $directory 'SEOHubStudio-Setup-x64.exe'
+          $checksum = (Get-FileHash -Path $baseline -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($checksum -ne '047e6f3007106f69400fee9fffdc60c962c5714a5384f7d23e1cd044f7e67518') {
+            throw 'The baseline installer does not match the validated SHA-256.'
+          }
+          "STUDIO_BASELINE_INSTALLER=$baseline" >> $env:GITHUB_ENV
+      - name: Test clean installation and upgrade
+        shell: pwsh
+        run: |
+          ./test-windows-install.ps1 -BaselineInstaller ''
+          if ($env:STUDIO_BASELINE_INSTALLER) { ./test-windows-install.ps1 }
       - uses: actions/upload-artifact@v4
         id: installer_artifact
         continue-on-error: true

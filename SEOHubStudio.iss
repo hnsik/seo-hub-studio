@@ -1,7 +1,7 @@
 [Setup]
 AppId=SEOHubStudio
 AppName=SEO Hub Studio
-AppVersion=0.1.0
+AppVersion=0.1.1
 DefaultDirName={localappdata}\Programs\SEOHubStudio
 DefaultGroupName=SEO Hub Studio
 ArchitecturesAllowed=x64compatible

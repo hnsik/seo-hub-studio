@@ -1,3 +1,4 @@
+from base64 import b64decode
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
@@ -214,6 +215,84 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_label('Заголовок карточки')).to_have_value('Social title')
 
             self.assertEqual(errors, [])
+            browser.close()
+
+    def test_import_edit_compare_and_export(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 950}, accept_downloads=True)
+            origin = f'http://127.0.0.1:{server.server_port}'
+            page.goto(origin)
+            page.get_by_role('button', name='Импорт HTML').click()
+            page.get_by_label('Локальный HTML-файл').set_input_files({
+                'name': 'local.html', 'mimeType': 'text/html',
+                'buffer': b'<html lang="en"><h1>Original title</h1><p>Article text.</p></html>',
+            })
+            page.get_by_role('button', name='Импортировать файл').click()
+            page.get_by_role('dialog', name='Результат импорта').get_by_role('button', name='Закрыть').click()
+            project_frame = page.frame_locator('#preview')
+            expect(project_frame.locator('h1')).to_have_text('Original title')
+            page.get_by_label('Заголовок блока').fill('Edited title')
+            expect(project_frame.locator('h1')).to_have_text('Edited title')
+            page.get_by_role('button', name='Смартфон', exact=True).click()
+            page.get_by_role('button', name='История', exact=True).click()
+            page.get_by_role('button', name='Сравнить версию 1', exact=True).click()
+            comparison = page.get_by_role('dialog', name='Сравнение версий проекта')
+            previous = comparison.frame_locator('iframe[title="Версия 1"]')
+            current = comparison.frame_locator('iframe[title="Текущая версия 2"]')
+            expect(previous.locator('h1')).to_have_text('Original title')
+            expect(current.locator('h1')).to_have_text('Edited title')
+            self.assertEqual(previous.locator('html').evaluate('(el) => el.ownerDocument.defaultView.innerWidth'), 390)
+            comparison.get_by_label('Профиль', exact=True).select_option('768')
+            self.assertEqual(current.locator('html').evaluate('(el) => el.ownerDocument.defaultView.innerWidth'), 768)
+            comparison.get_by_role('button', name='Закрыть сравнение').click()
+            page.get_by_role('button', name='Мобильные проверки').click()
+            expect(page.get_by_role('dialog')).to_contain_text('Один видимый непустой H1 на смартфоне')
+            page.get_by_role('button', name='Закрыть', exact=True).click()
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(download.value.path()) as archive:
+                self.assertIn('<h1>Edited title</h1>', archive.read('index.html').decode())
+            browser.close()
+
+    def test_screenshots_compare_without_network_upload(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}', wait_until='networkidle')
+            requests = []
+            page.on('request', lambda request: requests.append(request.url))
+            page.get_by_role('button', name='Сравнить снимки').click()
+            comparison = page.get_by_role('dialog', name='Визуальное сравнение сайтов')
+
+            for label, color in [('Исходный сайт', '#ff0000'), ('Реконструированный сайт', '#ffff00')]:
+                png = page.evaluate("""(color) => {
+                    const canvas = document.createElement('canvas');
+                    canvas.width = canvas.height = 8;
+                    const context = canvas.getContext('2d');
+                    context.fillStyle = color;
+                    context.fillRect(0, 0, 8, 8);
+                    return canvas.toDataURL().split(',')[1];
+                }""", color)
+                comparison.get_by_label(label, exact=True).set_input_files({
+                    'name': 'sample.png', 'mimeType': 'image/png', 'buffer': b64decode(png),
+                })
+            mode = comparison.get_by_label('Режим', exact=True)
+            mode.select_option('difference')
+            difference = comparison.get_by_role('img', name='Различия снимков')
+            pixels = '(el) => Array.from(el.getContext("2d").getImageData(0, 0, 1, 1).data)'
+            expect(difference).to_be_visible()
+            self.assertEqual(difference.evaluate(pixels), [0, 255, 0, 255])
+            mode.select_option('overlay')
+            comparison.get_by_label('Прозрачность верхнего снимка').fill('100')
+            overlay = comparison.get_by_role('img', name='Наложение снимков')
+            self.assertEqual(overlay.evaluate(pixels), [255, 255, 0, 255])
+            profile = comparison.get_by_label('Профиль снимков')
+            profile.select_option('390')
+            expect(overlay).to_be_hidden()
+            profile.select_option('1366')
+            expect(overlay).to_be_visible()
+            self.assertEqual(requests, [])
             browser.close()
 
     def test_responsive_order_updates_dom_and_keyboard_order(self):

@@ -39,6 +39,12 @@ import themes
 import user_templates
 import link_manager
 
+def preview_version(value):
+    if not value.isascii() or not value.isdecimal() or len(value) > 18 or int(value) < 1:
+        raise ValueError('Недопустимая версия проекта.')
+    return int(value)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -171,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -179,13 +185,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(dict(projects=store.list(), templates=[p['name'] for p in catalog], types=TYPES, variants=editor_catalog()))
             if path.startswith('/preview/'):
                 ident = path.removeprefix('/preview/')
-                html, _ = render(store.get(ident), directory, preview=True, slug=query.get('page', [''])[0])
+                version = preview_version(query['version'][0]) if 'version' in query else None
+                project = store.get(ident) if version is None else store.snapshot(ident, version, include_current=True)
+                html, _ = render(project, directory, preview=True, slug=query.get('page', [''])[0], version=version)
                 return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)
             if path.startswith('/api/project/'):
                 ident = path.removeprefix('/api/project/')
                 return self.json(store.get(ident))
             if path.startswith('/api/history/'):
-                return self.json(store.history(path.removeprefix('/api/history/')))
+                ident = path.removeprefix('/api/history/')
+                if 'version' in query:
+                    snapshot = store.snapshot(ident, preview_version(query['version'][0]))
+                    return self.json([{'slug': page['slug'], 'name': page['name']} for page in snapshot.get('pages', [])])
+                return self.json(store.history(ident))
             raise KeyError('Страница не найдена.')
         if path == '/api/research/import':
             rows = research.read_csv(self.read(research.LIMIT))

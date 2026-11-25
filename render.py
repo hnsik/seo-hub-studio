@@ -105,13 +105,15 @@ def has_block_anchor(block):
     return block['kind'] in {'text', 'rich_text'} and bool(block['title'] or block['body'])
 
 
-def render(project, directory, preview=False, slug=''):
+def render(project, directory, preview=False, slug='', version=None):
     page = page_data(project, slug)
     extra = project.get('pages', [])
     locales = translations(project, slug)
-    page_links = {'index.html': ('?page=' if preview else 'index.html')}
+    version_query = f'&version={version}' if version is not None else ''
+    page_links = {'index.html': ('?page=' + version_query if preview else 'index.html')}
     for item in extra:
-        page_links[item['slug'] + '.html'] = '?page=' + item['slug'] if preview else item['slug'] + '.html'
+        name = item['slug'] + '.html'
+        page_links[name] = '?page=' + item['slug'] + version_query if preview else name
 
     assets = set()
     sections = []
@@ -134,7 +136,7 @@ def render(project, directory, preview=False, slug=''):
         for locale_slug, code in locales:
             ref = (locale_slug or 'index') + '.html'
             current = ' aria-current="page"' if locale_slug == slug else ''
-            links.append(f'<a href="{page_links[ref]}" lang="{escape(code)}"{current}>{escape(code)}</a>')
+            links.append(f'<a href="{escape(page_links[ref])}" lang="{escape(code)}"{current}>{escape(code)}</a>')
         return '<nav class="language-links" aria-label="Languages">' + ''.join(links) + '</nav>' if links else ''
 
     sticky_button = False
@@ -196,7 +198,7 @@ def render(project, directory, preview=False, slug=''):
                           (('#top', 'Главная'), ('#about', 'Обзор')) if href in available_anchors)
             if extra:
                 entries = [('index.html', 'Главная')] + [(item['slug'] + '.html', item['name']) for item in extra if not item.get('translation_of')]
-                nav = ''.join(f'<a href="{page_links[ref]}">{escape(name)}</a>' for ref, name in entries)
+                nav = ''.join(f'<a href="{escape(page_links[ref])}">{escape(name)}</a>' for ref, name in entries)
             header_class = f' class="{b["kind"]}"' if variant else ''
             sections.append(f'<header{header_class}{block_attr}><div class="wrap"><strong>{title}</strong>'
                             f'<nav>{nav}</nav>{language_menu()}{button}</div></header>')
@@ -228,12 +230,12 @@ def render(project, directory, preview=False, slug=''):
             links = [(escape(label), escape(url)) for label, value in pairs(b['body'])
                      if (url := page_link(value.strip()))]
             if kind == 'article_grid':
-                content = ''.join(f'<article><h3><a href="{url}">{label}</a></h3></article>'
+                content = ''.join(f'<article><h3><a href="{escape(url)}">{label}</a></h3></article>'
                                   for label, url in links)
                 sections.append(f'{prefix}>{heading}<div class="cards">{content}</div></section>')
             else:
                 link_class = ' class="cta"' if b['kind'] == 'button_group' else ''
-                entries = ''.join(f'<li><a{link_class} href="{url}">{label}</a></li>' for label, url in links)
+                entries = ''.join(f'<li><a{link_class} href="{escape(url)}">{label}</a></li>' for label, url in links)
                 tag = 'ol' if b['kind'] == 'breadcrumbs' else 'ul'
                 sections.append(f'{prefix}>{heading}<nav aria-label="{title}"><{tag}>{entries}</{tag}></nav></section>')
         elif kind == 'language_selector':

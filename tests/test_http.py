@@ -40,6 +40,29 @@ class HttpTests(unittest.TestCase):
         finally:
             with_connection.close()
 
+    def test_preview_pins_revision_across_internal_page_navigation(self):
+        from pages import change_page
+
+        project = self.server.store.get(self.server.store.list()[0]['id'])
+        project = change_page(self.server.store, {'id': project['id'], 'revision': project['revision'],
+                                                  'action': 'create', 'slug': 'guide', 'name': 'Old guide'})
+        revision = project['revision']
+        ident = project['id']
+        old_link = f'?page=guide&amp;version={revision}'
+        self.assertIn(old_link.encode(), self.request(f'/preview/{ident}?version={revision}')[1])
+        project['pages'][0]['blocks'][1]['title'] = 'New guide'
+        saved = self.server.store.save(ident, project, revision)
+        status, metadata = self.request(f'/api/history/{ident}?version={revision}')
+        self.assertEqual((status, metadata), (200, [{'slug': 'guide', 'name': 'Old guide'}]))
+        status, preview = self.request(f'/preview/{ident}?page=guide&version={revision}')
+        self.assertEqual(status, 200)
+        self.assertIn(b'<h1>Old guide</h1>', preview)
+        status, preview = self.request(f'/preview/{ident}?page=guide&version={saved["revision"]}')
+        self.assertEqual(status, 200)
+        self.assertIn(b'<h1>New guide</h1>', preview)
+        self.assertEqual(self.request(f'/preview/{ident}?version=-1')[0], 400)
+        self.assertEqual(self.request(f'/preview/{ident}?version=98765')[0], 404)
+
     def test_edit_duplicate_export_backup_restore(self):
         status, catalog = self.request('/api/library')
         self.assertEqual(status, 200)
