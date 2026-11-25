@@ -415,6 +415,17 @@ function fields() {
     };
     controls.append(button);
   }
+  const duplicate = element('button', 'Дублировать блок');
+  duplicate.disabled = page.blocks.length >= 100;
+  duplicate.onclick = () => {
+    const copy = structuredClone(block);
+    copy.id = crypto.randomUUID().replaceAll('-', '');
+    page.blocks.splice(index + 1, 0, copy);
+    state.selected = copy.id;
+    displayBlocks();
+    fields();
+    changed();
+  };
   const remove = element('button', 'Убрать блок');
   remove.onclick = () => {
     page.blocks.splice(index, 1);
@@ -423,7 +434,7 @@ function fields() {
     fields();
     changed();
   };
-  controls.append(remove);
+  controls.append(duplicate, remove);
   if (!['divider', 'mobile_cta', 'spacer'].includes(kind)) box.append(field('Заголовок блока', block, 'title', { limit: 240 }));
   if (!['divider', 'header', 'mobile_cta', 'spacer', 'contents', 'language_selector', 'button'].includes(kind)) {
     const hint = { facts: 'Одна строка — Параметр|Значение', faq: 'Одна строка — Вопрос|Ответ',
@@ -433,9 +444,31 @@ function fields() {
       gallery: 'Одна строка — имя файла из медиатеки|альтернативный текст',
       navigation: 'Одна строка — Название|URL', article_grid: 'Одна строка — Название статьи|URL',
       tabs: 'Одна строка — Вкладка|Текст', pros_cons: 'Одна строка — Плюс или минус|Описание',
-      date: 'Формат даты — ГГГГ-ММ-ДД', rich_text: 'Разделяйте абзацы пустой строкой',
+      date: 'Формат даты — ГГГГ-ММ-ДД',
+      rich_text: 'Разделяйте абзацы пустой строкой. Выделите текст для оформления.',
+      custom_html: 'Поддерживаются текстовые теги, списки и таблицы. Атрибуты, скрипты и внешние ресурсы исключаются.',
+      data_table: 'Одна строка на ряд, столбцы через |. Значения с | заключайте в двойные кавычки.',
       comparison: 'Одна строка — Критерий|Вариант A|Вариант B', quote: 'Заголовок используется как подпись к цитате' }[kind];
-    box.append(field('Текст', block, 'body', { multiline: true, limit: 12000 }));
+    const body = field(kind === 'custom_html' ? 'HTML-фрагмент' : 'Текст', block, 'body', { multiline: true, limit: 12000 });
+    if (kind === 'rich_text') {
+      const formats = element('div', undefined, 'segments');
+      const input = body.querySelector('textarea');
+      for (const [label, marker] of [['Полужирный', '**'], ['Курсив', '*'], ['Код', '`']]) {
+        const button = element('button', label);
+        button.onclick = () => {
+          const start = input.selectionStart;
+          const end = input.selectionEnd;
+          if (input.value.length + marker.length * 2 > input.maxLength) return;
+          input.setRangeText(marker + input.value.slice(start, end) + marker, start, end);
+          input.setSelectionRange(start + marker.length, end + marker.length);
+          input.focus();
+          input.dispatchEvent(new Event('input'));
+        };
+        formats.append(button);
+      }
+      box.append(formats);
+    }
+    box.append(body);
     if (hint) box.append(element('small', hint));
   }
   if (media) {

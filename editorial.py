@@ -3,6 +3,7 @@ from collections import defaultdict
 import re
 
 from block_catalog import LINK_LIST_TYPES, PAIR_TYPES, VARIANTS
+from block_markup import table_rows
 from keywords import tokens
 from render import ASSET, pairs
 from storage import Conflict, clean
@@ -38,6 +39,8 @@ def review(project):
                             or pairs(line)[0][0].strip().endswith('.mp4'))]
                 if invalid:
                     warnings.append(dict(page=label, message=f'{block["title"] or kind}: неверных имён файлов — {len(invalid)}.'))
+            if text_kind(kind) == 'data_table' and body and not table_rows(body):
+                warnings.append(dict(page=label, message=f'{block["title"] or kind}: проверьте число столбцов и кавычки.'))
             if kind in PAIR_TYPES:
                 missing = sum(1 for line in body.splitlines() if line.strip() and
                               (len(pairs(line)) != 1 or not all(part.strip() for part in pairs(line)[0])))

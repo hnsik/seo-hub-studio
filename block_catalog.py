@@ -20,7 +20,7 @@ VARIANTS = {
     'video_banner': Variant('Видеобаннер', 'hero', 'video'),
     'rich_text': Variant('Форматированный текст', 'rich_text'),
     'gallery': Variant('Галерея изображений', 'gallery', 'gallery'),
-    'demo': Variant('Демонстрация по ссылке', 'demo'),
+    'demo': Variant('Демонстрация', 'demo', 'video'),
     'button': Variant('Кнопка', 'button'),
     'button_group': Variant('Группа кнопок', 'navigation'),
     'feature_card': Variant('Карточка особенности', 'card'),
@@ -46,6 +46,9 @@ VARIANTS = {
     'affiliate_disclosure': Variant('Партнёрское раскрытие', 'notice'),
     'legal_links': Variant('Правовые ссылки', 'links'),
     'spacer': Variant('Отступ', 'spacer'),
+    'custom_html': Variant('HTML-фрагмент', 'custom_html'),
+    'data_table': Variant('Таблица с заголовком', 'data_table'),
+    'data_table_plain': Variant('Таблица без заголовка', 'data_table'),
     'developer_info': Variant('Информация о разработчике', 'card'),
 }
 

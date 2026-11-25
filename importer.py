@@ -10,6 +10,7 @@ from time import monotonic
 from urllib.parse import quote, urljoin, urlsplit
 
 from backup import media_type, write_asset
+from block_markup import table_body, table_rows
 from presets import block, project
 from render import HEX, LANG, external
 
@@ -117,6 +118,59 @@ class Document(HTMLParser):
         self.in_summary = False
         self.summary = []
         self.answer = []
+        self.table_depth = 0
+        self.table = []
+        self.table_row = []
+        self.table_cell = None
+        self.table_complex = False
+
+    def start_table(self, tag, attrs):
+        if tag == 'table':
+            if not self.table_depth:
+                self.finish()
+                self.table = []
+                self.table_row = []
+                self.table_cell = None
+                self.table_complex = False
+            self.table_depth += 1
+        if self.table_depth != 1:
+            return
+        if tag in {'th', 'td'}:
+            self.finish_cell()
+            self.table_cell = (tag, [])
+            if any(size not in ('', '1', None) for size in (attrs.get('colspan'), attrs.get('rowspan'))):
+                self.table_complex = True
+        elif tag == 'tr':
+            self.finish_row()
+        elif tag in {'br', 'p', 'div'} and self.table_cell:
+            self.table_cell[1].append(' ')
+
+    def finish_cell(self):
+        if self.table_cell:
+            tag, parts = self.table_cell
+            value = ' '.join(''.join(parts).split())[:6000]
+            self.table_row.append((tag, value))
+            self.table_cell = None
+
+    def finish_row(self):
+        self.finish_cell()
+        if self.table_row:
+            self.table.append(self.table_row)
+            self.table_row = []
+
+    def finish_table(self):
+        self.finish_row()
+        values = [[text for _, text in row] for row in self.table]
+        body = table_body(values)
+        if not self.table_complex and len(body) <= 12000 and table_rows(body):
+            has_header = all(tag == 'th' for tag, _ in self.table[0])
+            self.rows.append(('data_table' if has_header else 'data_table_plain', body))
+        else:
+            for row in values:
+                text = ' · '.join(value for value in row if value)[:6000]
+                if text:
+                    self.rows.append(('p', text))
+
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -155,6 +209,12 @@ class Document(HTMLParser):
             address = attrs.get('src') or attrs.get('data-src') or ''
             if address:
                 self.images.append((address[:2000], (attrs.get('alt') or '')[:240]))
+        if not self.hidden and tag == 'a' and len(self.links) < 40:
+            self.link_href = (attrs.get('href') or '')[:2000]
+            self.link_text = []
+        if not self.hidden and (self.table_depth or tag == 'table' and not self.details_depth):
+            self.start_table(tag, attrs)
+            return
         if not self.hidden and tag == 'details':
             if not self.details_depth:
                 self.finish()
@@ -169,9 +229,6 @@ class Document(HTMLParser):
         if not self.hidden:
             if tag in {'ol', 'ul'}:
                 self.lists.append(tag)
-            if tag == 'a' and len(self.links) < 40:
-                self.link_href = (attrs.get('href') or '')[:2000]
-                self.link_text = []
             if tag in BLOCKS and not self.details_depth:
                 self.finish()
                 self.current = self.lists[-1] if tag == 'li' and self.lists else tag
@@ -187,6 +244,16 @@ class Document(HTMLParser):
                 self.links.append((caption, self.link_href))
             self.link_href = ''
             self.link_text = []
+        if not self.hidden and self.table_depth:
+            if self.table_depth == 1 and tag in {'th', 'td'}:
+                self.finish_cell()
+            elif self.table_depth == 1 and tag == 'tr':
+                self.finish_row()
+            if tag == 'table':
+                self.table_depth -= 1
+                if not self.table_depth:
+                    self.finish_table()
+            return
         if not self.hidden and self.details_depth:
             if tag == 'summary' and self.details_depth == 1:
                 self.in_summary = False
@@ -209,7 +276,10 @@ class Document(HTMLParser):
         if self.in_title and len(self.title) < 240:
             self.title += data[:240]
         if not self.hidden:
-            if self.details_depth:
+            if self.table_depth:
+                if self.table_depth == 1 and self.table_cell:
+                    self.table_cell[1].append(data)
+            elif self.details_depth:
                 (self.summary if self.in_summary else self.answer).append(data)
             elif self.current:
                 self.content.append(data)
@@ -228,6 +298,8 @@ def from_html(html, source, assets=None):
     doc.feed(html)
     doc.close()
     doc.finish()
+    if doc.table_depth:
+        doc.finish_table()
     if not doc.rows:
         raise ValueError('В HTML не найден видимый текст для импорта.')
     first_h1 = next((i for i, row in enumerate(doc.rows) if row[0] == 'h1'), None)
@@ -267,9 +339,9 @@ def from_html(html, source, assets=None):
         if tag.startswith('h'):
             flush_text()
             heading = value[:240]
-        elif tag == 'blockquote':
+        elif tag in {'blockquote', 'data_table', 'data_table_plain'}:
             flush_text()
-            blocks.append(block('quote', '', value))
+            blocks.append(block('quote' if tag == 'blockquote' else tag, '', value))
         else:
             paragraphs.append(value)
     flush_list()

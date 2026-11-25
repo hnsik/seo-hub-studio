@@ -89,3 +89,12 @@ class StructuredImportTests(unittest.TestCase):
         self.assertEqual(result['title'], 'Original')
         self.assertEqual(result['blocks'][1]['title'], 'Heading')
         self.assertEqual(result['blocks'][2]['body'], 'Visible text.')
+
+    def test_imports_rectangular_table_and_keeps_literal_separator(self):
+        markup = ('<h1>Guide</h1><table><tr><th>Item<th>Value<tr><td>A | B<td><strong>4</strong>'
+                  '</table><p>After table</p><table><tr><td>Plain<td>Text</table>')
+        blocks = clean(from_html(markup, 'https://example.org/'))['blocks']
+        self.assertEqual(blocks[2]['kind'], 'data_table')
+        self.assertEqual(blocks[2]['body'], 'Item|Value\n"A | B"|4')
+        self.assertEqual(blocks[3]['body'], 'After table')
+        self.assertEqual(blocks[4]['kind'], 'data_table_plain')

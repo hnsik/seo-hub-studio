@@ -76,3 +76,34 @@ class BlockCatalogTests(unittest.TestCase):
             self.assertEqual(new[2]['url'], new_target)
             html, _ = render(copied, store.assets, slug='copy')
             self.assertEqual(html.count('href="' + new_target + '"'), 2)
+
+    def test_static_html_and_rich_text_export(self):
+        from html.parser import HTMLParser
+
+        class FrameSource(HTMLParser):
+            def handle_starttag(self, tag, attrs):
+                if tag == 'iframe':
+                    self.frame = dict(attrs)
+
+        with TemporaryDirectory() as folder:
+            store = Store(folder)
+            site = store.create(project('Site', 'Description', '#000000', '#ffffff', [
+                block('custom_html', 'Fragment', '<p class="leave-out"><strong>Hello</strong></p>'
+                      '<script>unwanted()</script><img src="https://example.org/image.png">'),
+                block('rich_text', 'Rich', '**bold** and *italic* and `<example>`'),
+                block('data_table', 'Table', 'Metric|Value\n"A | B"|<tag>'),
+            ]))
+            with ZipFile(BytesIO(export(site, store.assets))) as archive:
+                html = archive.read('index.html').decode()
+            parser = FrameSource()
+            parser.feed(html)
+            self.assertEqual(parser.frame['sandbox'], '')
+            source = parser.frame['srcdoc']
+            self.assertIn('<strong>Hello</strong>', source)
+            self.assertIn("default-src 'none'", source)
+            self.assertNotIn('leave-out', source)
+            self.assertNotIn('unwanted()', source)
+            self.assertNotIn('example.org', source)
+            self.assertIn('<strong>bold</strong> and <em>italic</em> and <code>&lt;example&gt;</code>', html)
+            self.assertIn('<th scope="col">Metric</th>', html)
+            self.assertIn('<td>A | B</td><td>&lt;tag&gt;</td>', html)
