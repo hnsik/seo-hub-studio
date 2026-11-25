@@ -66,7 +66,7 @@ node --check web/editor.js
 | 17 | Index Monitor | Частично — Google URL Inspection по запросу и история |
 | 18 | Rank Tracker | Проверено — ручные снимки, позиции и динамика по серии |
 | 19 | Backlink Monitor | Не начато |
-| 20 | Content Refresh | Не начато |
+| 20 | Content Refresh | Частично — даты обновления, недоступные материалы и динамика Search Console |
 | 21 | Link Manager | Частично — список и редактирование ссылок всех страниц проекта |
 | 22 | Analytics Studio | Частично — отчёты Google и Яндекс, локальное сохранение и CSV |
 | 23 | Finance Studio | Частично — ручной журнал проекта, месячные итоги, ROI, EPC, импорт и экспорт CSV |
@@ -81,7 +81,7 @@ node --check web/editor.js
 | 32 | Game Database | Частично — каталог, источники, CSV, черновики проектов и опциональный контекст AI |
 | 33 | Hosting Manager | Частично — Vercel Preview и Production, Cloudflare Pages Preview, история деплоев |
 | 34 | Content Quality Checker | Частично — локальные проверки пустых блоков и незаполненных строк |
-| 35 | Duplicate Content Checker | Частично — совпадающие тексты между страницами одного языка |
+| 35 | Duplicate Content Checker | Проверено — точные и близкие совпадения в выбранных проектах и языковых версиях |
 | 36 | SERP History | Проверено — датированные наблюдения, смена и исчезновение URL |
 | 37 | Site Health Monitor | Частично — ручные проверки URL и история |
 | 38 | Version Control | Частично — история SQLite, сравнение сохранённых версий и откат |

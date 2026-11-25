@@ -88,3 +88,122 @@ $('content-replace').onclick = action(async () => {
     preview, submit, statusLine, output
   ]);
 });
+
+$('content-duplicates').onclick = action(async () => {
+  await save();
+  const options = element('fieldset');
+  options.className = 'duplicate-projects';
+  options.append(element('legend', 'Проекты для сравнения'));
+  const choices = catalog.projects.map((project) => {
+    const label = element('label');
+    const check = element('input');
+    check.type = 'checkbox';
+    check.value = project.id;
+    check.checked = project.id === state.project?.id;
+    label.append(check, document.createTextNode(project.name));
+    options.append(label);
+    return check;
+  });
+  const run = element('button', 'Найти совпадения', 'primary');
+  const results = element('div', undefined, 'deployments');
+  const message = element('p');
+  message.setAttribute('role', 'status');
+  const caption = (location) => `${location.project} · ${location.page} (${location.language})`;
+  function destination(location) {
+    const button = element('button', caption(location));
+    button.onclick = action(async () => {
+      await save();
+      const project = await api('project/' + location.project_id);
+      $('dialog').close();
+      open(project, location.slug);
+    });
+    return button;
+  }
+
+  run.onclick = async () => {
+    run.disabled = options.disabled = true;
+    results.replaceChildren();
+    message.textContent = 'Сравнение текста…';
+    try {
+      const projects = choices.filter((choice) => choice.checked).map((choice) => choice.value);
+      const report = await api('content-duplicates', {projects});
+      message.textContent = `Проверено страниц: ${report.pages} · похожих пар: ${report.match_count} · повторяющихся фрагментов: ${report.paragraph_count}`;
+      for (const match of report.matches) {
+        const row = element('details');
+        row.append(element('summary', (match.exact ? 'Совпадает основной текст' : `Сходство текста ≈ ${match.similarity}%`) +
+          ` · ${match.left.page} ↔ ${match.right.page}`));
+        const links = element('div', undefined, 'segments');
+        links.append(destination(match.left), destination(match.right));
+        row.append(links, element('p', match.recommendation));
+        results.append(row);
+      }
+      for (const group of report.paragraphs) {
+        const row = element('details');
+        row.append(element('summary', 'Повторяющийся фрагмент'), element('p', group[0].excerpt));
+        const list = element('ul');
+        for (const location of group) {
+          const item = element('li', location.block + ' · ');
+          item.append(destination(location));
+          list.append(item);
+        }
+        row.append(list);
+        results.append(row);
+      }
+      if (report.match_count > report.matches.length || report.paragraph_count > report.paragraphs.length) {
+        results.append(element('p', 'Показаны первые 80 результатов каждого типа.'));
+      }
+    } catch (error) { message.textContent = error.message; }
+    finally { run.disabled = options.disabled = false; }
+  };
+
+  dialog('Дубли контента', [options, run, message, results]);
+  $('dialog').classList.add('geo-dialog');
+  $('dialog').addEventListener('close', () => $('dialog').classList.remove('geo-dialog'), {once: true});
+});
+
+$('content-refresh').onclick = action(async () => {
+  await save();
+  const project = state.project;
+  const age = element('input');
+  Object.assign(age, {type: 'number', min: 30, max: 730, value: 180, required: true});
+  const label = element('label', 'Дней с последнего обновления');
+  label.append(age);
+  const run = element('button', 'Проверить контент', 'primary');
+  const output = element('div', undefined, 'deployments');
+  const statusLine = element('p');
+  statusLine.setAttribute('role', 'status');
+  const captions = {clicks: 'Клики', impressions: 'Показы'};
+
+  run.onclick = async () => {
+    if (!age.reportValidity()) return;
+    run.disabled = true;
+    output.replaceChildren();
+    statusLine.textContent = 'Проверка…';
+    try {
+      const report = await api('content-refresh', {id: project.id, max_age: Number(age.value)});
+      statusLine.textContent = `Рекомендаций по страницам: ${report.total}`;
+      if (report.search) {
+        const trend = report.search;
+        output.append(element('h3', 'Search Console · ' + trend.property), element('small',
+          `${trend.previous_start} — ${trend.previous_end} → ${trend.recent_start} — ${trend.recent_end}`));
+        for (const row of trend.metrics) {
+          const change = row.change === null ? 'без базы сравнения' : `${row.change > 0 ? '+' : ''}${row.change}%`;
+          output.append(element('p', `${captions[row.field]}: ${row.previous} → ${row.recent} · ${change}`));
+        }
+        if (trend.metrics.some((row) => row.change < 0)) {
+          output.append(element('p', 'Разберите отчёты по страницам и запросам, чтобы найти источник падения.'));
+        }
+      } else {
+        output.append(element('p', 'Для сравнения показателей сохраните отчёт Search Console по 28 последовательным датам.'));
+      }
+      for (const item of report.findings) {
+        const row = element('details');
+        row.append(element('summary', `${item.page} · ${item.evidence}`), element('p', item.action));
+        output.append(row);
+      }
+      if (report.total > report.findings.length) output.append(element('small', 'Показаны первые 100 рекомендаций.'));
+    } catch (error) { statusLine.textContent = error.message; }
+    finally { run.disabled = false; }
+  };
+  dialog('Обновление контента', [label, run, statusLine, output]);
+});

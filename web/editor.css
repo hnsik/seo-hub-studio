@@ -110,3 +110,6 @@ dialog::backdrop{background:#05070bbb}
 .rank-results{overflow-x:auto}
 .rank-results table{width:100%;border-collapse:collapse}
 .rank-results th,.rank-results td{padding:8px;text-align:left;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+
+.duplicate-projects{min-width:0;max-height:13rem;overflow:auto;border:1px solid var(--line);border-radius:8px}
+.duplicate-projects label{display:flex;align-items:center;gap:.6rem}

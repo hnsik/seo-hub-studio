@@ -25,6 +25,8 @@ import competitors
 import site_health
 import indexing
 import editorial
+import duplicate_content
+import content_refresh
 import internal_links
 import games
 import media_library
@@ -472,6 +474,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(store.restore(data.get('id'), data.get('version'), data.get('revision')))
         if path == '/api/backup':
             return self.reply(make_backup(data, directory), 'application/zip', download='project-backup.zip')
+        if path == '/api/content-refresh':
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                reports = analytics.saved_reports(db, project['id'])
+                health = site_health.history(db, project['id'])
+            return self.json(content_refresh.review(project, directory, reports, health, data.get('max_age', 180)))
+        if path == '/api/content-duplicates':
+            selected = duplicate_content.identifiers(data.get('projects'))
+            return self.json(duplicate_content.compare([store.get(ident) for ident in selected]))
         if path == '/api/content-review':
             return self.json(editorial.review(clean(data)))
         if path == '/api/content-replace':

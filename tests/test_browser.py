@@ -317,6 +317,29 @@ class BrowserTests(unittest.TestCase):
             expect(report.get_by_role('table')).to_contain_text('https://example.org/new')
             browser.close()
 
+    def test_content_analysis_respects_project_selection_and_preserves_data(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Дублировать', exact=True).click()
+            expect(page.locator('#name')).to_have_text('Aviamasters — копия')
+            page.get_by_role('button', name='Дубли контента').click()
+            dialog = page.get_by_role('dialog', name='Дубли контента')
+            dialog.get_by_label('Aviamasters', exact=True).check()
+            dialog.get_by_role('button', name='Найти совпадения').click()
+            expect(dialog.get_by_role('status')).to_contain_text('Проверено страниц: 2 · похожих пар: 1')
+            expect(dialog.get_by_text('Совпадает основной текст', exact=False)).to_be_visible()
+            dialog.get_by_role('button', name='Закрыть', exact=True).click()
+
+            page.get_by_role('button', name='Обновление контента').click()
+            dialog = page.get_by_role('dialog', name='Обновление контента')
+            dialog.get_by_role('button', name='Проверить контент').click()
+            expect(dialog.get_by_role('status')).to_contain_text('Рекомендаций по страницам:')
+            expect(dialog.get_by_text('Нет действительной даты обновления.', exact=False)).to_be_visible()
+            self.assertTrue(all(row['revision'] == 1 for row in server.store.list()))
+            browser.close()
+
     def test_screenshots_compare_without_network_upload(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
