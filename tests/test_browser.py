@@ -155,6 +155,7 @@ class BrowserTests(unittest.TestCase):
             expect(page.frame_locator('#preview').locator('.gallery img')).to_be_visible()
             page.get_by_label('Тип блока').select_option('mobile_cta')
             page.locator('#add').click()
+            expect(page.locator('#blocks button[aria-current=true]')).to_contain_text('Закреплённая мобильная кнопка')
             page.get_by_label('Текст кнопки').fill('Длинный текст для закреплённой мобильной панели ' * 2)
             page.get_by_label('Ссылка кнопки').fill('https://example.org/')
             page.get_by_role('button', name='Смартфон', exact=True).click()
