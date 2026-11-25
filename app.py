@@ -14,6 +14,7 @@ import webbrowser
 
 from backup import LIMIT, MEDIA_LIMIT, make_backup, media_type, restore_backup, write_asset
 from block_markup import code_fragment
+import animations
 from demo import clean_demo
 from icons import icon_catalog
 from importer import MAX_BYTES as IMPORT_LIMIT, import_file, import_url
@@ -85,7 +86,7 @@ class Handler(BaseHTTPRequestHandler):
             policy = (f"default-src 'none'; script-src {origin}/code-lab.js 'unsafe-eval'; "
                       "style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts")
         elif preview:
-            script_sources = f'{origin}/site-order.js'
+            script_sources = f'{origin}/site-order.js {origin}/site-motion.js'
             if edit_preview:
                 script_sources += f' {origin}/preview-edit.js'
             policy = (f"default-src 'none'; script-src {script_sources}; style-src 'self' 'unsafe-inline'; "
@@ -181,6 +182,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/palettes':
                 with store.connect() as db:
                     return self.json(themes.list_palettes(db))
+            if path == '/api/animations':
+                with store.connect() as db:
+                    return self.json(animations.list_presets(db))
             if path == '/api/components':
                 with store.connect() as db:
                     return self.json(components.listing(db))
@@ -246,14 +250,15 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(research.list_datasets(db))
             if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
-            if path in {'/preview-edit.js', '/preview-edit.css'}:
+            if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js'}:
                 return self.file(WEB / path[1:])
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
             if path == '/api/library':
                 return self.json(dict(projects=store.list(), templates=[p['name'] for p in catalog],
                                       types=TYPES, variants=editor_catalog(), fixedOrderTypes=sorted(FIXED_ORDER_TYPES),
-                                      maxContainerDepth=MAX_CONTAINER_DEPTH, icons=icon_catalog()))
+                                      maxContainerDepth=MAX_CONTAINER_DEPTH, icons=icon_catalog(),
+                                      animations=animations.catalog()))
             if path == '/code-lab':
                 return self.reply((WEB / 'code-lab.html').read_bytes(), 'text/html; charset=utf-8', code_lab=True)
             if path.startswith('/preview/'):
@@ -616,6 +621,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(dict(block(kind, TYPES[kind], default_body(kind)), alt=''))
         if path == '/api/demo-settings':
             return self.json(clean_demo(data))
+        if path == '/api/animations/save':
+            with store.connect() as db:
+                return self.json(animations.save_preset(db, data))
         if path == '/api/import-url':
             include_gallery = data.get('include_gallery') is True
             image_assets = directory if data.get('include_image') is True or include_gallery else None
@@ -758,6 +766,7 @@ def make_server(root, port=0):
         bulk_styles.create_tables(db)
         components.create_tables(db)
         themes.create_tables(db)
+        animations.create_tables(db)
         user_templates.create_tables(db)
     server.catalog = presets()
     return server

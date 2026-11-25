@@ -1086,6 +1086,138 @@ async function editPalettes(project) {
   dialog('Палитры сайта', [picker, apply, label, keep, feedback]);
 }
 
+function animationFields(box, project, page) {
+  const block = page.blocks.find((item) => item.id === state.selected);
+  if (!block) {
+    box.append(element('small', 'Выберите блок для настройки анимации.'));
+    return;
+  }
+  const device = responsiveDevice;
+  const layout = block.layout?.[device] ?? {};
+  const saved = layout.animation ?? {};
+  const {effects, triggers, directions, easings, bounds} = catalog.animations;
+  const form = element('form', undefined, 'animation-form');
+  function append(label, control) {
+    const wrapper = element('label', label);
+    wrapper.append(control);
+    form.append(wrapper);
+    return control;
+  }
+  function choice(label, options, value) {
+    const control = append(label, element('select'));
+    control.setAttribute('aria-label', label);
+    Object.entries(options).forEach(([key, text]) => control.add(new Option(text, key)));
+    control.value = value;
+    return control;
+  }
+  const scope = choice('Устройство анимации', {mobile: 'Смартфон', tablet: 'Планшет', desktop: 'Десктоп'}, device);
+  scope.onchange = () => {
+    responsiveDevice = scope.value;
+    setViewport({mobile: 390, tablet: 768, desktop: 1366}[responsiveDevice]);
+    fields();
+  };
+  const off = append('Отключить эффекты на устройстве', element('input'));
+  off.type = 'checkbox';
+  off.checked = layout.calm ?? false;
+  const names = Object.fromEntries(Object.entries(effects).map(([key, effect]) => [key, effect.label]));
+  const effect = choice('Эффект анимации', {'': 'По теме', ...names}, saved.effect ?? '');
+  const controls = {
+    trigger: choice('Запуск анимации', triggers, saved.trigger ?? 'load'),
+    direction: choice('Направление анимации', directions, saved.direction ?? 'up'),
+    easing: choice('Плавность анимации', easings, saved.easing ?? 'ease-out')
+  };
+  const numbers = [
+    ['duration', 'Продолжительность, мс', 600], ['delay', 'Задержка, мс', 0],
+    ['strength', 'Интенсивность, %', 60], ['amplitude', 'Амплитуда, px или °', 20],
+    ['repeat', 'Повторения', 1]
+  ];
+  for (const [key, label, fallback] of numbers) {
+    const input = append(label, element('input'));
+    const [min, max] = bounds[key];
+    Object.assign(input, {type: 'number', min, max, value: saved[key] ?? fallback, required: true});
+    controls[key] = input;
+  }
+  function toggleControls() {
+    for (const control of Object.values(controls)) {
+      control.disabled = !effect.value;
+      control.parentElement.hidden = !effect.value;
+    }
+  }
+  effect.onchange = () => {
+    if (effect.value) controls.duration.value = effects[effect.value].duration;
+    toggleControls();
+  };
+  toggleControls();
+  function draft() {
+    if (!effect.value) return null;
+    return {effect: effect.value, ...Object.fromEntries(Object.entries(controls)
+      .map(([key, control]) => [key, control.type === 'number' ? control.valueAsNumber : control.value]))};
+  }
+  function store(profile) {
+    block.layout ??= {};
+    block.layout[device] ??= {};
+    const entry = block.layout[device];
+    if (profile) entry.animation = profile;
+    else delete entry.animation;
+    if (off.checked) entry.calm = true;
+    else delete entry.calm;
+    changed();
+  }
+  const apply = element('button', 'Применить анимацию', 'primary');
+  apply.type = 'submit';
+  form.append(apply);
+  form.onsubmit = (event) => { event.preventDefault(); store(draft()); };
+  const replay = element('button', 'Повторить предпросмотр');
+  replay.onclick = action(async () => {
+    if (previewSession?.draft) throw Error('Завершите правку текста в предпросмотре.');
+    await save();
+    if (!form.isConnected) return;
+    preview.src = preview.src;
+  });
+  const libraryButton = element('button', 'Мои пресеты анимации');
+  libraryButton.onclick = action(async () => {
+    if (!form.reportValidity()) return;
+    const settings = draft();
+    const presets = await api('animations');
+    if (!form.isConnected) return;
+    const picker = element('select');
+    picker.setAttribute('aria-label', 'Сохранённая анимация');
+    const name = element('input');
+    name.maxLength = 120;
+    const label = element('label', 'Название пресета анимации');
+    label.append(name);
+    const keep = element('button', 'Сохранить как пресет');
+    keep.disabled = !settings;
+    const use = element('button', 'Применить пресет');
+    use.disabled = !presets.length;
+    const feedback = element('p');
+    feedback.setAttribute('role', 'status');
+    function add(preset) { picker.add(new Option(preset.name, preset.id)); }
+    presets.forEach(add);
+    keep.onclick = async () => {
+      keep.disabled = true;
+      try {
+        const preset = await api('animations/save', {name: name.value, animation: settings});
+        presets.push(preset);
+        add(preset);
+        picker.value = preset.id;
+        use.disabled = false;
+        feedback.textContent = 'Пресет сохранён.';
+      } catch (error) { feedback.textContent = error.message; }
+      finally { keep.disabled = false; }
+    };
+    use.onclick = () => {
+      const preset = presets.find((item) => item.id === picker.value);
+      if (!preset || !form.isConnected) return;
+      $('dialog').close();
+      store(preset.animation);
+      fields();
+    };
+    dialog('Пресеты анимации', [picker, use, label, keep, feedback]);
+  });
+  box.append(field('Включить анимации сайта', project, 'motion', {type: 'checkbox'}), form, replay, libraryButton);
+}
+
 function fields() {
   const project = state.project;
   const box = $('fields');
@@ -1093,6 +1225,7 @@ function fields() {
   if (!project) return;
   const page = activePage();
   if (state.tab === 'responsive') { responsiveFields(box, page); return; }
+  if (state.tab === 'animation') { animationFields(box, project, page); return; }
   if (state.tab === 'design') {
     const palettes = element('button', 'Палитры сайта');
     palettes.onclick = action(() => editPalettes(project));

@@ -47,6 +47,15 @@ hr{border:0;border-top:1px solid #ffffff18}
 }
 @media(prefers-reduced-motion:no-preference){.motion .hero img{animation:reveal .55s ease-out both}.motion .cta{transition:filter .2s}.motion .cta:hover{filter:brightness(1.2)}}
 @keyframes reveal{from{opacity:.5}to{opacity:1}}
+@keyframes studio-fade{from{opacity:var(--studio-opacity)}to{opacity:var(--studio-base-opacity)}}
+@keyframes studio-recede{0%,100%{opacity:var(--studio-base-opacity)}50%{opacity:var(--studio-opacity)}}
+@keyframes studio-slide{from{translate:var(--studio-x) var(--studio-y);opacity:var(--studio-opacity)}to{translate:0 0;opacity:var(--studio-base-opacity)}}
+@keyframes studio-scale{from{scale:var(--studio-scale);opacity:var(--studio-opacity)}to{scale:1;opacity:var(--studio-base-opacity)}}
+@keyframes studio-rotate{from{rotate:var(--studio-rotation);opacity:var(--studio-opacity)}to{rotate:0deg;opacity:var(--studio-base-opacity)}}
+@keyframes studio-float{0%,100%{translate:0 0}50%{translate:calc(var(--studio-x) * -.5) calc(var(--studio-y) * -.5)}}
+@keyframes studio-glow{0%,100%{filter:none}50%{filter:drop-shadow(0 0 var(--studio-glow) var(--accent))}}
+@keyframes studio-pulse{0%,100%{scale:1}50%{scale:var(--studio-scale)}}
+@keyframes studio-gradient{0%,100%{background-position:0 50%}50%{background-position:100% 50%}}
 .language-links{padding-inline:6px}
 .language-links a[aria-current=page]{font-weight:700;text-decoration:none}
 [dir=rtl] .hero img{inset-inline-start:auto;inset-inline-end:0}

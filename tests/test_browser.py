@@ -30,7 +30,8 @@ def open_exported_page(browser, archive_path, width, **options):
     with ZipFile(archive_path) as site:
         resources = {origin + filename: (site.read(filename), kind)
                      for filename, kind in [('index.html', 'text/html; charset=utf-8'), ('site.css', 'text/css'),
-                                            ('site-order.js', 'text/javascript'), ('site-demo.js', 'text/javascript')]
+                                            ('site-order.js', 'text/javascript'), ('site-demo.js', 'text/javascript'),
+                                            ('site-motion.js', 'text/javascript')]
                      if filename in site.namelist()}
     page = browser.new_page(viewport={'width': width, 'height': 900}, **options)
 
@@ -48,6 +49,88 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_animation_profiles_preset_preview_and_reduced_motion_in_export(self):
+        from presets import block, project
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            intro = block('text', 'Hover action', 'Focus the link', button='Details', url='#about')
+            intro['layout'] = {'desktop': {'animation': {'effect': 'glow', 'trigger': 'hover', 'duration': 3600}}}
+            filler = [block('text', f'Section {index}', 'Page content') for index in range(14)]
+            target = block('text', 'Animation subject', 'Visible even without motion.')
+            saved = server.store.create(project('Motion test', '', '#112233', '#6644aa', [intro, *filler, target]))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            choose = page.get_by_role('button', name='Motion test', exact=True)
+            choose.click()
+            expect(page.locator('#name')).to_have_text('Motion test')
+            page.locator('#blocks').get_by_role('button', name='Текст · Animation subject').click()
+            page.get_by_role('button', name='Анимация', exact=True).click()
+            device = page.get_by_label('Устройство анимации')
+            device.select_option('desktop')
+            page.get_by_label('Эффект анимации').select_option('slide')
+            page.get_by_label('Запуск анимации').select_option('scroll')
+            page.get_by_label('Плавность анимации').select_option('ease-in-out')
+            page.get_by_label('Продолжительность, мс').fill('3600')
+            page.get_by_label('Задержка, мс').fill('150')
+            page.get_by_label('Амплитуда, px или °').fill('28')
+            page.get_by_label('Повторения').fill('2')
+            page.get_by_role('button', name='Применить анимацию').click()
+            expect(page.locator('#status')).to_have_text('✓ Сохранено')
+            selector = f'[data-block="{target["id"]}"]'
+            frame = page.frame_locator('#preview')
+            subject = frame.locator(selector)
+            expect(subject).to_have_attribute('data-motion-watch', '')
+            expect(subject).to_have_css('animation-name', 'none')
+            subject.evaluate('(el) => el.scrollIntoView()')
+            expect(subject).to_have_css('animation-name', 'studio-slide')
+            expect(subject).to_have_css('animation-duration', '3.6s')
+            expect(subject).to_have_css('animation-delay', '0.15s')
+            expect(subject).to_have_css('animation-iteration-count', '2')
+            page.get_by_role('button', name='Повторить предпросмотр').click()
+            expect(subject).to_have_css('animation-name', 'none')
+            page.get_by_role('button', name='Мои пресеты анимации').click()
+            modal = page.get_by_role('dialog', name='Пресеты анимации')
+            modal.get_by_label('Название пресета анимации').fill('Saved motion')
+            modal.get_by_role('button', name='Сохранить как пресет').click()
+            expect(modal.get_by_role('status')).to_have_text('Пресет сохранён.')
+            modal.get_by_role('button', name='Закрыть').click()
+            device.select_option('mobile')
+            page.get_by_role('button', name='Мои пресеты анимации').click()
+            expect(modal.get_by_label('Сохранённая анимация').locator('option')).to_have_text('Saved motion')
+            modal.get_by_role('button', name='Применить пресет').click()
+            expect(page.get_by_label('Задержка, мс')).to_have_value('150')
+            page.get_by_label('Отключить эффекты на устройстве').check()
+            page.get_by_role('button', name='Применить анимацию').click()
+            expect(page.locator('#status')).to_have_text('✓ Сохранено')
+            page.reload()
+            choose.click()
+            expect(page.locator('#name')).to_have_text('Motion test')
+            profiles = server.store.get(saved['id'])['blocks'][-1]['layout']
+            self.assertEqual(profiles['desktop']['animation']['amplitude'], 28)
+            self.assertTrue(profiles['mobile']['calm'])
+
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            package = download.value.path()
+            exported = open_exported_page(browser, package, 1366, reduced_motion='no-preference')
+            sample = exported.locator(selector)
+            exported.keyboard.press('Tab')
+            expect(exported.get_by_role('link', name='Details')).to_be_focused()
+            expect(exported.locator(f'[data-block="{intro["id"]}"]')).to_have_css('animation-name', 'studio-glow')
+            expect(sample).to_have_css('animation-name', 'none')
+            sample.evaluate('(el) => el.scrollIntoView()')
+            expect(sample).to_have_css('animation-name', 'studio-slide')
+            exported.set_viewport_size({'width': 390, 'height': 900})
+            expect(sample).to_have_css('animation-name', 'none')
+            reduced = open_exported_page(browser, package, 1366, reduced_motion='reduce')
+            accessible = reduced.locator(selector)
+            accessible.evaluate('(el) => el.scrollIntoView()')
+            expect(accessible).to_have_attribute('data-motion-visible', '')
+            expect(accessible).to_have_css('animation-name', 'none')
+            expect(accessible.get_by_text('Visible even without motion.')).to_be_visible()
+            browser.close()
+
     def test_demo_activates_only_on_published_site_and_svg_survives_export(self):
         from presets import block, project
 

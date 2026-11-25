@@ -89,7 +89,7 @@
 - [ ] 85. Indexing Diagnostics — Частично — canonical, исключение отдельных страниц, robots.txt, sitemap и hreflang
 - [x] 86. Multi-Page Builder — Проверено — страницы, меню, SEO-поля, аудит и экспорт
 - [ ] 87. AI Theme Generator — Не начато
-- [ ] 88. Animation Studio — Частично — переключаемая анимация баннера
+- [ ] 88. Animation Studio — Частично — девять эффектов, профили устройств, запуск по событию и библиотека пресетов
 - [ ] 89. Background Studio — Не начато
 - [ ] 90. Logo Studio — Не начато
 - [ ] 91. Favicon Generator — Частично — создание PNG из изображения и экспорт

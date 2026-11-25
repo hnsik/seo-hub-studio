@@ -1,6 +1,7 @@
 """Validated per-breakpoint block settings shared by preview, export and audits."""
 import re
 
+from animations import animation_css, clean_animation
 from block_catalog import FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH
 
 DEVICES = ('mobile', 'tablet', 'desktop')
@@ -81,11 +82,13 @@ def clean_layout(raw):
     if not isinstance(raw, dict) or set(raw) - set(DEVICES):
         raise ValueError('Некорректные настройки адаптивности.')
     result = {}
-    keys = {*NUMERIC, *COLORS, *FLAGS, 'align', 'image', 'crop', 'placement', 'font', 'shadow', 'weight', 'position'}
+    keys = {*NUMERIC, *COLORS, *FLAGS, 'align', 'image', 'crop', 'placement', 'font', 'shadow', 'weight', 'position', 'animation'}
     for device, entry in raw.items():
         if not isinstance(entry, dict) or set(entry) - keys:
             raise ValueError('Некорректный параметр адаптивности.')
         settings = {}
+        if 'animation' in entry:
+            settings['animation'] = clean_animation(entry['animation'])
         for key, (minimum, maximum) in NUMERIC.items():
             value = entry.get(key)
             if value is None:
@@ -325,6 +328,9 @@ def styles(blocks):
             if settings.get('calm'):
                 rules.append(f'.motion {selector} img,.motion {selector} .cta,.motion {selector}::before'
                              '{animation:none;transition:none}')
+            elif 'animation' in settings:
+                rules.append(animation_css(selector, settings['animation'],
+                                           settings.get('opacity', 100) if content_block else 100))
         if rules:
             output.append(f'@media {query}{{{"".join(rules)}}}')
             output.extend(narrow_rules)

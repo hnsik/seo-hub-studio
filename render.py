@@ -8,6 +8,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from io import BytesIO
 
 from block_catalog import IMAGE_LIST_TYPES, FIXED_ORDER_TYPES, HERO_TYPES, VARIANTS, shared_container_depth
+from animations import watches_viewport
 from block_markup import html_frame, rich_text, table_rows
 from demo import demo_enabled, demo_markup
 from icons import svg_icon
@@ -176,6 +177,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
     sticky_button = False
     sticky_scroll = 0
     responsive_order = uses_responsive_order(page)
+    viewport_motion = project['motion'] and any(watches_viewport(block) for block in page['blocks'])
     previous_path = []
     for index, b in enumerate(page['blocks'], start=1):
         path = b.get('containers', [])
@@ -213,6 +215,8 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
         href = page_link(b['url'])
         button = f'<a class="cta" href="{escape(href)}">{escape(b["button"])}</a>' if href and b['button'] else ''
         block_attr = f' data-block="{b["id"]}"'
+        if viewport_motion and watches_viewport(b):
+            block_attr += ' data-motion-watch'
         if editable and kind != 'spacer':
             block_attr += ' tabindex="0"'
         if responsive_order and b['kind'] not in FIXED_ORDER_TYPES:
@@ -431,6 +435,8 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
         behavior_script = f'<script defer src="{script_path}"></script>'
     if not preview and any(demo_enabled(block) for block in page['blocks']):
         behavior_script += f'<script defer src="{resource_prefix}site-demo.js"></script>'
+    if viewport_motion:
+        behavior_script += f'<script defer src="{resource_prefix}site-motion.js"></script>'
     edit_resources = ''
     if editable:
         edit_resources = ('<link rel="stylesheet" href="/preview-edit.css">'
@@ -512,7 +518,7 @@ def mobile_performance(project, directory, slug=''):
     html, _ = render(project, directory, slug=slug)
     files = {'index.html' if not slug else slug + '.html': (len(html.encode()), 'initial'),
              'site.css': ((WEB / 'site.css').stat().st_size, 'initial')}
-    for script in ('site-order.js', 'site-demo.js'):
+    for script in ('site-order.js', 'site-demo.js', 'site-motion.js'):
         if any(f'<script defer src="{prefix}{script}">' in html for prefix in ('', '/')):
             files[script] = ((WEB / script).stat().st_size, 'initial')
     selected = {}
@@ -571,6 +577,8 @@ def site_files(project, directory):
             files['site-order.js'] = WEB / 'site-order.js'
         if any(demo_enabled(block) for block in page['blocks']):
             files['site-demo.js'] = WEB / 'site-demo.js'
+        if project['motion'] and any(watches_viewport(block) for block in page['blocks']):
+            files['site-motion.js'] = WEB / 'site-motion.js'
         files[filename] = html.encode()
         for path in sorted(assets):
             files['assets/' + path.name] = path
