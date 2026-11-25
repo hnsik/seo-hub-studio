@@ -1,0 +1,10 @@
+# Референсы и ресурсы
+
+| Материал | Файл | Назначение |
+| --- | --- | --- |
+| Crash Miner | [PNG](crash-miner-reference.png), [WebP-вариант](crash-miner-alternate.webp) | Референс полного лендинга |
+| Aviamasters | [PNG](aviamasters-reference.png) | Референс лендинга |
+| Редактор SEO Hub Studio | [PNG](editor-reference.png), [WebP-вариант](editor-alternate.webp) | Референсы компоновки и стиля редактора |
+| Falling Pickaxe | [PNG](falling-pickaxe-artwork.png) | Полноразмерная иллюстрация для третьего лендинга |
+
+Используемые приложением оптимизированные изображения находятся в [web/assets](../../web/assets). Лендинги определены в [presets.py](../../presets.py). В [examples](../../examples) лежат ранние статические ZIP для просмотра. Свежий экспорт создаётся через редактор. Два повторно предоставленных PNG совпадают с оригиналами по SHA-256 и представлены по одному разу.
