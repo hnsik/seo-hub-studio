@@ -446,6 +446,61 @@ $('add').onclick = action(async () => {
   setTab('content');
   changed();
 });
+$('components').onclick = action(async () => {
+  await save();
+  const project = state.project;
+  if (!project) return;
+  const page = activePage();
+  const slug = state.slug;
+  const selected = page.blocks.find(block => block.id === state.selected);
+  const name = element('input');
+  name.maxLength = 120;
+  name.value = (selected?.title || '').slice(0, 120);
+  const picker = element('select');
+  picker.setAttribute('aria-label', 'Сохранённый компонент');
+  const storeBlock = element('button', 'Сохранить выбранный блок');
+  const insert = element('button', 'Вставить компонент', 'primary');
+  const feedback = element('p');
+  feedback.setAttribute('role', 'status');
+  storeBlock.disabled = !selected;
+  async function refresh() {
+    const rows = await api('components');
+    picker.replaceChildren(...rows.map(item => new Option(item.name, item.id)));
+    insert.disabled = !rows.length;
+    if (!rows.length) picker.add(new Option('Компонентов пока нет', ''));
+  }
+  storeBlock.onclick = async () => {
+    storeBlock.disabled = true;
+    try {
+      const item = await api('components/save', {id: project.id, revision: project.revision,
+        page: slug, block: selected.id, name: name.value});
+      await refresh();
+      picker.value = item.id;
+      feedback.textContent = 'Компонент сохранён.';
+    } catch (error) { feedback.textContent = error.message; }
+    finally { storeBlock.disabled = false; }
+  };
+  insert.onclick = async () => {
+    if (page.blocks.length >= 100) { feedback.textContent = 'Достигнут предел блоков.'; return; }
+    insert.disabled = true;
+    try {
+      const block = await api('components/block', {component: picker.value});
+      if (state.project !== project || activePage() !== page) return;
+      page.blocks.push(block);
+      state.selected = block.id;
+      $('dialog').close();
+      displayBlocks();
+      setTab('content');
+      changed();
+    } catch (error) { feedback.textContent = error.message; }
+    finally { insert.disabled = false; }
+  };
+  const label = element('label', 'Название компонента');
+  label.append(name);
+  dialog('Мои компоненты', [label, storeBlock, picker, insert, feedback]);
+  await refresh();
+});
+
 $('pages').onchange = action(async () => {
   const slug = $('pages').value;
   try { await save(); } catch (error) { displayPagePicker(); throw error; }

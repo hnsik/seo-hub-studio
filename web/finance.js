@@ -87,9 +87,25 @@ $('finance').onclick = action(async () => {
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch (error) { showError(error); }
   };
+  const file = element('input');
+  file.type = 'file';
+  file.accept = '.csv,text/csv';
+  const upload = element('button', 'Добавить операции из CSV');
+  upload.onclick = async () => {
+    if (!file.files.length) { showError(Error('Выберите CSV.')); return; }
+    upload.disabled = true;
+    try {
+      const result = await api('finance/import?id=' + encodeURIComponent(project.id), file.files[0], true);
+      file.value = '';
+      offset = 0;
+      await refresh();
+      statusLine.textContent = 'Добавлено операций: ' + result.imported;
+    } catch (error) { showError(error); }
+    finally { upload.disabled = false; }
+  };
   month.onchange = () => { offset = 0; refresh().catch(showError); };
   dialog('Финансы проекта', [element('small', 'Суммы вводятся вручную. Итоги считаются отдельно по каждой валюте.'), editing,
-    add, label('Месяц отчёта', month), exportButton, statusLine, results, nav]);
+    add, label('Месяц отчёта', month), exportButton, label('CSV с операциями', file), upload, statusLine, results, nav]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => $('dialog').classList.remove('geo-dialog'), { once: true });
   await refresh();

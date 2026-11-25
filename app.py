@@ -33,6 +33,7 @@ import publishing
 import research
 import trends
 import finance
+import components
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -104,6 +105,9 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path == '/api/components':
+                with store.connect() as db:
+                    return self.json(components.listing(db))
             if path.startswith('/api/indexing/'):
                 ident = path.removeprefix('/api/indexing/')
                 store.get(ident)
@@ -179,6 +183,12 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
                 return self.json(games.import_csv(db, raw))
+        if path == '/api/finance/import':
+            project = store.get(query.get('id', [''])[0])
+            payload = self.read(finance.CSV_LIMIT)
+            with store.connect() as db:
+                count = finance.import_csv(db, project['id'], payload)
+            return self.json({'imported': count})
         if path == '/api/restore-backup':
             return self.json(restore_backup(self.read(LIMIT), store))
         if path == '/api/media':
@@ -336,6 +346,16 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(finance.export(db, project['id']), 'text/csv; charset=utf-8', download='finance.csv')
                 finance.record(db, project['id'], data)
             return self.json({'saved': True})
+        if path == '/api/components/save':
+            project = store.get(data.get('id'))
+            if project['revision'] != data.get('revision'):
+                raise Conflict('Проект изменился. Откройте актуальную версию.')
+            with store.connect() as db:
+                saved = components.save(db, project, data)
+            return self.json(saved)
+        if path == '/api/components/block':
+            with store.connect() as db:
+                return self.json(components.instantiate(db, data.get('component')))
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -390,6 +410,7 @@ def make_server(root, port=0):
         site_health.create_tables(db)
         indexing.create_tables(db)
         finance.create_tables(db)
+        components.create_tables(db)
     server.catalog = presets()
     return server
 

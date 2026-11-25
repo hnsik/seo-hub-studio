@@ -7,6 +7,8 @@ import re
 from uuid import uuid4
 
 KINDS = ('cost', 'estimate', 'revenue')
+CSV_LIMIT = 512_000
+CSV_FIELDS = ('day', 'currency', 'kind', 'category', 'amount', 'clicks', 'conversions', 'note')
 CATEGORIES = ('domain', 'hosting', 'seo', 'ai', 'content', 'design', 'other')
 
 def create_tables(db):
@@ -65,10 +67,32 @@ def report(db, project, month, offset=0):
         totals.append(item)
     return dict(entries=[dict(row) for row in entries], totals=totals, total=total)
 
+def import_csv(db, project, payload):
+    try:
+        reader = csv.DictReader(StringIO(payload.decode('utf-8-sig'), newline=''), strict=True)
+        columns = reader.fieldnames or []
+        required = set(CSV_FIELDS[:5])
+        if len(columns) != len(set(columns)) or not required.issubset(columns) or set(columns) - set(CSV_FIELDS):
+            raise ValueError('Используйте заголовки из выгрузки финансов.')
+        imported = 0
+        for row in reader:
+            if imported >= 2000:
+                raise ValueError('Допустимо до 2000 строк за импорт.')
+            if None in row or None in row.values():
+                raise ValueError(f'Строка {reader.line_num}: неверное число полей.')
+            try:
+                record(db, project, row)
+            except ValueError as exc:
+                raise ValueError(f'Строка {reader.line_num}: {exc}') from exc
+            imported += 1
+    except (UnicodeError, csv.Error) as exc:
+        raise ValueError('Ожидается CSV UTF-8 с запятой в роли разделителя.') from exc
+    return imported
+
 def export(db, project):
     handle = StringIO(newline='')
     writer = csv.writer(handle)
-    keys = ('day', 'currency', 'kind', 'category', 'amount', 'clicks', 'conversions', 'note')
+    keys = CSV_FIELDS
     writer.writerow(keys)
     for row in db.execute('SELECT * FROM finance_entries WHERE project=? ORDER BY day,rowid', (project,)):
         values = dict(row)

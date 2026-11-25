@@ -27,3 +27,17 @@ class FinanceTests(TestCase):
         for values in (dict(entry, amount='0.001'), dict(entry, clicks='3')):
             with self.assertRaises(ValueError):
                 finance.record(None, 'project', values)
+
+    def test_invalid_csv_rolls_back_the_whole_import(self):
+        store = Store(self.enterContext(TemporaryDirectory()))
+        with store.connect() as db:
+            finance.create_tables(db)
+        header = b'day,currency,kind,category,amount\n'
+        valid = b'2026-11-05,USD,cost,ai,12.50\n'
+        with self.assertRaisesRegex(ValueError, 'Строка 3'):
+            with store.connect() as db:
+                finance.import_csv(db, 'project', header + valid + b'2026-11-05,USD,cost,ai,error\n')
+        with store.connect() as db:
+            self.assertEqual(finance.report(db, 'project', '2026-11')['total'], 0)
+            self.assertEqual(finance.import_csv(db, 'project', header + valid), 1)
+            self.assertEqual(finance.report(db, 'project', '2026-11')['total'], 1)

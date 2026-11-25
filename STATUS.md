@@ -69,7 +69,7 @@ node --check web/editor.js
 | 20 | Content Refresh | Не начато |
 | 21 | Link Manager | Не начато |
 | 22 | Analytics Studio | Частично — отчёты Google и Яндекс, локальное сохранение и CSV |
-| 23 | Finance Studio | Частично — ручной журнал проекта, месячные итоги, ROI, EPC и CSV |
+| 23 | Finance Studio | Частично — ручной журнал проекта, месячные итоги, ROI, EPC, импорт и экспорт CSV |
 | 24 | AI Agent | Не начато |
 | 25 | Compliance Monitor | Не начато |
 | 26 | Reference Analyzer | Частично — метаданные, заголовки, текстовые блоки, ссылки и изображения |
@@ -93,7 +93,7 @@ node --check web/editor.js
 | 44 | AI Design Assistant | Не начато |
 | 45 | Responsive Editor | Частично — ширины предпросмотра и настройки блоков для трёх устройств |
 | 46 | Custom Code Editor | Не начато |
-| 47 | Component Library | Частично — 13 типов компонентов |
+| 47 | Component Library | Частично — 13 типов компонентов и сохранение пользовательских блоков |
 | 48 | Global Styles | Частично — два цвета и анимация |
 | 49 | Asset Manager | Частично — локальная загрузка медиа |
 | 50 | Visual Comparison | Не начато |
