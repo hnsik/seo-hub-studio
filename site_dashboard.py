@@ -63,7 +63,7 @@ def report(db, directory, options, today=None):
     names = {row['id']: row['name'] for row in rows}
     if not names:
         return dict(summary=summary, start=start, end=end, sources=[], series=None, finance=[], events=[],
-                    indexed=None, health=None, traffic_sources=[], traffic=None, connections=[])
+                    indexed=None, health=None, traffic_sources=[], traffic=None, connections=[], schedules=[])
     placeholders = ','.join('?' for _ in names)
     ids = tuple(names)
     sources = [dict(row, name=names[row['project']]) for row in db.execute(f'''
@@ -89,6 +89,9 @@ def report(db, directory, options, today=None):
     connections = [dict(row, name=names[row['project']]) for row in db.execute(f'''
         SELECT project_id AS project,provider,target,attempted,status FROM analytics_connections
         WHERE project_id IN ({placeholders}) ORDER BY attempted DESC,provider,project_id''', ids)]
+    schedules = [dict(row, name=names[row['project']]) for row in db.execute(f'''
+        SELECT project_id AS project,url,next_at,coalesce(lease_until,0)>unixepoch('now') AS running
+        FROM health_schedules WHERE enabled=1 AND project_id IN ({placeholders}) ORDER BY next_at,project_id''', ids)]
     finances = []
     for row in db.execute(f"""SELECT currency,sum(CASE WHEN kind='cost' THEN amount ELSE 0 END) AS costs,
              sum(CASE WHEN kind='revenue' THEN amount ELSE 0 END) AS revenue
@@ -122,4 +125,4 @@ def report(db, directory, options, today=None):
                                                   checked=len(observations))
     return dict(summary=summary, start=start, end=end, sources=sources, series=series,
                 finance=finances, indexed=indexed, health=health, events=events,
-                traffic_sources=traffic_sources, traffic=traffic, connections=connections)
+                traffic_sources=traffic_sources, traffic=traffic, connections=connections, schedules=schedules)

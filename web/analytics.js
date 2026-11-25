@@ -36,7 +36,7 @@ $('analytics').onclick = action(async () => {
   const submit = element('button', 'Загрузить отчёт', 'primary');
   const download = element('button', 'Скачать CSV');
   const controls = element('div', undefined, 'segments');
-  const reports = new Map((await api('analytics/' + projectId)).map((item) => [item.provider, item]));
+  const reports = new Map();
   let busy = false;
 
   function dateBefore(days) {
@@ -164,4 +164,15 @@ $('analytics').onclick = action(async () => {
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => { token.value = ''; $('dialog').classList.remove('geo-dialog'); }, { once: true });
   selectProvider();
+  const inputs = [...form.querySelectorAll('input,select'), submit];
+  for (const input of inputs) input.disabled = true;
+  info.textContent = 'Загружаем сохранённые отчёты…';
+  try {
+    for (const row of await api('analytics/' + projectId)) reports.set(row.provider, row);
+    selectProvider();
+  } catch (error) {
+    info.textContent = 'Не удалось открыть сохранённые отчёты. ' + error.message;
+  } finally {
+    for (const input of inputs) input.disabled = false;
+  }
 });

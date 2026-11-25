@@ -71,6 +71,7 @@ $('site-dashboard').onclick = action(async () => {
   const searchSection = element('section', undefined, 'dashboard-section');
   const trafficSection = element('section', undefined, 'dashboard-section');
   const connectionsSection = element('section', undefined, 'dashboard-section');
+  const schedulesSection = element('section', undefined, 'dashboard-section');
   const financeSection = element('section', undefined, 'dashboard-section');
   const activitySection = element('section', undefined, 'dashboard-section');
   const feedback = element('p');
@@ -216,6 +217,12 @@ $('site-dashboard').onclick = action(async () => {
       const time = new Date(row.attempted).toLocaleString('ru');
       connectionsSection.append(element('p', `${row.name} · ${analyticsProviders[row.provider]} · ${row.target} · ${analyticsStatuses[row.status]} · ${time}`));
     }
+    schedulesSection.replaceChildren(element('h3', 'Диагностика по расписанию'));
+    if (!data.schedules.length) schedulesSection.append(element('p', 'Активных расписаний нет.'));
+    for (const row of data.schedules) {
+      const status = row.running ? 'Проверка выполняется' : new Date(row.next_at * 1000).toLocaleString('ru');
+      schedulesSection.append(element('p', `${row.name} · ${row.url} · ${status}`));
+    }
     financeSection.replaceChildren(element('h3', 'Фактические расходы и доходы'));
     if (!data.finance.length) financeSection.append(element('p', 'Нет данных'));
     for (const row of data.finance) {
@@ -228,7 +235,7 @@ $('site-dashboard').onclick = action(async () => {
   function showError(error) { feedback.textContent = error.message; }
   apply.onclick = () => refresh().catch(showError);
   dialog('Сводка проектов', [filters, feedback, totals, searchSection, trafficSection,
-    financeSection, connectionsSection, activitySection]);
+    financeSection, connectionsSection, schedulesSection, activitySection]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => {
     generation++;

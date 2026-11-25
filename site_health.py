@@ -26,12 +26,17 @@ def decode(payload, encoding):
     except (LookupError, UnicodeError):
         return payload.decode('utf-8', errors='replace')
 
-def capture(url):
+def validate_url(url):
     if not isinstance(url, str) or len(url) > 1800:
         raise ValueError('Некорректный URL.')
     url = url.strip()
     if not external(url) or urlsplit(url).fragment:
         raise ValueError('Введите публичный HTTP(S)-адрес без фрагмента.')
+    return url
+
+
+def capture(url):
+    url = validate_url(url)
     seen = {}
     output = dict(requested=url, url=url, http=None, headers_ms=None, tls_expires=None,
                   tls_failed=False, error='', findings=[], robots=None, sitemap=None)

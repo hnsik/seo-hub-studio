@@ -120,7 +120,7 @@ function open(project, slug = '') {
   $('name').textContent = project.name;
   displayProjects();
   selectPage(slug);
-  $('duplicate').disabled = false;
+  for (const id of ['duplicate', 'rank-tracker', 'analytics', 'site-health']) $(id).disabled = false;
   status('✓ Открыт');
 }
 

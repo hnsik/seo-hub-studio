@@ -464,8 +464,11 @@ class BrowserTests(unittest.TestCase):
             origin = f'http://127.0.0.1:{server.server_port}'
             page.goto(origin)
             expect(page.locator('#name')).to_have_text('Aviamasters')
+            avi = next(row for row in server.store.list() if row['name'] == 'Aviamasters')
+            page.route('**/api/analytics/' + avi['id'], lambda request: request.fulfill(status=503))
             page.get_by_role('button', name='Аналитика сайта', exact=True).click()
             report = page.get_by_role('dialog', name='Аналитика сайта')
+            expect(report.get_by_role('status')).to_contain_text('Не удалось открыть сохранённые отчёты.')
             report.get_by_label('Провайдер').select_option('yandex')
             report.get_by_label('Ресурс').fill('https:example.org:443')
             report.get_by_label('OAuth Access Token').fill('sample-token')
@@ -758,6 +761,46 @@ class BrowserTests(unittest.TestCase):
             expect(modal.get_by_label('Vercel Access Token')).to_have_value('')
             browser.close()
 
+    def test_automatic_site_check_reaches_shared_history_and_can_be_paused(self):
+        from test_health_scheduler import REPORT, URL
+
+        with TemporaryDirectory() as directory, patch('health_scheduler.CHECK_INTERVAL', 0.05), \
+             patch('site_health.capture', return_value=REPORT) as network, browser_server(directory) as server, \
+             sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            ident = next(row['id'] for row in server.store.list() if row['name'] == 'Aviamasters')
+            open_health = page.get_by_role('button', name='Проверить опубликованный URL', exact=True)
+            open_health.click()
+            modal = page.get_by_role('dialog', name='Проверка опубликованного URL')
+            modal.get_by_text('Расписание проверок', exact=True).click()
+            expect(modal.get_by_text('Расписание пока не задано.')).to_be_visible()
+            modal.get_by_label('URL для автоматической проверки').fill(URL)
+            modal.get_by_label('Интервал проверки').select_option('15')
+            modal.get_by_label('Проверять по расписанию').check()
+            modal.get_by_role('button', name='Сохранить расписание').click()
+            expect(modal.get_by_role('status')).to_have_text('Расписание сохранено.')
+            page.wait_for_function("""id => fetch('/api/site-health/' + id)
+                .then(response => response.json()).then(rows => rows.some(row => row.source === 'scheduled'))""",
+                                   arg=ident, timeout=10000)
+            modal.get_by_role('button', name='Обновить историю проверок').click()
+            expect(modal.locator('summary').filter(has_text='По расписанию · HTTP 404')).to_be_visible()
+            modal.get_by_role('button', name='Закрыть', exact=True).click()
+            page.get_by_role('button', name='Сводка проектов', exact=True).click()
+            dashboard = page.get_by_role('dialog', name='Сводка проектов')
+            expect(dashboard.get_by_text('Aviamasters · ' + URL, exact=False)).to_be_visible()
+            dashboard.get_by_role('button', name='Закрыть', exact=True).click()
+            open_health.click()
+            modal.get_by_text('Расписание проверок', exact=True).click()
+            expect(modal.get_by_label('Проверять по расписанию')).to_be_checked()
+            modal.get_by_label('Проверять по расписанию').uncheck()
+            modal.get_by_role('button', name='Сохранить расписание').click()
+            expect(modal.get_by_text('Расписание приостановлено.')).to_be_visible()
+            network.assert_called_once_with(URL)
+            browser.close()
+
     def test_revision_notes_and_bulk_styles_are_recoverable(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
@@ -889,6 +932,7 @@ class BrowserTests(unittest.TestCase):
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
             page = browser.new_page(viewport={'width': 1440, 'height': 920})
             page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
             page.get_by_role('button', name='Позиции в поиске').click()
             report = page.get_by_role('dialog', name='Позиции в поиске')
             report.get_by_label('CSV со снимками выдачи').set_input_files({

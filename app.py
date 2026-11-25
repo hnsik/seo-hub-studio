@@ -25,6 +25,7 @@ import traffic_analytics
 import cloudflare_pages
 import competitors
 import site_health
+import health_scheduler
 import indexing
 import editorial
 import duplicate_content
@@ -177,6 +178,11 @@ class Handler(BaseHTTPRequestHandler):
                 store.get(ident)
                 with store.connect() as db:
                     return self.json(indexing.history(db, ident))
+            if path.startswith('/api/site-health/schedule/'):
+                ident = path.removeprefix('/api/site-health/schedule/')
+                store.get(ident)
+                with store.connect() as db:
+                    return self.json(health_scheduler.get(db, ident))
             if path.startswith('/api/site-health/'):
                 ident = path.removeprefix('/api/site-health/')
                 store.get(ident)
@@ -494,6 +500,8 @@ class Handler(BaseHTTPRequestHandler):
             report = site_health.capture(data.get('url'))
             with store.connect() as db:
                 return self.json(site_health.save(db, project['id'], report))
+        if path == '/api/site-health/schedule':
+            return self.json(health_scheduler.configure(store, data))
         if path == '/api/indexing/inspect':
             project = store.get(data.get('id'))
             report = indexing.inspect(data)
@@ -675,8 +683,20 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(export(clean(data), directory), 'application/zip', download='site.zip')
         raise KeyError('Действие не найдено.')
 
+class StudioServer(ThreadingHTTPServer):
+    def serve_forever(self, poll_interval=0.5):
+        stop = threading.Event()
+        monitor = threading.Thread(target=health_scheduler.monitor, args=(self.store, stop), daemon=True)
+        monitor.start()
+        try:
+            super().serve_forever(poll_interval)
+        finally:
+            stop.set()
+            monitor.join(timeout=0.2)
+
+
 def make_server(root, port=0):
-    server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+    server = StudioServer(('127.0.0.1', port), Handler)
     server.store = Store(root)
     with server.store.connect() as db:
         research.create_tables(db)
@@ -694,6 +714,7 @@ def make_server(root, port=0):
         games.create_tables(db)
         competitors.create_tables(db)
         site_health.create_tables(db)
+        health_scheduler.create_tables(db)
         link_checks.create_tables(db)
         indexing.create_tables(db)
         finance.create_tables(db)
