@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
-from render import all_blocks, asset_path, site_files
+from render import asset_path, media_names, site_files
 
 MAX_TOTAL = 32 * 1024 * 1024
 MAX_FILE = 16 * 1024 * 1024
@@ -87,7 +87,7 @@ def api(method, path, token, body=None, content_type='application/json'):
         connector.close()
 
 def files_for(project, directory):
-    if any(block['image'] and not asset_path(block['image'], directory) for block in all_blocks(project)):
+    if any(not asset_path(name, directory) for name in media_names(project)):
         raise ValueError('В проекте есть недоступные медиафайлы.')
     files = site_files(dict(project, base=''), directory)
     sizes = [value.stat().st_size if isinstance(value, Path) else len(value) for value in files.values()]

@@ -64,6 +64,13 @@ def all_blocks(project):
     for page in project.get('pages', []):
         yield from page['blocks']
 
+def media_names(project):
+    names = {item['image'] for item in all_blocks(project) if item['image']}
+    names.update(page['social_image'] for page in [project, *project.get('pages', [])] if page.get('social_image'))
+    if project.get('favicon'):
+        names.add(project['favicon'])
+    return names
+
 def render(project, directory, preview=False, slug=''):
     page = page_data(project, slug)
     extra = project.get('pages', [])
@@ -161,6 +168,34 @@ def render(project, directory, preview=False, slug=''):
     if base and slug:
         base += slug + '.html'
     canonical_tag = f'<link rel="canonical" href="{escape(base)}">' if base else ''
+    root = canonical(project)
+    social_title = escape(page.get('social_title') or page['title'])
+    social_description = escape(page.get('social_description') or page['description'])
+    social = (f'<meta property="og:title" content="{social_title}">'
+              f'<meta property="og:description" content="{social_description}">'
+              f'<meta name="twitter:title" content="{social_title}">'
+              f'<meta name="twitter:description" content="{social_description}">')
+    image = asset_path(page.get('social_image', ''), directory)
+    if image:
+        assets.add(image)
+    if base:
+        social += f'<meta property="og:url" content="{escape(base)}">'
+    if image and root and not preview:
+        image_url = escape(root + 'assets/' + image.name)
+        image_alt = escape(page.get('social_alt') or page['title'])
+        social += (f'<meta property="og:image" content="{image_url}">'
+                   f'<meta property="og:image:alt" content="{image_alt}">'
+                   f'<meta name="twitter:image" content="{image_url}">'
+                   f'<meta name="twitter:image:alt" content="{image_alt}">'
+                   '<meta name="twitter:card" content="summary_large_image">')
+    else:
+        social += '<meta name="twitter:card" content="summary">'
+    favicon_tag = ''
+    favicon = asset_path(project.get('favicon', ''), directory)
+    if favicon:
+        assets.add(favicon)
+        icon_url = ('/assets/' if preview else 'assets/') + favicon.name
+        favicon_tag = f'<link rel="icon" type="image/png" href="{icon_url}">'
     robots = '<meta name="robots" content="noindex">' if preview or not base else ''
     css_path = '/site.css' if preview else 'site.css'
     rtl = page['lang'].lower().split('-')[0] in {'ar', 'fa', 'he', 'ur', 'ps', 'dv', 'yi', 'sd', 'ug'}
@@ -171,8 +206,7 @@ def render(project, directory, preview=False, slug=''):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(page['title'])}</title>
 <meta name="description" content="{escape(page['description'])}">
-<meta property="og:title" content="{escape(page['title'])}">
-<meta property="og:description" content="{escape(page['description'])}">
+{social}{favicon_tag}
 {robots}{canonical_tag}{alternates}<link rel="stylesheet" href="{css_path}">
 <style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{styles(page['blocks'])}</style>
 </head><body class="site{motion}">{''.join(sections)}</body></html>"""
@@ -189,6 +223,7 @@ def canonical(project):
 
 def audit(project, directory, slug=''):
     page = page_data(project, slug)
+    extra_media = [page.get('social_image'), project.get('favicon')]
     return [
         ('SEO-заголовок (рекомендуется 1–60 символов)', 0 < len(page['title'].strip()) <= 60),
         ('Описание (рекомендуется 1–160 символов)', 0 < len(page['description'].strip()) <= 160),
@@ -196,7 +231,7 @@ def audit(project, directory, slug=''):
          any(b['kind'] == 'hero' and b['title'].strip() for b in page['blocks'])),
         ('Canonical и sitemap: указан адрес сайта', bool(canonical(project))),
         ('Все указанные медиа доступны', all(not b['image'] or asset_path(b['image'], directory)
-                                               for b in page['blocks'])),
+                                               for b in page['blocks']) and all(not name or asset_path(name, directory) for name in extra_media)),
         ('Заполнен alt у изображений', all(not b['image'] or b['image'].endswith('.mp4') or b['alt'].strip()
                                             for b in page['blocks'])),
         ('Язык документа указан', bool(LANG.fullmatch(page['lang']))),

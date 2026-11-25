@@ -1,5 +1,5 @@
 """Local media catalog with source and rights metadata."""
-from render import ASSET, WEB, all_blocks, asset_path
+from render import ASSET, WEB, asset_path, media_names
 
 def create_tables(db):
     db.execute('''CREATE TABLE IF NOT EXISTS media_metadata (
@@ -11,7 +11,7 @@ def catalog(db, project, directory, query='', scope='all', offset=0):
         raise ValueError('Некорректный фильтр библиотеки.')
     names = {entry.name for root in (directory, WEB / 'assets') for entry in root.iterdir()
              if ASSET.fullmatch(entry.name) and entry.is_file()}
-    used = {block['image'] for block in all_blocks(project) if block['image']}
+    used = media_names(project)
     names |= used
     metadata = {row['filename']: dict(row) for row in db.execute('SELECT * FROM media_metadata')}
     found = []

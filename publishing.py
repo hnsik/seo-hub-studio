@@ -7,7 +7,7 @@ import json
 import re
 from urllib.parse import quote, urlencode, urlsplit
 
-from render import all_blocks, asset_path, canonical, site_files
+from render import asset_path, media_names, canonical, site_files
 
 BODY_LIMIT = 3 * 1024 * 1024
 PROJECT_ID = re.compile(r'prj_[A-Za-z0-9]{1,100}\Z')
@@ -107,7 +107,7 @@ def api_request(method, path, token, team='', data=None):
         connection.close()
 
 def deployment_files(project, directory, production):
-    if any(block['image'] and not asset_path(block['image'], directory) for block in all_blocks(project)):
+    if any(not asset_path(name, directory) for name in media_names(project)):
         raise ValueError('В проекте есть недоступные медиа. Сначала замените или уберите их.')
     files = site_files(project if production else dict(project, base=''), directory)
     if not production:

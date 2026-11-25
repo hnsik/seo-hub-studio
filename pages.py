@@ -27,6 +27,9 @@ def change_page(store, data):
                 raise ValueError('Некорректный адрес исходной страницы.')
             source = page_data(project, source_slug)
             entry = {key: deepcopy(source[key]) for key in ('title', 'description', 'lang', 'blocks')}
+            for key in ('social_title', 'social_description', 'social_image', 'social_alt'):
+                if source.get(key):
+                    entry[key] = source[key]
             if action == 'localize':
                 entry['lang'] = data.get('language')
                 entry['translation_of'] = source.get('translation_of') or source_slug or 'index'

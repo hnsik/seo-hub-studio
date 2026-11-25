@@ -137,8 +137,8 @@ node --check web/editor.js
 | 88 | Animation Studio | Частично — переключаемая анимация баннера |
 | 89 | Background Studio | Не начато |
 | 90 | Logo Studio | Не начато |
-| 91 | Favicon Generator | Не начато |
-| 92 | Social Preview Editor | Частично — Open Graph title и description |
+| 91 | Favicon Generator | Частично — создание PNG из изображения и экспорт |
+| 92 | Social Preview Editor | Частично — редактор карточки, Open Graph, метаданные X и локальный предпросмотр |
 | 93 | Custom Font Manager | Не начато |
 | 94 | Page Duplicator | Проверено — копирование страницы с независимыми блоками |
 | 95 | Global Search & Replace | Проверено — предпросмотр, применение с проверкой ревизии и история |

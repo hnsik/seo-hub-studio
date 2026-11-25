@@ -247,6 +247,88 @@ function responsiveFields(box, page) {
     element('small', 'Смартфон до 599 px, планшет 600–1023 px, десктоп от 1024 px.'));
 }
 
+function socialSettings(page, project) {
+  const card = element('div', undefined, 'social-card');
+  const image = element('img');
+  const title = element('strong');
+  const description = element('p');
+  card.append(image, title, description);
+
+  function redraw() {
+    title.textContent = page.social_title || page.title;
+    description.textContent = page.social_description || page.description;
+    image.hidden = !page.social_image;
+    if (page.social_image) image.src = '/assets/' + page.social_image;
+    else image.removeAttribute('src');
+    image.alt = page.social_alt || '';
+  }
+
+  function inputField(text, key, limit, multiline = false) {
+    const control = field(text, page, key, { limit, multiline });
+    control.addEventListener('input', redraw);
+    return control;
+  }
+
+  function upload(text, target, key, convert = false) {
+    const wrapper = element('label', text);
+    const input = element('input');
+    input.type = 'file';
+    input.accept = 'image/png,image/jpeg,image/webp';
+    input.onchange = action(async () => {
+      if (!input.files.length) return;
+      const chosen = input.files[0];
+      if (chosen.size > 15 * 1024 * 1024) throw Error('Файл превышает 15 МБ.');
+      let file = chosen;
+      if (convert) {
+        const source = await createImageBitmap(chosen);
+        try {
+          const canvas = element('canvas');
+          canvas.width = canvas.height = 64;
+          const side = Math.min(source.width, source.height);
+          canvas.getContext('2d').drawImage(source, (source.width - side) / 2,
+            (source.height - side) / 2, side, side, 0, 0, 64, 64);
+          file = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+          if (!file) throw Error('Не удалось создать PNG.');
+        } finally { source.close(); }
+      }
+      const uploaded = await api('media', file, true);
+      if (state.project !== project) return;
+      if (!convert && uploaded.name.endsWith('.mp4')) throw Error('Выберите изображение.');
+      target[key] = uploaded.name;
+      changed();
+      fields();
+    });
+    wrapper.append(input);
+    return wrapper;
+  }
+
+  function clear(text, target, key) {
+    const button = element('button', text);
+    button.onclick = () => { target[key] = ''; changed(); fields(); };
+    return button;
+  }
+
+  redraw();
+  const group = element('details');
+  group.append(element('summary', 'Соцсети и favicon'), card,
+    inputField('Заголовок карточки', 'social_title', 240),
+    inputField('Описание карточки', 'social_description', 700, true),
+    inputField('Alt изображения карточки', 'social_alt', 240),
+    upload('Изображение карточки', page, 'social_image'));
+  if (page.social_image) group.append(clear('Убрать изображение карточки', page, 'social_image'));
+  group.append(upload('Создать favicon для сайта из изображения', project, 'favicon', true));
+  if (project.favicon) {
+    const icon = element('img');
+    icon.width = icon.height = 32;
+    icon.alt = 'Favicon сайта';
+    icon.src = '/assets/' + project.favicon;
+    group.append(icon, clear('Убрать favicon', project, 'favicon'));
+  }
+  group.open = Boolean(page.social_image || project.favicon);
+  group.append(element('small', 'Картинка карточки получает публичный адрес при экспорте сайта с заданным доменом.'));
+  return group;
+}
+
 function fields() {
   const project = state.project;
   const box = $('fields');
@@ -265,7 +347,8 @@ function fields() {
       field('Метаописание', page, 'description', { multiline: true, limit: 700 }),
       field('Код языка', page, 'lang', { limit: 24 }),
       field('Публичный адрес', project, 'base', { placeholder: 'https://example.com/', limit: 400 }),
-      element('small', 'Публичный адрес нужен для canonical, sitemap и разрешения индексации.'));
+      element('small', 'Публичный адрес нужен для canonical, sitemap и разрешения индексации.'),
+      socialSettings(page, project));
     return;
   }
   box.append(field(state.slug ? 'Название страницы' : 'Название проекта', page, 'name', { limit: 140 }));

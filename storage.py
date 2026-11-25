@@ -27,6 +27,21 @@ def clean(data):
         raise ValueError('Укажите название проекта и корректный код языка.')
     if not all(HEX.fullmatch(result[k]) for k in ('background', 'accent')):
         raise ValueError('Цвет должен быть в формате #RRGGBB.')
+    def add_social(target, source):
+        for key, limit in [('social_title', 240), ('social_description', 700),
+                           ('social_image', 80), ('social_alt', 240)]:
+            value = field(source, key, limit)
+            if key == 'social_image' and value and (not ASSET.fullmatch(value) or value.endswith('.mp4')):
+                raise ValueError('Для карточки соцсетей требуется изображение.')
+            if value:
+                target[key] = value
+
+    favicon = field(data, 'favicon', 80)
+    if favicon:
+        if not ASSET.fullmatch(favicon) or not favicon.endswith('.png'):
+            raise ValueError('Favicon должен быть файлом PNG.')
+        result['favicon'] = favicon
+    add_social(result, data)
     result['motion'] = data.get('motion') is True
     def clean_blocks(blocks, seen):
         if not isinstance(blocks, list) or len(blocks) > 100:
@@ -68,6 +83,7 @@ def clean(data):
                 raise ValueError('Проверьте имя, язык и уникальность адреса страницы.')
             slugs.add(slug)
             page['blocks'] = clean_blocks(raw.get('blocks'), seen)
+            add_social(page, raw)
             translation = field(raw, 'translation_of', 64)
             if translation:
                 page['translation_of'] = translation
