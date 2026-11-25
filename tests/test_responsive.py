@@ -46,10 +46,10 @@ class ResponsiveTests(unittest.TestCase):
         ])
         markup, _ = render(clean(project), self.assets)
         self.assertIn('has-mobile-cta', markup)
-        self.assertIn('>Mobile link</a>', markup)
-        self.assertNotIn('>Unsafe</a>', markup)
-        self.assertNotIn('>Hidden</a>', markup)
-        self.assertNotIn('>Second link</a>', markup)
+        self.assertIn('>Mobile link</span></a>', markup)
+        self.assertNotIn('>Unsafe</span>', markup)
+        self.assertNotIn('>Hidden</span>', markup)
+        self.assertNotIn('>Second link</span>', markup)
 
     def test_adaptive_media_is_exported_and_restored(self):
         from hashlib import sha256
@@ -115,7 +115,7 @@ class ResponsiveTests(unittest.TestCase):
         header['layout'] = {'tablet': {'placement': 'center'}}
         cta = block('mobile_cta', button='Mobile CTA', url='https://example.org/')
         cta['layout'] = {'mobile': {'placement': 'right', 'button_height': 68,
-                                    'bar_padding': 16, 'bar_opacity': 90, 'button_color': '#aa0033'}}
+                                    'bar_padding': 16, 'bar_opacity': 90, 'bar_max_width': 390, 'button_color': '#aa0033'}}
         self.project['blocks'].append(cta)
         markup, _ = render(clean(self.project), self.assets)
         self.assertIn('justify-content:end', markup)
@@ -123,6 +123,8 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn('--mobile-cta-extra:40px', markup)
         self.assertIn('--mobile-cta-opacity:90%', markup)
         self.assertIn('--accent:#aa0033', markup)
+        self.assertIn('@media (min-width: 391px) and (max-width: 599px)', markup)
+        self.assertIn('padding-block-end:0', markup)
         cta['layout']['mobile']['button_color'] = 'red;background:blue'
         with self.assertRaises(ValueError):
             clean(self.project)

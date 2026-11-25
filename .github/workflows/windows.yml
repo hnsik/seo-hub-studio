@@ -51,6 +51,19 @@ jobs:
           $installer = 'installer/SEOHubStudio-Setup-x64.exe'
           $checksum = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
           $tag = "windows-validation-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          gh release create $tag $installer --draft --target $env:SOURCE_SHA `
-            --title "Windows x64 validation — $($env:SOURCE_SHA.Substring(0, 7))" `
-            --notes "CI run $env:GITHUB_RUN_ID. SHA-256 ($installer): $checksum. Internal validation build."
+          $notes = "CI run $env:GITHUB_RUN_ID. SHA-256 ($installer): $checksum. Internal validation build."
+          $title = "Windows x64 validation — $($env:SOURCE_SHA.Substring(0, 7))"
+          $PSNativeCommandUseErrorActionPreference = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $asset = gh release view $tag --json assets --jq '.assets[] | select(.state == "uploaded") | .name'
+            if ($LASTEXITCODE -ne 0) {
+              gh release create $tag --draft --target $env:SOURCE_SHA --title $title --notes $notes
+            }
+            if ($LASTEXITCODE -eq 0) {
+              if ($asset -contains 'SEOHubStudio-Setup-x64.exe') { exit 0 }
+              gh release upload $tag $installer --clobber
+              if ($LASTEXITCODE -eq 0) { exit 0 }
+            }
+            if ($attempt -lt 3) { Start-Sleep -Seconds (5 * $attempt) }
+          }
+          throw 'GitHub did not accept the validated Windows installer after three attempts.'

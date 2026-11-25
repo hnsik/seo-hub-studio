@@ -226,6 +226,7 @@ function responsiveFields(box, page) {
     ['columns', 'Количество колонок', 1, 4, ['features', 'article_grid', 'gallery'].includes(kind) && block.kind !== 'carousel'],
     ['bar_padding', 'Отступы закреплённой панели, px', 4, 20, sticky],
     ['bar_opacity', 'Непрозрачность закреплённой панели, %', 85, 100, sticky],
+    ['bar_max_width', 'Показывать кнопку до ширины, px', 320, 599, sticky],
     ['video_width', 'Ширина видео, %', 25, 100, media === 'video' || block.image?.endsWith('.mp4')],
   ];
   function wrap(text, control) {

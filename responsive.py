@@ -18,6 +18,7 @@ NUMERIC = {
     'video_width': (25, 100),
     'bar_padding': (4, 20),
     'bar_opacity': (85, 100),
+    'bar_max_width': (320, 599),
 }
 
 
@@ -73,6 +74,7 @@ def styles(blocks):
     output = []
     for device, query in QUERIES.items():
         rules = []
+        narrow_rules = []
         for block in blocks:
             settings = block.get('layout', {}).get(device, {})
             if not settings:
@@ -108,6 +110,11 @@ def styles(blocks):
                     rules.append(f'{selector}{{--mobile-cta-padding:{settings["bar_padding"]}px}}')
                 if 'bar_opacity' in settings:
                     rules.append(f'{selector}{{--mobile-cta-opacity:{settings["bar_opacity"]}%}}')
+                max_width = settings.get('bar_max_width', 599)
+                if max_width < 599:
+                    narrow_rules.append(
+                        f'@media (min-width: {max_width + 1}px) and (max-width: 599px){{'
+                        f'{selector}{{display:none}}.site.has-mobile-cta:has({selector}){{padding-block-end:0}}}}')
                 if 'button_color' in settings:
                     rules.append(f'{selector} .cta{{--accent:{settings["button_color"]};'
                                  'background:color-mix(in srgb,var(--accent),#151025 60%)}')
@@ -123,4 +130,5 @@ def styles(blocks):
                              '{animation:none;transition:none}')
         if rules:
             output.append(f'@media {query}{{{"".join(rules)}}}')
+            output.extend(narrow_rules)
     return ''.join(output)

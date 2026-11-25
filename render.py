@@ -255,7 +255,8 @@ def render(project, directory, preview=False, slug=''):
             sections.append(f'{prefix}><article>{heading}{media}{paragraph}{button}</article></section>')
         elif kind == 'mobile_cta':
             if button and not sticky_button and visible(b, 'mobile'):
-                sections.append(f'<aside class="mobile_cta"{block_attr}>{button}</aside>')
+                sections.append(f'<aside class="mobile_cta"{block_attr}><a class="cta" href="{escape(href)}">'
+                                f'<span>{escape(b["button"])}</span></a></aside>')
                 sticky_button = True
         elif kind == 'quote':
             sections.append(f'{prefix}><figure><blockquote>{paragraph}</blockquote><figcaption>{title}</figcaption></figure>{button}</section>')
