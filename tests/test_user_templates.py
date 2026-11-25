@@ -1,3 +1,4 @@
+from contextlib import closing
 from hashlib import sha256
 from io import BytesIO
 import json
@@ -63,12 +64,11 @@ class UserTemplateTests(TestCase):
                 self.assertEqual(user_templates.snapshot(db, rows[1]['id'])['blocks'][1]['image'], filename)
             self.assertEqual((target.store.assets / filename).read_bytes(), image)
 
-
     def test_existing_library_migrates_without_losing_snapshots(self):
         directory = self.enterContext(TemporaryDirectory())
         database = Path(directory) / 'studio.sqlite3'
         original = presets()[0]
-        with connect(database) as db:
+        with closing(connect(database)) as db, db:
             db.execute('CREATE TABLE user_templates(id TEXT PRIMARY KEY, name TEXT NOT NULL, body TEXT NOT NULL)')
             db.execute('INSERT INTO user_templates VALUES (?,?,?)', ('legacy', 'Legacy', json.dumps(original)))
         with make_server(directory) as server, server.store.connect() as db:

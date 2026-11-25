@@ -21,7 +21,7 @@
 | 15 | Internal Linking | Частично — локальные предложения по общим словам и добавление блока ссылок |
 | 16 | Technical SEO Audit | Частично — аудит страницы и всего сайта, внутренние ссылки и повторяющиеся метаданные |
 | 17 | Index Monitor | Частично — Google URL Inspection по запросу и история |
-| 18 | Rank Tracker | Не начато |
+| 18 | Rank Tracker | Проверено — ручные снимки, позиции и динамика по серии |
 | 19 | Backlink Monitor | Не начато |
 | 20 | Content Refresh | Не начато |
 | 21 | Link Manager | Частично — список и редактирование ссылок всех страниц проекта |
@@ -39,7 +39,7 @@
 | 33 | Hosting Manager | Частично — Vercel Preview и Production, Cloudflare Pages Preview, история деплоев |
 | 34 | Content Quality Checker | Частично — локальные проверки пустых блоков и незаполненных строк |
 | 35 | Duplicate Content Checker | Частично — совпадающие тексты между страницами одного языка |
-| 36 | SERP History | Не начато |
+| 36 | SERP History | Проверено — датированные наблюдения, смена и исчезновение URL |
 | 37 | Site Health Monitor | Частично — ручные проверки URL и история |
 | 38 | Version Control | Частично — история SQLite, сравнение сохранённых версий и откат |
 | 39 | Global Update Manager | Не начато |

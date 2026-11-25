@@ -293,6 +293,30 @@ class BrowserTests(unittest.TestCase):
             expect(project_buttons).to_have_count(4)
             browser.close()
 
+    def test_rank_history_from_manual_observations(self):
+        from test_rank_tracker import snapshots
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Позиции в поиске').click()
+            report = page.get_by_role('dialog', name='Позиции в поиске')
+            report.get_by_label('CSV со снимками выдачи').set_input_files({
+                'name': 'positions.csv', 'mimeType': 'text/csv',
+                'buffer': snapshots(('2026-10-01', 8, 'https://example.org/'),
+                                    ('2026-10-02', None, ''),
+                                    ('2026-10-03', 3, 'https://example.org/new')),
+            })
+            report.get_by_role('button', name='Импортировать наблюдения').click()
+            expect(report.get_by_role('status')).to_have_text('Обработано наблюдений: 3')
+            expect(report.get_by_label('Серия наблюдений').locator('option')).to_have_text(
+                'test query · google · DE · de · смартфон · example.org · https://example.org/')
+            expect(report.get_by_text('Текущая: 3', exact=False)).to_be_visible()
+            expect(report.get_by_role('table')).to_contain_text('Исчезла · https://example.org/')
+            expect(report.get_by_role('table')).to_contain_text('https://example.org/new')
+            browser.close()
+
     def test_screenshots_compare_without_network_upload(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

@@ -34,6 +34,7 @@ import publishing
 import research
 import trends
 import finance
+import rank_tracker
 import components
 import themes
 import user_templates
@@ -193,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -225,6 +226,13 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
                 return self.json(games.import_csv(db, raw))
+        if path == '/api/rank-tracker/import':
+            project = store.get(query.get('id', [''])[0])
+            raw = self.read(rank_tracker.CSV_LIMIT)
+            with store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                count = rank_tracker.import_csv(db, project['id'], raw)
+            return self.json({'imported': count})
         if path == '/api/finance/import':
             project = store.get(query.get('id', [''])[0])
             payload = self.read(finance.CSV_LIMIT)
@@ -385,6 +393,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(trends.compare(rows, offset))
         if path == '/api/research/forecast':
             return self.json(trends.scenarios(data.get('volume'), data.get('ctrs')))
+        if path in {'/api/rank-tracker/series', '/api/rank-tracker/history'}:
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                db.execute('BEGIN')
+                offset = data.get('offset', 0)
+                if path.endswith('/series'):
+                    return self.json(rank_tracker.series_list(db, project['id'], offset))
+                return self.json(rank_tracker.history(db, project['id'], data.get('series'), offset))
         if path in ('/api/finance/report', '/api/finance/add', '/api/finance/export'):
             project = store.get(data.get('id'))
             with store.connect() as db:
@@ -493,6 +509,7 @@ def make_server(root, port=0):
         site_health.create_tables(db)
         indexing.create_tables(db)
         finance.create_tables(db)
+        rank_tracker.create_tables(db)
         components.create_tables(db)
         themes.create_tables(db)
         user_templates.create_tables(db)

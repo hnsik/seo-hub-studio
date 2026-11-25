@@ -106,3 +106,7 @@ dialog::backdrop{background:#05070bbb}
 #comparison-dialog [hidden]{display:none}
 
 .template-preview{display:block;width:100%;height:48vh;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+
+.rank-results{overflow-x:auto}
+.rank-results table{width:100%;border-collapse:collapse}
+.rank-results th,.rank-results td{padding:8px;text-align:left;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
