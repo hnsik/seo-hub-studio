@@ -301,7 +301,8 @@ function blockTree(blocks) {
     for (const id of blockPath(block)) {
       let group = groups.get(id);
       if (!group) {
-        group = {id, from: index, children: [], caption: 'Контейнер ' + (groups.size + 1)};
+        const number = groups.size + 1;
+        group = {id, number, from: index, children: [], caption: 'Контейнер ' + number};
         groups.set(id, group);
         entries.push(group);
       }
@@ -320,9 +321,91 @@ function moveStructureEntry(blocks, entry, target) {
 }
 
 function structureChanged() {
+  const page = activePage();
+  if (page.container_layout) {
+    const used = new Set(page.blocks.flatMap(blockPath));
+    for (const id of Object.keys(page.container_layout)) {
+      if (!used.has(id)) delete page.container_layout[id];
+    }
+    if (!Object.keys(page.container_layout).length) delete page.container_layout;
+  }
   displayBlocks();
   fields();
   changed();
+}
+
+function editContainerLayout(page, entry) {
+  const form = element('form', undefined, 'container-layout-form');
+  const before = page.container_layout?.[entry.id] ?? {};
+  const profiles = Object.entries({mobile: 'Смартфон', tablet: 'Планшет', desktop: 'Десктоп'}).map(([device, title]) => {
+    const fields = element('details');
+    fields.open = device === responsiveDevice;
+    fields.append(element('summary', title));
+    const settings = before[device] ?? {};
+    function field(label, control) {
+      const wrapper = element('label', label);
+      wrapper.append(control);
+      fields.append(wrapper);
+      return control;
+    }
+    function choice(label, values, selected) {
+      const control = field(label, element('select'));
+      control.setAttribute('aria-label', label);
+      Object.entries(values).forEach(([value, text]) => control.add(new Option(text, value)));
+      control.value = selected;
+      return control;
+    }
+    function number(label, value, min, max) {
+      const control = field(label, element('input'));
+      Object.assign(control, {type: 'number', min, max, value, required: true});
+      return control;
+    }
+    const mode = choice('Раскладка', {flow: 'Обычная', flex: 'Flexbox', grid: 'Grid'}, settings.mode ?? 'flow');
+    const gap = number('Расстояние между элементами, px', settings.gap ?? 12, 0, 64);
+    const align = choice('Выравнивание элементов', {
+      stretch: 'Растянуть', start: 'В начале', center: 'По центру', end: 'В конце'
+    }, settings.align ?? 'stretch');
+    const columns = number('Колонки', settings.columns ?? 2, 1, 4);
+    const direction = choice('Направление Flexbox', {row: 'Строка с переносом', column: 'Столбец'},
+      settings.direction ?? 'row');
+    mode.onchange = () => {
+      for (const [control, visible] of [[gap, mode.value !== 'flow'], [align, mode.value !== 'flow'],
+        [columns, mode.value === 'grid'], [direction, mode.value === 'flex']]) {
+        control.disabled = !visible;
+        control.parentElement.hidden = !visible;
+      }
+    };
+    mode.onchange();
+    form.append(fields);
+    return {device, mode, gap, align, columns, direction};
+  });
+  const submit = element('button', 'Применить раскладку', 'primary');
+  submit.type = 'submit';
+  form.append(submit);
+  form.addEventListener('invalid', (event) => {
+    event.target.closest('details').open = true;
+  }, true);
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (activePage() !== page) return;
+    const layouts = {};
+    for (const {device, mode, gap, align, columns, direction} of profiles) {
+      if (mode.value === 'flow') continue;
+      const settings = {mode: mode.value, gap: gap.valueAsNumber, align: align.value};
+      if (mode.value === 'grid') settings.columns = columns.valueAsNumber;
+      else settings.direction = direction.value;
+      layouts[device] = settings;
+    }
+    $('dialog').close();
+    if (Object.keys(layouts).length) {
+      page.container_layout ??= {};
+      page.container_layout[entry.id] = layouts;
+    } else if (page.container_layout) {
+      delete page.container_layout[entry.id];
+    }
+    structureChanged();
+  };
+  dialog('Раскладка · ' + entry.caption, [form]);
 }
 
 function groupBlocks(blocks, entries, depth) {
@@ -368,7 +451,8 @@ function groupBlocks(blocks, entries, depth) {
 }
 
 function displayBlocks() {
-  const {blocks} = activePage();
+  const page = activePage();
+  const {blocks} = page;
   const {root} = blockTree(blocks);
   function blockRow(block) {
     const row = element('li');
@@ -441,6 +525,9 @@ function displayBlocks() {
       nest.disabled = depth + 1 >= catalog.maxContainerDepth ||
         !blocks.slice(entry.from, entry.to).some((block) => blockPath(block).length < catalog.maxContainerDepth);
       nest.onclick = () => groupBlocks(blocks, entry.children, depth + 1);
+      const layout = element('button', 'Раскладка');
+      layout.setAttribute('aria-label', 'Раскладка контейнера ' + entry.number);
+      layout.onclick = () => editContainerLayout(page, entry);
       const ungroup = element('button', 'Разгруппировать');
       ungroup.setAttribute('aria-label', 'Разгруппировать ' + entry.caption.toLowerCase());
       ungroup.onclick = () => {
@@ -449,7 +536,7 @@ function displayBlocks() {
         }
         structureChanged();
       };
-      actions.append(nest, ungroup);
+      actions.append(nest, layout, ungroup);
       const children = element('ol', undefined, 'container-children');
       children.replaceChildren(...rows(entry.children, depth + 1));
       row.append(heading, actions, children);
@@ -582,6 +669,27 @@ function responsiveFields(box, page) {
     control.onchange = () => update(key, control.value);
     return wrap(label, control);
   }
+  function number(key, label, min, max) {
+    const input = element('input');
+    Object.assign(input, {type: 'number', min, max, placeholder: 'По теме', value: layout[key] ?? ''});
+    input.oninput = () => {
+      if (input.validity.valid) update(key, input.value === '' ? null : Number(input.value));
+      else status(`Укажите целое число от ${min} до ${max}.`, true);
+    };
+    return wrap(label, input);
+  }
+  function color(key, label, fallback) {
+    const input = element('input');
+    Object.assign(input, {type: 'color', value: layout[key] || fallback});
+    const reset = element('button', 'Сбросить');
+    reset.setAttribute('aria-label', 'Сбросить ' + label.toLowerCase());
+    reset.disabled = !layout[key];
+    input.oninput = () => { update(key, input.value); reset.disabled = false; };
+    reset.onclick = () => { update(key, ''); input.value = fallback; reset.disabled = true; };
+    const row = element('div', undefined, 'appearance-color');
+    row.append(wrap(label, input), reset);
+    return row;
+  }
   hidden.onchange = () => update('hidden', hidden.checked);
   const calm = element('input');
   calm.type = 'checkbox';
@@ -590,19 +698,26 @@ function responsiveFields(box, page) {
   box.append(wrap('Устройство', choices), wrap('Скрыть блок', hidden),
     selection('align', 'Выравнивание текста', {left: 'Слева', center: 'По центру', right: 'Справа'}));
   for (const [key, label, min, max, supported] of numbers) {
-    if (!supported) continue;
-    const input = element('input');
-    Object.assign(input, {type: 'number', min, max, placeholder: 'По теме', value: layout[key] ?? ''});
-    input.oninput = () => {
-      if (input.validity.valid) update(key, input.value === '' ? null : Number(input.value));
-      else status(`Укажите целое число от ${min} до ${max}.`, true);
-    };
-    box.append(wrap(label, input));
+    if (supported) box.append(number(key, label, min, max));
   }
   if (isGroupable(block)) {
     box.append(element('small', `Текущая позиция ${page.blocks.indexOf(block) + 1}. Сортировка действует между соседними блоками на одном уровне. Контейнеры и закреплённые части страницы разделяют порядок. При равных позициях действует исходная последовательность.`));
   }
   box.append(wrap('Выключить анимацию блока', calm));
+  const appearance = element('details');
+  appearance.append(element('summary', 'Оформление блока'),
+    selection('font', 'Семейство шрифтов', {system: 'Системное', serif: 'С засечками', mono: 'Моноширинное'}),
+    selection('weight', 'Насыщенность шрифта', {400: 'Обычная', 500: 'Средняя', 600: 'Полужирная', 700: 'Жирная'}),
+    number('letter_spacing', 'Межбуквенный интервал, px', -2, 6),
+    color('text_color', 'Цвет текста', '#faf8ff'));
+  if (contentSize) {
+    appearance.append(color('background_color', 'Цвет фона блока', state.project.background),
+      number('border_width', 'Толщина границы, px', 0, 8),
+      color('border_color', 'Цвет границы', '#faf8ff'),
+      selection('shadow', 'Тень блока', {none: 'Без тени', soft: 'Мягкая', strong: 'Выраженная'}),
+      number('opacity', 'Непрозрачность блока, %', 10, 100));
+  }
+  box.append(appearance);
   if (sticky || ['header', 'navigation', 'contents', 'language_selector'].includes(kind)) {
     box.append(selection('placement', sticky ? 'Расположение закреплённой кнопки' : 'Расположение навигации',
       {left: 'В начале', center: 'По центру', right: 'В конце'}));
@@ -960,9 +1075,7 @@ function fields() {
   remove.onclick = () => {
     page.blocks.splice(index, 1);
     state.selected = page.blocks[Math.min(index, page.blocks.length - 1)]?.id;
-    displayBlocks();
-    fields();
-    changed();
+    structureChanged();
   };
   controls.append(duplicate, remove);
   if (!['divider', 'mobile_cta', 'spacer'].includes(kind)) box.append(field('Заголовок блока', block, 'title', { limit: 240 }));

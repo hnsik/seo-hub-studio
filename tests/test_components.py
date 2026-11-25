@@ -7,6 +7,7 @@ import components
 class ComponentsTests(TestCase):
     def test_nested_project_backup_preserves_structure_anchor_and_standalone_component(self):
         from backup import make_backup, restore_backup
+        from pages import change_page
         from presets import block, project
         from site_audit import check_site
 
@@ -18,9 +19,16 @@ class ComponentsTests(TestCase):
             second = block('text', 'Other section')
             second['containers'] = ['a' * 32]
             nav = block('button', 'Jump', button='Go to article', url='#block-' + article['id'])
-            site = store.create(project('Containers', 'Description', '#112233', '#6644aa', [nav, article, second]))
+            layout = {'a' * 32: {'desktop': {'mode': 'grid', 'gap': 16, 'align': 'stretch', 'columns': 2}}}
+            site = store.create(dict(project('Containers', 'Description', '#112233', '#6644aa',
+                                             [nav, article, second]), container_layout=layout))
             restored = restore_backup(make_backup(site, store.assets), store)
             self.assertEqual(restored['blocks'], site['blocks'])
+            self.assertEqual(restored['container_layout'], layout)
+            duplicate = change_page(store, {'id': site['id'], 'revision': site['revision'], 'action': 'duplicate',
+                                            'name': 'Copy', 'slug': 'copy', 'from': ''})
+            self.assertEqual(duplicate['pages'][0]['container_layout'], layout)
+            self.assertEqual(duplicate['pages'][0]['blocks'][1]['containers'], article['containers'])
             self.assertEqual([item for item in check_site(restored, store.assets)['findings'] if item['level'] == 'error'], [])
             with store.connect() as db:
                 saved = components.save(db, restored, {'block': article['id'], 'name': 'Article'})

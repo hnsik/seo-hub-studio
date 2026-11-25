@@ -1,7 +1,8 @@
 """Validated per-breakpoint block settings shared by preview, export and audits."""
 import re
 
-from block_catalog import FIXED_ORDER_TYPES
+from block_catalog import FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH
+
 DEVICES = ('mobile', 'tablet', 'desktop')
 QUERIES = {
     'mobile': '(max-width: 599px)',
@@ -11,6 +12,9 @@ QUERIES = {
 ALIGNMENTS = ('left', 'center', 'right')
 PLACEMENTS = {'left': 'start', 'center': 'center', 'right': 'end'}
 CROPS = ('center', 'top', 'bottom', 'left', 'right')
+FONTS = {'system': 'system-ui,sans-serif', 'serif': 'Georgia,serif', 'mono': 'ui-monospace,monospace'}
+SHADOWS = {'none': 'none', 'soft': '0 4px 16px #0004', 'strong': '0 10px 28px #0008'}
+COLORS = ('button_color', 'text_color', 'background_color', 'border_color')
 NUMERIC = {
     'padding': (0, 128),
     'text_size': (14, 40),
@@ -29,6 +33,9 @@ NUMERIC = {
     'padding_inline': (0, 64),
     'border_radius': (0, 64),
     'line_height': (100, 240),
+    'letter_spacing': (-2, 6),
+    'border_width': (0, 8),
+    'opacity': (10, 100),
 }
 BLOCK_LENGTHS = {
     'max_width': 'max-width',
@@ -45,8 +52,9 @@ def clean_layout(raw):
     if not isinstance(raw, dict) or set(raw) - set(DEVICES):
         raise ValueError('Некорректные настройки адаптивности.')
     result = {}
+    keys = {*NUMERIC, *COLORS, 'hidden', 'align', 'image', 'crop', 'calm', 'placement', 'font', 'shadow', 'weight'}
     for device, entry in raw.items():
-        if not isinstance(entry, dict) or set(entry) - {*NUMERIC, 'hidden', 'align', 'image', 'crop', 'calm', 'placement', 'button_color'}:
+        if not isinstance(entry, dict) or set(entry) - keys:
             raise ValueError('Некорректный параметр адаптивности.')
         settings = {}
         for key, (minimum, maximum) in NUMERIC.items():
@@ -68,11 +76,18 @@ def clean_layout(raw):
                 raise ValueError('Некорректное выравнивание или кадрирование.')
             if value:
                 settings[key] = value
-        color = entry.get('button_color', '')
-        if not isinstance(color, str) or color and not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
-            raise ValueError('Укажите цвет кнопки в формате #RRGGBB.')
-        if color:
-            settings['button_color'] = color
+        for key in COLORS:
+            color = entry.get(key, '')
+            if not isinstance(color, str) or color and not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
+                raise ValueError('Укажите цвет в формате #RRGGBB.')
+            if color:
+                settings[key] = color
+        for key, choices in (('font', FONTS), ('shadow', SHADOWS), ('weight', ('400', '500', '600', '700'))):
+            value = entry.get(key, '')
+            if value not in ('', *choices):
+                raise ValueError('Некорректное значение оформления блока.')
+            if value:
+                settings[key] = value
         image = entry.get('image', '')
         if not isinstance(image, str) or len(image) > 80:
             raise ValueError('Некорректное имя адаптивного изображения.')
@@ -85,6 +100,99 @@ def clean_layout(raw):
 
 def visible(block, device):
     return not block.get('layout', {}).get(device, {}).get('hidden', False)
+
+
+def clean_container_layouts(raw, blocks):
+    if not isinstance(raw, dict) or len(raw) > 100 * MAX_CONTAINER_DEPTH:
+        raise ValueError('Некорректные настройки контейнеров.')
+    used = {ident for block in blocks for ident in block.get('containers', [])}
+    result = {}
+    for ident, layout in raw.items():
+        if not isinstance(ident, str) or not re.fullmatch(r'[a-f0-9]{32}', ident):
+            raise ValueError('Некорректный идентификатор контейнера.')
+        if ident not in used:
+            continue
+        if not isinstance(layout, dict) or set(layout) - set(DEVICES):
+            raise ValueError('Некорректный профиль контейнера.')
+        settings = {}
+        for device, entry in layout.items():
+            if not isinstance(entry, dict) or set(entry) - {'mode', 'gap', 'align', 'columns', 'direction'}:
+                raise ValueError('Некорректные параметры раскладки контейнера.')
+            mode = entry.get('mode')
+            gap, align = entry.get('gap', 12), entry.get('align', 'stretch')
+            if (mode not in ('grid', 'flex') or type(gap) is not int or not 0 <= gap <= 64
+                    or align not in ('stretch', 'start', 'center', 'end')):
+                raise ValueError('Проверьте раскладку, расстояние и выравнивание контейнера.')
+            profile = dict(mode=mode, gap=gap, align=align)
+            if mode == 'grid':
+                columns = entry.get('columns', 2)
+                if type(columns) is not int or not 1 <= columns <= 4 or 'direction' in entry:
+                    raise ValueError('Укажите от одной до четырёх колонок.')
+                profile['columns'] = columns
+            else:
+                direction = entry.get('direction', 'row')
+                if direction not in ('row', 'column') or 'columns' in entry:
+                    raise ValueError('Выберите направление Flexbox.')
+                profile['direction'] = direction
+            settings[device] = profile
+        if settings:
+            result[ident] = settings
+    return result
+
+
+def container_styles(layouts):
+    output = []
+    for device, query in QUERIES.items():
+        rules = []
+        for ident, layout in layouts.items():
+            if device not in layout:
+                continue
+            settings = layout[device]
+            selector = f'[data-container="{ident}"]'
+            rule = (f'display:{settings["mode"]};gap:{settings["gap"]}px;align-items:{settings["align"]};'
+                    'width:min(1160px,calc(100% - 36px));margin-inline:auto;')
+            if settings['mode'] == 'grid':
+                rule += f'grid-template-columns:repeat({settings["columns"]},minmax(0,1fr));'
+            else:
+                rule += f'flex-direction:{settings["direction"]};flex-wrap:wrap;'
+                if settings['direction'] == 'row':
+                    rules.append(f'{selector}>:is([data-block],[data-container]){{flex:1 1 min(16rem,100%)}}')
+            rules.append(f'{selector}{{{rule}}}')
+            rules.append(f'{selector}>:is([data-block],[data-container]){{width:100%;min-width:0;margin-inline:0}}')
+        if rules:
+            output.append(f'@media {query}{{{"".join(rules)}}}')
+    return ''.join(output)
+
+
+def block_appearance(selector, settings, content_block):
+    box = []
+    text = []
+    if 'font' in settings:
+        box.append(f'font-family:{FONTS[settings["font"]]}')
+    if 'text_color' in settings:
+        box.append(f'color:{settings["text_color"]}')
+        text.append('color:inherit')
+    if 'weight' in settings:
+        text.append(f'font-weight:{settings["weight"]}')
+    if 'letter_spacing' in settings:
+        text.append(f'letter-spacing:{settings["letter_spacing"]}px')
+    if content_block:
+        if 'background_color' in settings:
+            box.append(f'background-color:{settings["background_color"]}')
+        if 'border_width' in settings:
+            color = settings.get('border_color', 'currentColor')
+            box.append(f'border:{settings["border_width"]}px solid {color}')
+        if 'shadow' in settings:
+            box.append(f'box-shadow:{SHADOWS[settings["shadow"]]}')
+        if 'opacity' in settings:
+            box.append(f'opacity:{settings["opacity"]}%')
+    rules = []
+    if box:
+        rules.append(f'{selector}{{{";".join(box)}}}')
+    if text:
+        rules.append(f'{selector} :is(p,li,dt,dd,td,th,summary,figcaption,h1,h2,h3),{selector}>.wrap>strong'
+                     f'{{{";".join(text)}}}')
+    return rules
 
 
 def styles(blocks):
@@ -111,10 +219,12 @@ def styles(blocks):
             if 'line_height' in settings:
                 rules.append(f'{selector} :is(h1,h2,h3,p,li,dt,dd,td,th,summary)'
                              f'{{line-height:{settings["line_height"]}%}}')
-            if block['kind'] not in FIXED_ORDER_TYPES and block['kind'] != 'divider':
+            content_block = block['kind'] not in FIXED_ORDER_TYPES and block['kind'] != 'divider'
+            if content_block:
                 lengths = ''.join(f'{prop}:{settings[key]}px;' for key, prop in BLOCK_LENGTHS.items() if key in settings)
                 if lengths:
                     rules.append(f'{selector}{{{lengths}}}')
+            rules.extend(block_appearance(selector, settings, content_block))
             if 'button_height' in settings:
                 rules.append(f'{selector} .cta{{min-height:{settings["button_height"]}px}}')
 

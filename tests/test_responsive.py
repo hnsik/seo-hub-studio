@@ -30,6 +30,21 @@ class ResponsiveTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     clean(project)
 
+    def test_container_layout_rejects_invalid_breakpoints_and_untrusted_css(self):
+        ident = 'a' * 32
+        self.project['blocks'][2]['containers'] = [ident]
+        for layout in ({'large': {'mode': 'grid'}}, {'desktop': {'mode': 'grid', 'columns': 5}},
+                       {'mobile': {'mode': 'flex', 'direction': 'row;overflow:hidden'}},
+                       {'mobile': {'mode': 'grid', 'gap': '4px'}},
+                       {'desktop': {'mode': 'flex', 'align': 'stretch;display:none'}}):
+            with self.subTest(layout=layout):
+                self.project['container_layout'] = {ident: layout}
+                with self.assertRaises(ValueError):
+                    clean(self.project)
+        self.project['container_layout'] = {ident: {'mobile': {'mode': 'flex'}}}
+        self.project['blocks'][2].pop('containers')
+        self.assertNotIn('container_layout', clean(self.project))
+
     def test_settings_emit_only_targeted_media_query(self):
         block = self.project['blocks'][1]
         block['layout'] = {'mobile': {'hidden': True, 'padding': 0, 'align': 'center'}}
@@ -44,7 +59,9 @@ class ResponsiveTests(unittest.TestCase):
     def test_untrusted_layout_is_rejected(self):
         for layout in ({'mobile': {'padding': '0;display:none'}}, {'wide': {'hidden': True}},
                        {'mobile': {'align': 'left}body{display:none'}}, {'tablet': {'padding': True}},
-                       {'mobile': {'max_width': '280;display:none'}}, {'desktop': {'line_height': 99}}):
+                       {'mobile': {'max_width': '280;display:none'}}, {'desktop': {'line_height': 99}},
+                       {'tablet': {'text_color': '#123456;display:none'}}, {'mobile': {'font': 'serif;display:none'}},
+                       {'desktop': {'shadow': 'url(https://example.com)'}}, {'mobile': {'weight': '900'}}):
             with self.subTest(layout=layout):
                 self.project['blocks'][1]['layout'] = layout
                 with self.assertRaises(ValueError):

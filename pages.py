@@ -28,6 +28,8 @@ def change_page(store, data):
                 raise ValueError('Некорректный адрес исходной страницы.')
             source = page_data(project, source_slug)
             entry = {key: deepcopy(source[key]) for key in ('title', 'description', 'lang', 'blocks')}
+            if source.get('container_layout'):
+                entry['container_layout'] = deepcopy(source['container_layout'])
             for key in ('social_title', 'social_description', 'social_image', 'social_alt', 'noindex'):
                 if source.get(key):
                     entry[key] = source[key]

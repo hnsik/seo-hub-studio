@@ -9,7 +9,7 @@ from io import BytesIO
 
 from block_catalog import IMAGE_LIST_TYPES, FIXED_ORDER_TYPES, HERO_TYPES, VARIANTS, shared_container_depth
 from block_markup import html_frame, rich_text, table_rows
-from responsive import DEVICES, QUERIES, styles, visible
+from responsive import DEVICES, QUERIES, container_styles, styles, visible
 
 WEB = Path(__file__).resolve().parent / 'web'
 HEX = re.compile(r'#[0-9a-fA-F]{6}\Z')
@@ -432,6 +432,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
            language in {'ar', 'fa', 'he', 'ur', 'ps', 'dv', 'yi', 'sd', 'ug'})
     direction = ' dir="rtl"' if rtl else ''
     motion = ' motion' if project['motion'] else ''
+    page_styles = container_styles(page.get('container_layout', {})) + styles(page['blocks'])
     html = f"""<!doctype html>
 <html lang="{escape(page['lang'])}"{direction}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -439,7 +440,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
 <meta name="description" content="{escape(page['description'])}">
 {social}{favicon_tag}
 {robots}{canonical_tag}{alternates}{structured}<link rel="stylesheet" href="{css_path}">
-<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{styles(page['blocks'])}</style>{behavior_script}{edit_resources}
+<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{page_styles}</style>{behavior_script}{edit_resources}
 </head><body class="site{motion}{" has-mobile-cta" if sticky_button else ""}">{''.join(sections)}</body></html>"""
     return html, assets
 

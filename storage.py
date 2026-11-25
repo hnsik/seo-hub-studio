@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import activity
 from block_catalog import ADAPTIVE_IMAGE_TYPES, FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH, shared_container_depth
-from responsive import clean_layout
+from responsive import clean_container_layouts, clean_layout
 from presets import TYPES, presets
 from render import ASSET, HEX, LANG, SLUG
 
@@ -117,6 +117,11 @@ def clean(data):
 
     seen = set()
     result['blocks'] = clean_blocks(data.get('blocks'), seen)
+    def add_container_layout(page, raw):
+        layout = clean_container_layouts(raw.get('container_layout', {}), page['blocks'])
+        if layout:
+            page['container_layout'] = layout
+    add_container_layout(result, data)
     pages = data.get('pages', [])
     if not isinstance(pages, list) or len(pages) > 30:
         raise ValueError('Допустимо до 30 дополнительных страниц.')
@@ -134,6 +139,7 @@ def clean(data):
                 raise ValueError('Проверьте имя, язык и уникальность адреса страницы.')
             slugs.add(slug)
             page['blocks'] = clean_blocks(raw.get('blocks'), seen)
+            add_container_layout(page, raw)
             add_social(page, raw)
             if raw.get('noindex') is True:
                 page['noindex'] = True
