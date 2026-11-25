@@ -113,3 +113,6 @@ dialog::backdrop{background:#05070bbb}
 
 .duplicate-projects{min-width:0;max-height:13rem;overflow:auto;border:1px solid var(--line);border-radius:8px}
 .duplicate-projects label{display:flex;align-items:center;gap:.6rem}
+
+.cluster-queries{max-height:13rem;overflow:auto;margin-block:10px;border:1px solid var(--line);border-radius:8px}
+.cluster-queries label{display:flex;align-items:center;gap:.6rem}

@@ -293,6 +293,52 @@ class BrowserTests(unittest.TestCase):
             expect(project_buttons).to_have_count(4)
             browser.close()
 
+    def test_saved_cluster_plan_assigns_future_page_and_splits_terms(self):
+        from test_cluster_plans import SAMPLE
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='GEO Research').click()
+            geo = page.get_by_role('dialog', name='GEO Research')
+            geo.get_by_label('CSV-файл', exact=True).set_input_files({
+                'name': 'keyword-plan.csv', 'mimeType': 'text/csv', 'buffer': SAMPLE,
+            })
+            geo.get_by_role('button', name='Загрузить CSV').click()
+            expect(geo.get_by_role('status')).to_have_text('Строки 1–4 из 4')
+            geo.get_by_role('button', name='Закрыть', exact=True).click()
+
+            page.get_by_role('button', name='План кластеров', exact=True).click()
+            dialog = page.get_by_role('dialog', name='План кластеров')
+            expect(dialog.get_by_role('status')).to_have_text('Кластеров: 3')
+            dialog.get_by_text('how to use a site · en', exact=False).click()
+            panel = dialog.locator('details[open]')
+            panel.get_by_label('Название кластера', exact=True).fill('Site guide')
+            panel.get_by_label('Адрес будущей страницы').fill('site-guide')
+            panel.get_by_role('button', name='Сохранить кластер').click()
+            expect(dialog.get_by_role('status')).to_contain_text('изменения сохранены')
+            panel.get_by_label('how use a site tutorial', exact=False).check()
+            panel.get_by_label('Название нового кластера').fill('Site tutorial')
+            panel.get_by_role('button', name='Перенести выбранные запросы').click()
+            expect(dialog.get_by_role('status')).to_contain_text('Кластеров: 4')
+            expect(dialog.get_by_text('Site tutorial · en', exact=False)).to_be_visible()
+            dialog.get_by_role('button', name='Закрыть', exact=True).click()
+            page.get_by_role('button', name='План кластеров', exact=True).click()
+            expect(dialog.get_by_text('site-guide.html', exact=False)).to_be_visible()
+            with page.expect_download() as csv:
+                dialog.get_by_role('button', name='Скачать план CSV').click()
+            data = Path(csv.value.path()).read_text(encoding='utf-8-sig')
+            self.assertIn('Manual CSV,site-guide', data)
+            self.assertIn('Site tutorial', data)
+            dialog.get_by_label('Название черновика').fill('Plan draft')
+            dialog.get_by_role('button', name='Создать черновик сайта').click()
+            expect(page.locator('#name')).to_have_text('Plan draft')
+            expect(page.locator('#pages option')).to_have_count(2)
+            page.locator('#pages').select_option('site-guide')
+            expect(page.frame_locator('#preview').locator('h1')).to_have_text('Site guide')
+            browser.close()
+
     def test_period_trends_and_forecast_with_explicit_exposure(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

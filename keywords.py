@@ -72,10 +72,11 @@ def clusters(rows):
         del group['signature']
     return sorted(groups, key=lambda group: (-len(group['queries']), group['id']))
 
-def export_clusters(groups):
+def export_clusters(groups, include_pages=False):
     writer_output = StringIO(newline='')
     writer = csv.writer(writer_output)
-    writer.writerow(('cluster', 'label', 'language', 'intent', 'query', 'geo', 'evidence', 'source'))
+    fields = ('cluster', 'label', 'language', 'intent', 'query', 'geo', 'evidence', 'source')
+    writer.writerow((*fields, 'page') if include_pages else fields)
 
     def cell(value):
         return "'" + value if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')) else value
@@ -84,5 +85,7 @@ def export_clusters(groups):
         for row in group['queries']:
             row_values = (group['id'], group['label'], group['language'], group['kind'], row['query'],
                           ', '.join(row['geo']), ', '.join(row['evidence']), ', '.join(row['sources']))
+            if include_pages:
+                row_values += (group['page'],)
             writer.writerow(cell(value) for value in row_values)
     return writer_output.getvalue().encode('utf-8-sig')

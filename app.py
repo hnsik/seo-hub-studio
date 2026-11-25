@@ -32,6 +32,7 @@ import games
 import media_library
 import mcp_proposals
 import keywords
+import cluster_plans
 import keyword_research
 import publishing
 import research
@@ -197,7 +198,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -335,6 +336,26 @@ class Handler(BaseHTTPRequestHandler):
                                                   data.get('decision'), data.get('revision')))
         if path == '/api/page':
             return self.json(change_page(store, data))
+        if path == '/api/research/cluster-plan/project':
+            with store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                project = cluster_plans.draft_site(db, data.get('id'), data.get('revision'), data.get('name'))
+                ident = store.insert(db, project)
+            return self.json(store.get(ident))
+        if path in {'/api/research/cluster-plan', '/api/research/cluster-plan/edit',
+                    '/api/research/cluster-plan/export'}:
+            ident = data.get('id')
+            if path.endswith('/edit'):
+                with store.connect() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    revision = cluster_plans.edit(db, ident, data)
+                return self.json({'revision': revision})
+            with store.connect() as db:
+                revision, groups = cluster_plans.read_plan(db, ident)
+            if path.endswith('/export'):
+                return self.reply(keywords.export_clusters(groups, include_pages=True),
+                                  'text/csv; charset=utf-8', download='keyword-cluster-plan.csv')
+            return self.json(cluster_plans.listing(revision, groups, data.get('offset', 0), data.get('query', '')))
         if path in {'/api/research/clusters', '/api/research/clusters/export'}:
             with store.connect() as db:
                 dataset = research.get_dataset(db, data.get('id'))
@@ -526,6 +547,7 @@ def make_server(root, port=0):
     server.store = Store(root)
     with server.store.connect() as db:
         research.create_tables(db)
+        cluster_plans.create_tables(db)
         publishing.create_tables(db)
         analytics.create_tables(db)
         ai_content.create_tables(db)
