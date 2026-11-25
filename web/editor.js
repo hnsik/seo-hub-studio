@@ -836,6 +836,10 @@ $('import').onclick = () => {
   media.add(new Option('Только главное изображение', 'hero'));
   media.add(new Option('Главное изображение и до трёх в галерею', 'gallery'));
   mediaOption.append(media);
+  const faviconOption = element('label', 'Загрузить PNG-значок сайта');
+  const favicon = element('input');
+  favicon.type = 'checkbox';
+  faviconOption.append(favicon);
 
   const fileLabel = element('label', 'Локальный HTML-файл');
   const file = element('input');
@@ -854,10 +858,11 @@ $('import').onclick = () => {
       const report = await create(endpoint, payload, raw);
       if (!$('dialog').open || !button.isConnected) return;
       const summary = element('p', `Блоков: ${report.blocks} · Ссылок: ${report.links} · Изображений: ${report.images}`);
+      const icon = report.favicon ? element('p', 'Значок сайта перенесён.') : null;
       const warnings = element('ul');
       for (const warning of report.warnings) warnings.append(element('li', warning));
       $('dialog-title').textContent = 'Результат импорта';
-      $('dialog-body').replaceChildren(summary, ...(report.warnings.length ? [warnings] : []));
+      $('dialog-body').replaceChildren(summary, ...[icon, report.warnings.length ? warnings : null].filter(Boolean));
       $('close').focus();
     } catch (error) {
       progress.textContent = error.message;
@@ -868,7 +873,8 @@ $('import').onclick = () => {
   button.onclick = () => {
     if (!input.value || !input.reportValidity()) return;
     submit('import-url', {
-      url: input.value, include_image: media.value === 'hero', include_gallery: media.value === 'gallery'
+      url: input.value, include_image: media.value === 'hero', include_gallery: media.value === 'gallery',
+      include_favicon: favicon.checked
     });
   };
   fileButton.onclick = () => {
@@ -879,7 +885,7 @@ $('import').onclick = () => {
     submit('import-file', file.files[0], true);
   };
   input.onkeydown = (event) => { if (event.key === 'Enter') button.click(); };
-  dialog('Импорт HTML', [label, mediaOption, button, fileLabel, fileButton, note, progress]);
+  dialog('Импорт HTML', [label, mediaOption, faviconOption, button, fileLabel, fileButton, note, progress]);
   input.focus();
 };
 $('history').onclick = action(async () => {

@@ -403,7 +403,9 @@ class Handler(BaseHTTPRequestHandler):
             include_gallery = data.get('include_gallery') is True
             image_assets = directory if data.get('include_image') is True or include_gallery else None
             report = {}
-            imported = store.create(import_url(data.get('url'), image_assets, include_gallery, report))
+            favicon_assets = directory if data.get('include_favicon') is True else None
+            imported = store.create(import_url(data.get('url'), image_assets, include_gallery, report,
+                                               favicon_assets=favicon_assets))
             return self.json(dict(imported, import_report=report))
         if path == '/api/duplicate':
             project = store.get(data.get('id'))

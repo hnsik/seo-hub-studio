@@ -17,6 +17,7 @@ from render import HEX, LANG, external
 MAX_BYTES = 1_500_000
 HTML_TYPES = {'text/html', 'application/xhtml+xml'}
 IMAGE_TYPES = {'image/webp', 'image/png', 'image/jpeg'}
+ICON_LIMIT = 256 * 1024
 SKIP = {'script', 'style', 'template', 'noscript', 'svg', 'iframe', 'head'}
 HEADING_CONTAINERS = {'section', 'article'}
 HEADINGS = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
@@ -123,6 +124,7 @@ class Document(HTMLParser):
         self.social = {'og': {}, 'twitter': {}}
         self.source_noindex = False
         self.images = []
+        self.icons = []
         self.links = []
         self.link_href = ''
         self.link_kind = 'reference'
@@ -228,8 +230,13 @@ class Document(HTMLParser):
                 self.description = content.strip()[:700]
             elif name == 'theme-color' and HEX.fullmatch(content):
                 self.accent = content
-        if tag == 'link' and 'canonical' in (attrs.get('rel') or '').lower().split() and attrs.get('href'):
-            self.omitted.add('canonical')
+        if tag == 'link' and attrs.get('href') and not any(tag != 'head' for tag in self.hidden):
+            relations = (attrs.get('rel') or '').lower().split()
+            if 'canonical' in relations:
+                self.omitted.add('canonical')
+            if 'icon' in relations and len(self.icons) < 8:
+                content_type = (attrs.get('type') or '').split(';', 1)[0].strip().lower()
+                self.icons.append((attrs['href'][:2000], content_type))
         if tag == 'title' and not self.in_body and not self.title:
             self.in_title = True
         if tag in SKIP and (tag != 'head' or not self.in_body):
@@ -370,7 +377,7 @@ class Document(HTMLParser):
         self.current_id = ''
         self.content.clear()
 
-def from_html(html, source, assets=None, include_gallery=False, report=None, *, source_robots=''):
+def from_html(html, source, assets=None, include_gallery=False, report=None, *, source_robots='', favicon_assets=None):
     doc = Document()
     doc.feed(html)
     doc.close()
@@ -528,6 +535,13 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             blocks.append(block('gallery', 'Изображения исходной страницы', '\n'.join(rows)))
     elif candidates:
         doc.omitted.add('images_skipped')
+    favicon = ''
+    if favicon_assets is not None and doc.icons:
+        favicon = collect_favicon(doc.icons, source, favicon_assets)
+        if not favicon:
+            doc.omitted.add('favicon_failed')
+    elif doc.icons:
+        doc.omitted.add('favicon_skipped')
     if report is not None:
         if doc.source_noindex or detect_noindex(source_robots):
             doc.omitted.add('noindex')
@@ -540,12 +554,17 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             'anchors': 'Некоторые ссылки на разделы пропущены: их цели отсутствуют среди импортированных блоков.',
             'canonical': 'Исходный canonical пропущен. Укажите публичный адрес нового проекта в SEO-настройках.',
             'noindex': 'Источник содержит запрет индексации. Проверьте политику индексации перед публикацией нового проекта.',
+            'favicon_failed': 'Значок сайта не удалось перенести. Импорт поддерживает PNG до 256 КиБ и 512 × 512 px.',
+            'favicon_skipped': 'Значок сайта пропущен. Его можно добавить в SEO-настройках.',
             'images_skipped': 'Изображения пропущены. Их можно добавить в редакторе.',
             'images_failed': 'Некоторые изображения не удалось загрузить в поддерживаемом формате.',
         }
-        report.update(blocks=len(blocks), images=len(images), links=len(navigation) + len(actions) + len(references),
+        report.update(blocks=len(blocks), images=len(images), favicon=bool(favicon),
+                      links=len(navigation) + len(actions) + len(references),
                       warnings=[message for key, message in messages.items() if key in doc.omitted])
     data = project(headline[:140], description, doc.background, doc.accent, blocks)
+    if favicon:
+        data['favicon'] = favicon
     return dict(data, title=title, lang=doc.lang, motion=False, **social)
 
 def collect_images(candidates, source, assets, include_gallery):
@@ -586,6 +605,39 @@ def collect_images(candidates, source, assets, include_gallery):
     return result, failed
 
 
+def collect_favicon(icons, source, assets):
+    seen = set()
+    deadline = monotonic() + 7
+    for reference, content_type in icons:
+        if content_type not in ('', 'image/png'):
+            continue
+        try:
+            url = urljoin(source, reference.strip())
+        except ValueError:
+            continue
+        if not external(url) or url in seen:
+            continue
+        remaining = deadline - monotonic()
+        if len(seen) >= 3 or remaining <= 0:
+            break
+        seen.add(url)
+        try:
+            payload, _, _ = fetch_resource(url, {'image/png'}, ICON_LIMIT, time_limit=min(remaining, 4))
+            if (media_type(payload) != 'png' or len(payload) < 45 or
+                    payload[8:16] != b'\x00\x00\x00\rIHDR'):
+                continue
+        except ValueError:
+            continue
+        width = int.from_bytes(payload[16:20], 'big')
+        height = int.from_bytes(payload[20:24], 'big')
+        if not (1 <= width <= 512 and 1 <= height <= 512):
+            continue
+        name = f'{sha256(payload).hexdigest()}.png'
+        write_asset(assets, name, payload)
+        return name
+    return ''
+
+
 def import_file(raw, report=None):
     try:
         html = raw.decode('utf-8-sig')
@@ -594,9 +646,10 @@ def import_file(raw, report=None):
     return from_html(html, '', report=report)
 
 
-def import_url(url, assets=None, include_gallery=False, report=None):
+def import_url(url, assets=None, include_gallery=False, report=None, *, favicon_assets=None):
     if not isinstance(url, str) or len(url) > 2000:
         raise ValueError('Введите корректный адрес страницы.')
     observation = {}
     html, source = fetch_html(url.strip(), observation=observation)
-    return from_html(html, source, assets, include_gallery, report, source_robots=observation.get('robots', ''))
+    return from_html(html, source, assets, include_gallery, report,
+                     source_robots=observation.get('robots', ''), favicon_assets=favicon_assets)
