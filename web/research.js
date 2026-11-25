@@ -214,36 +214,102 @@ $('research').onclick = action(async () => {
   }
   clusterButton.onclick = () => showClusters(true).catch(showError);
   const trendButton = element('button', 'Динамика спроса');
-  let trendOffset = 0;
-  async function showTrends() {
-    const sequence = ++generation;
-    const report = await api('research/trends', { ...payload(), offset: trendOffset });
-    if (sequence !== generation) return;
-    results.replaceChildren();
+  trendButton.onclick = () => {
+    const view = ++generation;
+    const controlsBox = element('div', undefined, 'geo-fields');
+    const period = element('select');
+    period.setAttribute('aria-label', 'Период сравнения');
+    period.add(new Option('Два последних замера', ''));
+    for (const days of [7, 30, 90, 180, 365]) period.add(new Option(days + ' дней', days));
+    const metric = element('select');
+    metric.setAttribute('aria-label', 'Показатель');
+    metric.add(new Option('Абсолютная частотность', 'volume'));
+    metric.add(new Option('Относительный индекс интереса', 'interest'));
+    const end = element('input');
+    end.type = 'date';
+    const apply = element('button', 'Сравнить периоды', 'primary');
+    const chart = element('div', undefined, 'deployments');
+    const navigation = element('div', undefined, 'segments');
+    let request = 0;
+    let selected;
+    controlsBox.append(label('Период сравнения', period), label('Показатель', metric),
+      label('Период по дату включительно', end), apply);
+
+    async function showTrends(offset = 0) {
+      const sequence = ++request;
+      const data = await api('research/trends', {...selected, offset});
+      if (sequence !== request || view !== generation) return;
+      chart.replaceChildren();
+      navigation.replaceChildren();
+      if (data.windows) {
+        const [previousStart, previousEnd, start, end] = data.windows;
+        const kind = selected.metric === 'interest' ? 'Индекс интереса' : 'Частотность';
+        report.textContent = `${kind} · ${previousStart} — ${previousEnd} → ${start} — ${end} · рядов: ${data.total} · неполных рядов: ${data.excluded}`;
+      } else {
+        report.textContent = data.total ? `Рядов: ${data.total} · последние два датированных наблюдения`
+          : 'Нет сопоставимых наблюдений.';
+      }
+      for (const entry of data.items) {
+        const row = element('details');
+        row.append(element('summary', [entry.query, entry.country, entry.language, entry.engine,
+          entry.region, entry.city, entry.device, entry.source, entry.scale].filter(Boolean).join(' · ')));
+        const percentage = entry.percent === null || selected.metric === 'interest' ? '' : ` (${entry.percent}%)`;
+        if (data.windows) {
+          const change = {up: 'Рост', down: 'Снижение', flat: 'Стабильно'}[entry.direction];
+          row.append(element('p', `Среднее: ${entry.before} → ${entry.after} · ${change}: ${entry.delta}${percentage}`),
+            element('p', `Наблюдений: ${entry.previous_count} → ${entry.recent_count}. Дат с противоречиями: ${entry.ambiguous}.`));
+          if (entry.spike) {
+            row.append(element('p', `Всплеск ${entry.spike.date}: ${entry.spike.value} при соседнем среднем ${entry.spike.baseline}`));
+          }
+          if (entry.peak_months.length) {
+            const names = entry.peak_months.map((month) =>
+              new Date(2000, month - 1, 1).toLocaleDateString('ru', {month: 'long'}));
+            row.append(element('p', 'Повторяющиеся пики за два календарных года: ' + names.join(', ')));
+          }
+        } else {
+          row.append(element('p', `${entry.previous}: ${entry.before} → ${entry.latest}: ${entry.after}`),
+            element('p', `Изменение: ${entry.delta}${percentage}`));
+        }
+        chart.append(row);
+      }
+      if (data.related_count) {
+        const related = element('details');
+        related.append(element('summary', `Впервые в наборе за этот период · связанных запросов: ${data.related_count}`));
+        for (const row of data.related) {
+          related.append(element('p', `${row.seed_query} → ${row.query} · ${row.country} · ${row.date} · ${row.source}`));
+        }
+        if (data.related_count > data.related.length) related.append(element('small', 'Показаны первые 30 запросов.'));
+        chart.append(related);
+      }
+      if (data.total > 30) {
+        for (const [title, delta, disabled] of [['Назад', -30, !offset], ['Далее', 30, offset + 30 >= data.total]]) {
+          const button = element('button', title);
+          button.disabled = disabled;
+          button.onclick = () => showTrends(offset + delta).catch(showError);
+          navigation.append(button);
+        }
+      }
+    }
+    function updatePeriodControls() {
+      end.disabled = metric.disabled = !period.value;
+    }
+    period.onchange = updatePeriodControls;
+    apply.onclick = async () => {
+      apply.disabled = true;
+      try {
+        selected = payload();
+        if (period.value) Object.assign(selected, {period: Number(period.value), metric: metric.value, as_of: end.value});
+        await showTrends();
+      } catch (error) { showError(error); }
+      finally { apply.disabled = false; }
+    };
     pages.replaceChildren();
-    const summary = 'Сравниваются две последние даты по одному запросу, GEO, устройству и источнику.';
-    if (!report.items.length) {
-      reportStatus('Нет сопоставимых дат. ' + summary);
-      return;
-    }
-    reportStatus(`Ряды ${trendOffset + 1}–${trendOffset + report.items.length} из ${report.total}. ${summary}`);
-    for (const entry of report.items) {
-      const row = element('details');
-      row.append(element('summary', [entry.query, entry.country, entry.language, entry.engine,
-        entry.region, entry.city, entry.device, entry.source].filter(Boolean).join(' · ')));
-      row.append(element('p', `${entry.previous}: ${entry.before} → ${entry.latest}: ${entry.after}`));
-      row.append(element('p', `Изменение: ${entry.delta}${entry.percent === null ? '' : ' (' + entry.percent + '%)'}`));
-      results.append(row);
-    }
-    for (const [title, delta, disabled] of [['Назад', -30, !trendOffset], ['Далее', 30, trendOffset + 30 >= report.total]]) {
-      const button = element('button', title);
-      button.disabled = disabled;
-      button.onclick = () => { trendOffset += delta; showTrends().catch(showError); };
-      pages.append(button);
-    }
-  }
-  function reportStatus(message) { report.textContent = message; }
-  trendButton.onclick = () => { trendOffset = 0; showTrends().catch(showError); };
+    results.replaceChildren(controlsBox, element('small',
+      'Периоды сравниваются по среднему наблюдений каждого источника. Пропуски не считаются нулём. Для индекса интереса сопоставляются ряды одной шкалы.'),
+      chart, navigation);
+    updatePeriodControls();
+    apply.click();
+  };
 
   const keywordButton = element('button', 'Исследование запросов');
   const competitionButton = element('button', 'Низкая конкуренция');
@@ -369,6 +435,8 @@ $('research').onclick = action(async () => {
     const volume = element('input');
     volume.type = 'number';
     volume.min = 0;
+    const exposure = element('input');
+    Object.assign(exposure, {type: 'number', min: 0, max: 100, value: 100, step: 'any'});
     const labels = ['Консервативный', 'Базовый', 'Оптимистичный'];
     const rates = labels.map(() => {
       const input = element('input');
@@ -380,12 +448,14 @@ $('research').onclick = action(async () => {
     });
     const calculate = element('button', 'Рассчитать');
     const output = element('p');
-    box.append(element('small', 'Введите частотность и предполагаемые CTR. Оценка кликов = частотность × CTR. Сценарий предполагает показ при каждом поиске.'), label('Частотность за период', volume));
+    box.append(element('small', 'Оценка кликов = частотность × доля поисков с показом × CTR. Все доли и CTR задаются пользователем.'),
+      label('Частотность за период', volume), label('Доля поисков с показом, %', exposure));
     rates.forEach((input, index) => box.append(label(labels[index] + ' CTR, %', input)));
     calculate.onclick = async () => {
       try {
-        if ([volume, ...rates].some(input => input.value === '' || !input.validity.valid)) throw Error('Заполните все поля допустимыми числами.');
-        const clicks = await api('research/forecast', { volume: Number(volume.value), ctrs: rates.map(input => Number(input.value)) });
+        if ([volume, exposure, ...rates].some(input => input.value === '' || !input.validity.valid)) throw Error('Заполните все поля допустимыми числами.');
+        const clicks = await api('research/forecast', {volume: Number(volume.value), exposure: Number(exposure.value),
+          ctrs: rates.map(input => Number(input.value))});
         output.textContent = clicks.map((value, index) => labels[index] + ' · ' + value).join(' | ') + ' расчётных кликов за период';
       } catch (error) { output.textContent = error.message; }
     };

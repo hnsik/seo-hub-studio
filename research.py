@@ -13,7 +13,7 @@ REQUIRED = ('country', 'language', 'engine', 'query', 'source', 'date')
 FACTORS = ('demand', 'trend', 'competition', 'content', 'gap', 'difficulty')
 SERP_FACTORS = ('serp_quality', 'serp_intent', 'serp_strength', 'serp_links', 'serp_coverage', 'serp_technical')
 OPTIONAL = ('region', 'city', 'device', 'volume', 'trend', 'competition', 'content',
-            'gap', 'difficulty', 'competitors', 'legal', 'seed_query', 'relation') + SERP_FACTORS
+            'gap', 'difficulty', 'competitors', 'legal', 'seed_query', 'relation', 'interest', 'interest_scale') + SERP_FACTORS
 FIELDS = REQUIRED + OPTIONAL
 MAX_ROWS = 2000
 LIMIT = 2 * 1024 * 1024
@@ -95,7 +95,10 @@ def validate_row(raw):
         raise ValueError('relation: direct, suggestion или related')
     if row['relation'] in {'suggestion', 'related'} and not row['seed_query']:
         raise ValueError('для подсказок и связанных запросов укажите исходную фразу в seed_query')
-    for field in ('volume', 'competitors', 'trend', 'competition', 'content', 'gap', 'difficulty', *SERP_FACTORS):
+    if row['interest'] and not row['interest_scale']:
+        raise ValueError('для индекса интереса укажите общую шкалу в interest_scale')
+    for field in ('volume', 'competitors', 'trend', 'competition', 'content', 'gap', 'difficulty',
+                  'interest', *SERP_FACTORS):
         value = row[field]
         if not value:
             row[field] = None

@@ -293,6 +293,38 @@ class BrowserTests(unittest.TestCase):
             expect(project_buttons).to_have_count(4)
             browser.close()
 
+    def test_period_trends_and_forecast_with_explicit_exposure(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='GEO Research').click()
+            dialog = page.get_by_role('dialog', name='GEO Research')
+            dialog.get_by_label('CSV-файл', exact=True).set_input_files({
+                'name': 'demand.csv', 'mimeType': 'text/csv',
+                'buffer': (b'country,language,engine,query,source,date,volume,interest,interest_scale\n'
+                           b'BR,en,google,Website,Local CSV,2026-10-07,500,20,Series A\n'
+                           b'BR,en,google,Website,Local CSV,2026-10-14,90,70,Series A\n'),
+            })
+            dialog.get_by_role('button', name='Загрузить CSV').click()
+            expect(dialog.get_by_role('status')).to_have_text('Строки 1–2 из 2')
+            dialog.get_by_role('button', name='Динамика спроса').click()
+            dialog.get_by_label('Период сравнения', exact=True).select_option('7')
+            dialog.get_by_label('Показатель', exact=True).select_option('interest')
+            dialog.get_by_role('button', name='Сравнить периоды').click()
+            expect(dialog.get_by_role('status')).to_contain_text('Индекс интереса')
+            dialog.get_by_text('Website · BR · en · google · Local CSV · Series A').click()
+            expect(dialog.get_by_text('Среднее: 20 → 70 · Рост: 50')).to_be_visible()
+            dialog.get_by_role('button', name='Сценарии трафика').click()
+            for label, value in [('Частотность за период', '1000'), ('Доля поисков с показом, %', '50'),
+                                 ('Консервативный CTR, %', '1'), ('Базовый CTR, %', '2'),
+                                 ('Оптимистичный CTR, %', '4')]:
+                dialog.get_by_label(label, exact=True).fill(value)
+            dialog.get_by_role('button', name='Рассчитать').click()
+            expect(dialog.get_by_text('Консервативный · 5 | Базовый · 10 | Оптимистичный · 20',
+                                      exact=False)).to_be_visible()
+            browser.close()
+
     def test_keyword_research_and_competition_share_imported_evidence(self):
         from test_keyword_research import SAMPLE
 

@@ -408,10 +408,10 @@ class Handler(BaseHTTPRequestHandler):
             offset = data.get('offset', 0)
             if type(offset) is not int or offset < 0:
                 raise ValueError('Некорректная страница результатов.')
-            rows = research.select_rows(dataset['rows'], data.get('filters', {}), dict.fromkeys(research.FACTORS, 1))
-            return self.json(trends.compare(rows, offset))
+            rows = research.filtered_rows(dataset['rows'], data.get('filters', {}))
+            return self.json(trends.period_report(rows, data, offset) if 'period' in data else trends.compare(rows, offset))
         if path == '/api/research/forecast':
-            return self.json(trends.scenarios(data.get('volume'), data.get('ctrs')))
+            return self.json(trends.scenarios(data.get('volume'), data.get('ctrs'), data.get('exposure', 100)))
         if path in {'/api/rank-tracker/series', '/api/rank-tracker/history'}:
             project = store.get(data.get('id'))
             with store.connect() as db:
