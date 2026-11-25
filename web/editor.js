@@ -389,7 +389,7 @@ function socialSettings(page, project) {
     icon.src = '/assets/' + project.favicon;
     group.append(icon, clear('Убрать favicon', project, 'favicon'));
   }
-  group.open = Boolean(page.social_image || project.favicon);
+  group.open = Boolean(page.social_title || page.social_description || page.social_image || project.favicon);
   group.append(element('small', 'Картинка карточки получает публичный адрес при экспорте сайта с заданным доменом.'));
   return group;
 }

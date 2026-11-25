@@ -183,7 +183,7 @@ class BrowserTests(unittest.TestCase):
             page.get_by_role('button', name='Импорт HTML').click()
             page.get_by_label('Локальный HTML-файл').set_input_files({
                 'name': 'local.html', 'mimeType': 'text/html',
-                'buffer': (b'<h1>Local import</h1><nav><a href="#target">Jump to section</a></nav>'
+                'buffer': (b'<meta property="og:title" content="Social title"><h1>Local import</h1><nav><a href="#target">Jump to section</a></nav>'
                            b'<section id="target"><p>Offline content.</p></section>'
                            b'<a class="btn" href="#target">Read more</a>'),
             })
@@ -201,6 +201,8 @@ class BrowserTests(unittest.TestCase):
             jump.click()
             self.assertEqual(target.evaluate('(el) => el.ownerDocument.defaultView.location.hash'),
                              '#' + target.get_attribute('id'))
+            page.get_by_role('button', name='SEO', exact=True).click()
+            expect(page.get_by_label('Заголовок карточки')).to_have_value('Social title')
 
             self.assertEqual(errors, [])
             browser.close()

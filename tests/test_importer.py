@@ -235,3 +235,39 @@ class GalleryImportTests(unittest.TestCase):
         page = clean(from_html(markup, ''))
         button = next(item for item in page['blocks'] if item['kind'] == 'button')
         self.assertEqual((button['button'], button['url']), ('Start', 'https://example.org/start'))
+
+    def test_social_metadata_import_prefers_open_graph_and_keeps_canonical_unset(self):
+        markup = ('<title>SEO title</title><meta property="og:title" content="Social &amp; title">'
+                  '<meta name="twitter:title" content="Fallback title">'
+                  '<meta name="twitter:description" content="Social description">'
+                  '<meta property="og:image" content="/card.webp">'
+                  '<link rel="canonical" href="https://example.org/old"><h1>Page</h1>')
+        report = {}
+        with patch('importer.fetch_resource') as fetch:
+            result = clean(from_html(markup, 'https://example.org/old', report=report))
+        fetch.assert_not_called()
+        self.assertEqual(result['title'], 'SEO title')
+        self.assertEqual(result['social_title'], 'Social & title')
+        self.assertEqual(result['social_description'], 'Social description')
+        self.assertNotIn('social_image', result)
+        self.assertEqual(result['base'], '')
+        self.assertTrue(any('canonical' in warning for warning in report['warnings']))
+
+    def test_social_image_uses_downloaded_twitter_fallback(self):
+        from render import render
+
+        markup = ('<meta property="og:image" content="/unavailable.webp">'
+                  '<meta name="twitter:image" content="/card.webp">'
+                  '<meta name="twitter:image:alt" content="Social image"><h1>Page</h1>')
+        payload = (Path(__file__).resolve().parents[1] / 'web/assets/avia.webp').read_bytes()
+        with TemporaryDirectory() as directory, patch('importer.fetch_resource', side_effect=[
+            ValueError('Unavailable'), (payload, 'https://example.org/card.webp', 'utf-8'),
+        ]):
+            assets = Path(directory)
+            result = clean(from_html(markup, 'https://example.org/page', assets))
+            self.assertEqual(result['social_image'], result['blocks'][1]['image'])
+            self.assertEqual(result['social_alt'], 'Social image')
+            result['base'] = 'https://new.example/'
+            html, _ = render(result, assets)
+            self.assertIn('property="og:image" content="https://new.example/assets/' + result['social_image'], html)
+            self.assertNotIn('https://example.org/card.webp', html)

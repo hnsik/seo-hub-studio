@@ -116,8 +116,7 @@ class Document(HTMLParser):
         self.navigation_depth = 0
         self.content = []
         self.rows = []
-        self.social_image = ''
-        self.social_alt = ''
+        self.social = {'og': {}, 'twitter': {}}
         self.images = []
         self.links = []
         self.link_href = ''
@@ -213,14 +212,16 @@ class Document(HTMLParser):
         if tag == 'meta':
             name, content = (attrs.get('name') or '').lower(), attrs.get('content') or ''
             property_name = (attrs.get('property') or '').lower()
-            if property_name == 'og:image' and not self.social_image:
-                self.social_image = content[:2000]
-            if property_name == 'og:image:alt' and not self.social_alt:
-                self.social_alt = content[:240]
+            platform, _, field = (property_name or name).partition(':')
+            limits = {'title': 240, 'description': 700, 'image': 2000, 'image:alt': 240}
+            if platform in self.social and field in limits and content.strip():
+                self.social[platform].setdefault(field, content.strip()[:limits[field]])
             if name == 'description':
                 self.description = content[:700]
             elif name == 'theme-color' and HEX.fullmatch(content):
                 self.accent = content
+        if tag == 'link' and 'canonical' in (attrs.get('rel') or '').lower().split() and attrs.get('href'):
+            self.omitted.add('canonical')
         if tag == 'title' and not self.in_body and not self.title:
             self.in_title = True
         if tag in SKIP and (tag != 'head' or not self.in_body):
@@ -489,17 +490,26 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
         blocks.append(block('links', 'Ссылки исходной страницы', '\n'.join(references)))
     if source:
         blocks.append(block('links', 'Источник', button='Открыть исходную страницу', url=source))
-    candidates = ([(doc.social_image, doc.social_alt)] if doc.social_image else []) + doc.images
+    social = {}
+    cards = list(doc.social.values())
+    for field in ('title', 'description'):
+        value = next((card[field] for card in cards if field in card), '')
+        if value:
+            social['social_' + field] = value
+    candidates = [(card['image'], card.get('image:alt', ''), True) for card in cards if card.get('image')]
+    candidates.extend((reference, alt, False) for reference, alt in doc.images)
     images = []
     if assets is not None:
         images, failed = collect_images(candidates, source, assets, include_gallery)
         if failed or (candidates and not images):
             doc.omitted.add('images_failed')
         if images:
-            name, alt = images[0]
+            name, alt, is_card = images[0]
             hero.update(image=name, alt=alt)
+            if is_card:
+                social.update(social_image=name, social_alt=alt)
         if len(images) > 1:
-            rows = [f'{name}|{alt}' for name, alt in images[1:]]
+            rows = [f'{name}|{alt}' for name, alt, _ in images[1:]]
             blocks.append(block('gallery', 'Изображения исходной страницы', '\n'.join(rows)))
     elif candidates:
         doc.omitted.add('images_skipped')
@@ -511,13 +521,14 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
             'limits': 'Часть контента пропущена из-за ограничения размера или числа блоков.',
             'actions': 'Некоторые кнопки пропущены: для переноса нужны подпись и поддерживаемая ссылка.',
             'anchors': 'Некоторые ссылки на разделы пропущены: их цели отсутствуют среди импортированных блоков.',
+            'canonical': 'Исходный canonical пропущен. Укажите публичный адрес нового проекта в SEO-настройках.',
             'images_skipped': 'Изображения пропущены. Их можно добавить в редакторе.',
             'images_failed': 'Некоторые изображения не удалось загрузить в поддерживаемом формате.',
         }
         report.update(blocks=len(blocks), images=len(images), links=len(navigation) + len(actions) + len(references),
                       warnings=[message for key, message in messages.items() if key in doc.omitted])
     data = project(headline[:140], doc.description, doc.background, doc.accent, blocks)
-    return dict(data, title=title, lang=doc.lang, motion=False)
+    return dict(data, title=title, lang=doc.lang, motion=False, **social)
 
 def collect_images(candidates, source, assets, include_gallery):
     limit = 4 if include_gallery else 1
@@ -526,7 +537,7 @@ def collect_images(candidates, source, assets, include_gallery):
     deadline = monotonic() + (16 if include_gallery else 14)
     seen_urls, seen_files, result = set(), set(), []
     failed = False
-    for reference, alt in candidates:
+    for reference, alt, is_card in candidates:
         try:
             url = urljoin(source, reference)
         except ValueError:
@@ -551,7 +562,7 @@ def collect_images(candidates, source, assets, include_gallery):
             continue
         write_asset(assets, name, payload)
         seen_files.add(name)
-        result.append((name, ' '.join(alt.split())))
+        result.append((name, ' '.join(alt.split()), is_card))
         if len(result) == limit:
             break
     return result, failed
