@@ -37,6 +37,8 @@ main{min-width:0;padding:16px}
 .editor{display:grid;grid-template-columns:172px minmax(0,1fr) 225px;gap:8px;min-height:605px}
 .structure,.inspector,.canvas{background:var(--panel);border:1px solid var(--line);border-radius:9px;min-width:0}
 .pane-title,.add,.tabs{padding:10px}
+.block-clipboard{margin-top:6px}
+.block-clipboard button{padding:5px 6px;font-size:12px}
 #blocks{padding:0 8px;margin:0;list-style:none;display:grid;gap:5px;max-height:420px;overflow:auto}
 #blocks button{width:100%;text-align:left;font-size:12px;overflow-wrap:anywhere}
 .add{display:grid;gap:6px}

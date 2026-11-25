@@ -142,6 +142,7 @@ async function openCodeEditor(project, page, block) {
         state.dirty = previous.dirty;
         throw error;
       }
+      rememberEdit();
       fields();
       feedback.textContent = 'Код сохранён в истории проекта.';
     } catch (error) {

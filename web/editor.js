@@ -2,8 +2,10 @@
 
 const $ = (id) => document.getElementById(id);
 const state = { project: null, selected: null, slug: '', tab: 'content', dirty: false, saveTask: null, timer: null };
+const edits = { current: null, undo: [], redo: [], group: null, recordedAt: 0 };
 const preview = $('preview');
 let draggedBlock = null;
+let blockClipboard = null;
 let targetWidth = 1366;
 let responsiveDevice = 'mobile';
 let catalog;
@@ -47,16 +49,78 @@ function updatePreview() {
   if (preview.getAttribute('src') !== next) preview.src = next;
 }
 
-function changed() {
+function snapshot() {
+  const {id, revision, ...content} = state.project;
+  return {body: JSON.stringify(content), slug: state.slug, selected: state.selected};
+}
+
+function editButtons() {
+  $('editor-undo').disabled = !edits.undo.length;
+  $('editor-redo').disabled = !edits.redo.length;
+  const blocks = state.project ? activePage().blocks : [];
+  $('block-copy').disabled = !blocks.some((block) => block.id === state.selected);
+  $('block-paste').disabled = !state.project || !blockClipboard || blocks.length >= 100;
+}
+
+function pushEdit(stack, entry) {
+  stack.push(entry);
+  let size = stack.reduce((sum, row) => sum + row.body.length, 0);
+  while (stack.length > 1 && (stack.length > 40 || size > 8 * 1024 * 1024)) {
+    size -= stack.shift().body.length;
+  }
+}
+
+function rememberContext() {
+  edits.group = null;
+  if (edits.current) edits.current = {...edits.current, slug: state.slug, selected: state.selected};
+  editButtons();
+}
+
+function rememberEdit(group = null) {
+  const current = snapshot();
+  if (edits.current && edits.current.body !== current.body) {
+    const now = performance.now();
+    if (!group || edits.group !== group || now - edits.recordedAt > 700) {
+      pushEdit(edits.undo, edits.current);
+    }
+    edits.redo.length = 0;
+    edits.group = group;
+    edits.recordedAt = now;
+  }
+  edits.current = current;
+  editButtons();
+}
+
+function scheduleSave() {
   state.dirty = true;
   status('Изменения ожидают сохранения');
   clearTimeout(state.timer);
   state.timer = setTimeout(action(save), 550);
 }
 
+function changed(group = null) {
+  rememberEdit(group);
+  scheduleSave();
+}
+
+function stepEdit(source, destination) {
+  if (!state.project || !source.length) return;
+  const next = source.pop();
+  pushEdit(destination, snapshot());
+  const project = state.project;
+  for (const key of Object.keys(project)) {
+    if (key !== 'id' && key !== 'revision') delete project[key];
+  }
+  Object.assign(project, JSON.parse(next.body));
+  selectPage(next.slug, next.selected, false);
+  edits.current = snapshot();
+  rememberContext();
+  scheduleSave();
+}
+
 async function save() {
   clearTimeout(state.timer);
-  if (state.saveTask) await state.saveTask;
+  while (state.saveTask) await state.saveTask;
   if (!state.project || !state.dirty) return;
   state.dirty = false;
   const project = state.project;
@@ -69,7 +133,7 @@ async function save() {
       displayProjects();
     }
     displayPagePicker();
-    updatePreview();
+    if (!state.dirty) updatePreview();
     status(state.dirty ? 'Изменения ожидают сохранения' : '✓ Сохранено');
   }).catch((error) => {
     state.dirty = true;
@@ -104,22 +168,36 @@ function displayPagePicker() {
   $('page-remove').disabled = !state.slug;
 }
 
-function selectPage(slug) {
+function selectPage(slug, selected = null, showPreview = true) {
   state.slug = state.project.pages?.some((page) => page.slug === slug) ? slug : '';
   const page = activePage();
-  state.selected = page.blocks.find((block) => (catalog.variants[block.kind]?.renderer ?? block.kind) === 'hero')?.id ?? page.blocks[0]?.id;
+  state.selected = page.blocks.find((block) => block.id === selected)?.id
+    ?? page.blocks.find((block) => (catalog.variants[block.kind]?.renderer ?? block.kind) === 'hero')?.id
+    ?? page.blocks[0]?.id;
   displayPagePicker();
-  updatePreview();
+  if (showPreview) updatePreview();
   displayBlocks();
   fields();
 }
 
-function open(project, slug = '') {
+function open(project, slug = '', record = false) {
+  const sameProject = state.project?.id === project.id;
   state.project = project;
   state.dirty = false;
   $('name').textContent = project.name;
   displayProjects();
   selectPage(slug);
+  if (sameProject && record) {
+    rememberEdit();
+  } else {
+    const current = snapshot();
+    if (!sameProject || edits.current?.body !== current.body) {
+      edits.undo.length = 0;
+      edits.redo.length = 0;
+    }
+    edits.current = current;
+  }
+  rememberContext();
   for (const id of ['duplicate', 'rank-tracker', 'analytics', 'site-health']) $(id).disabled = false;
   status('✓ Открыт');
 }
@@ -134,6 +212,7 @@ function displayBlocks() {
       state.selected = block.id;
       setTab('content');
       displayBlocks();
+      rememberContext();
     };
     button.draggable = true;
     button.ondragstart = (event) => {
@@ -175,6 +254,37 @@ function displayBlocks() {
   $('blocks').replaceChildren(...rows);
 }
 
+function insertBlockCopy(source, page, after) {
+  if (page.blocks.length >= 100) return;
+  const copy = structuredClone(source);
+  const oldId = copy.id;
+  copy.id = crypto.randomUUID().replaceAll('-', '');
+  if (copy.url === '#block-' + oldId && ['text', 'rich_text'].includes(copy.kind)) {
+    copy.url = '#block-' + copy.id;
+  }
+  page.blocks.splice(after + 1, 0, copy);
+  state.selected = copy.id;
+  setTab('content');
+  displayBlocks();
+  changed();
+}
+
+function copySelection() {
+  if (!state.project) return;
+  const chosen = activePage().blocks.find((block) => block.id === state.selected);
+  if (!chosen) return;
+  blockClipboard = structuredClone(chosen);
+  editButtons();
+  status('Блок скопирован.');
+}
+
+function pasteSelection() {
+  if (!state.project || !blockClipboard) return;
+  const page = activePage();
+  const index = page.blocks.findIndex((block) => block.id === state.selected);
+  insertBlockCopy(blockClipboard, page, index === -1 ? page.blocks.length - 1 : index);
+}
+
 function field(label, data, key, options = {}) {
   const wrapper = element('label', label);
   const control = element(options.multiline ? 'textarea' : 'input');
@@ -185,7 +295,7 @@ function field(label, data, key, options = {}) {
   else control.value = data[key] ?? '';
   control.oninput = () => {
     data[key] = control.type === 'checkbox' ? control.checked : control.value;
-    changed();
+    changed(control.type === 'checkbox' ? null : control);
   };
   wrapper.append(control);
   return wrapper;
@@ -611,15 +721,7 @@ function fields() {
   }
   const duplicate = element('button', 'Дублировать блок');
   duplicate.disabled = page.blocks.length >= 100;
-  duplicate.onclick = () => {
-    const copy = structuredClone(block);
-    copy.id = crypto.randomUUID().replaceAll('-', '');
-    page.blocks.splice(index + 1, 0, copy);
-    state.selected = copy.id;
-    displayBlocks();
-    fields();
-    changed();
-  };
+  duplicate.onclick = () => insertBlockCopy(block, page, index);
   const remove = element('button', 'Убрать блок');
   remove.onclick = () => {
     page.blocks.splice(index, 1);
@@ -892,6 +994,10 @@ $('user-templates').onclick = action(async () => {
 
 $('duplicate').onclick = action(() => create('duplicate', { id: state.project.id }));
 $('save').onclick = action(save);
+$('editor-undo').onclick = () => stepEdit(edits.undo, edits.redo);
+$('editor-redo').onclick = () => stepEdit(edits.redo, edits.undo);
+$('block-copy').onclick = copySelection;
+$('block-paste').onclick = pasteSelection;
 $('add').onclick = action(async () => {
   const project = state.project;
   const page = activePage();
@@ -963,6 +1069,7 @@ $('pages').onchange = action(async () => {
   const slug = $('pages').value;
   try { await save(); } catch (error) { displayPagePicker(); throw error; }
   selectPage(slug);
+  rememberContext();
 });
 
 function pageForm(copy, localized = false) {
@@ -997,7 +1104,7 @@ function pageForm(copy, localized = false) {
         name: name.value, slug: requested, from: previous, language: language.value.trim()
       });
       $('dialog').close();
-      open(result, requested);
+      open(result, requested, true);
     } catch (error) {
       feedback.textContent = error.message;
     } finally {
@@ -1020,7 +1127,8 @@ $('page-localize').onclick = () => { if (state.project) pageForm(true, true); };
 $('page-remove').onclick = action(async () => {
   if (!state.slug || !window.confirm('Убрать страницу «' + activePage().name + '»? Её можно вернуть из истории.')) return;
   await save();
-  open(await api('page', { action: 'remove', id: state.project.id, revision: state.project.revision, slug: state.slug }));
+  const result = await api('page', { action: 'remove', id: state.project.id, revision: state.project.revision, slug: state.slug });
+  open(result, '', true);
 });
 
 function localAudit(mobile) {
@@ -1181,7 +1289,7 @@ $('history').onclick = action(async () => {
     restore.onclick = action(async () => {
       const restored = await api('restore', { id: project.id, revision: project.revision, version: entry.revision });
       $('dialog').close();
-      open(restored);
+      open(restored, state.slug, true);
     });
     row.append(element('span', `Версия ${entry.revision} · ${new Date(entry.updated).toLocaleString('ru')}`),
       compare, restore, revisionNotes(project.id, entry.revision));
@@ -1254,17 +1362,39 @@ new ResizeObserver(fitViewport).observe(preview.parentElement);
 setViewport(1366);
 window.addEventListener('beforeunload', (event) => { if (state.dirty || state.saveTask) event.preventDefault(); });
 document.addEventListener('keydown', (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+  const key = event.key.toLowerCase();
+  if (key === 's') {
     event.preventDefault();
     action(save)();
+    return;
   }
+  if (event.target.closest?.('input, textarea, select, [contenteditable]') || document.querySelector('dialog[open]')) return;
+  const button = {
+    z: event.shiftKey ? $('editor-redo') : $('editor-undo'),
+    y: $('editor-redo'), c: $('block-copy'), v: $('block-paste'),
+  }[key];
+  if (!button || button.disabled || (key === 'c' && window.getSelection()?.isCollapsed === false)) return;
+  event.preventDefault();
+  button.click();
 });
 
+async function loadWorkspace() {
+  const library = await api('library');
+  const active = library.projects.filter((p) => !p.archived);
+  const first = active.find((p) => p.name === 'Aviamasters') ?? active[0] ?? library.projects[0];
+  return {library, project: await api('project/' + first.id)};
+}
+
 action(async () => {
-  catalog = await api('library');
+  let workspace;
+  try { workspace = await loadWorkspace(); }
+  catch {
+    status('Повторно открываем редактор…');
+    workspace = await loadWorkspace();
+  }
+  catalog = workspace.library;
   Object.entries(catalog.types).forEach(([kind, text]) => $('types').add(new Option(text, kind)));
   catalog.templates.forEach((name, index) => $('templates').add(new Option(name, index)));
-  const active = catalog.projects.filter((p) => !p.archived);
-  const first = active.find((p) => p.name === 'Aviamasters') ?? active[0] ?? catalog.projects[0];
-  open(await api('project/' + first.id));
+  open(workspace.project);
 })();

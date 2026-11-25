@@ -698,6 +698,8 @@ class Handler(BaseHTTPRequestHandler):
         raise KeyError('Действие не найдено.')
 
 class StudioServer(ThreadingHTTPServer):
+    request_queue_size = 64
+
     def serve_forever(self, poll_interval=0.5):
         stop = threading.Event()
         monitor = threading.Thread(target=health_scheduler.monitor, args=(self.store, stop), daemon=True)
