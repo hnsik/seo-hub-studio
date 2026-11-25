@@ -22,3 +22,23 @@ class LinkManagerTests(TestCase):
                          'First|https://example.org/a\r\nSecond|https://example.org/updated')
         with self.assertRaises(Conflict):
             update(store, params)
+
+    def test_untitled_text_anchor_can_be_selected_and_retargeted_on_duplication(self):
+        from pages import change_page
+        from presets import project
+        from render import render
+
+        store = Store(self.enterContext(TemporaryDirectory()))
+        text = block('text', body='Imported paragraph')
+        link = block('navigation', body='Read|https://example.org/old')
+        site = store.create(project('Site', 'Description', '#000000', '#ffffff', [text, link]))
+        anchor = '#block-' + text['id']
+        updated = update(store, dict(id=site['id'], revision=site['revision'], block=link['id'], line=0,
+                                    previous='https://example.org/old', url=anchor))
+        self.assertEqual(updated['blocks'][1]['body'], 'Read|' + anchor)
+        duplicated = change_page(store, dict(id=site['id'], revision=updated['revision'],
+                                             action='duplicate', slug='copy', name='Copy'))
+        target = 'block-' + duplicated['pages'][0]['blocks'][0]['id']
+        html, _ = render(duplicated, store.assets, slug='copy')
+        self.assertIn(f'id="{target}">Imported paragraph</p>', html)
+        self.assertIn(f'href="#{target}">Read</a>', html)

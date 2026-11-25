@@ -184,7 +184,7 @@ class BrowserTests(unittest.TestCase):
             page.get_by_label('Локальный HTML-файл').set_input_files({
                 'name': 'local.html', 'mimeType': 'text/html',
                 'buffer': (b'<h1>Local import</h1><nav><a href="#target">Jump to section</a></nav>'
-                           b'<h2 id="target">Target section</h2><p>Offline content.</p>'),
+                           b'<section id="target"><p>Offline content.</p></section>'),
             })
             page.get_by_role('button', name='Импортировать файл').click()
             result = page.get_by_role('dialog', name='Результат импорта')
@@ -194,7 +194,7 @@ class BrowserTests(unittest.TestCase):
             expect(page.frame_locator('#preview').get_by_text('Offline content.')).to_be_visible()
             imported = page.frame_locator('#preview')
             jump = imported.get_by_role('link', name='Jump to section')
-            target = imported.get_by_role('heading', name='Target section')
+            target = imported.get_by_text('Offline content.', exact=True)
             expect(jump).to_have_attribute('href', '#' + target.get_attribute('id'))
             jump.click()
             self.assertEqual(target.evaluate('(el) => el.ownerDocument.defaultView.location.hash'),

@@ -1,6 +1,6 @@
 """Inventory and revision-checked editing of authored links."""
 from block_catalog import HERO_TYPES, LINK_LIST_TYPES
-from render import external
+from render import external, has_block_anchor
 from storage import Conflict
 
 def locations(project):
@@ -41,7 +41,7 @@ def update(store, data):
         anchors = {'#top': HERO_TYPES, '#about': {'text'}}
         valid_anchor = any(
             item['kind'] in anchors.get(url, ())
-            or (item['kind'] in {'text', 'rich_text'} and item['title'] and url == '#block-' + item['id'])
+            or (has_block_anchor(item) and url == '#block-' + item['id'])
             for item in page['blocks']
         )
         if not (external(url) or url in pages or valid_anchor):

@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from block_catalog import LINK_LIST_TYPES
 from presets import block
-from render import page_data
+from render import has_block_anchor, page_data
 
 def change_page(store, data):
     project = store.get(data.get('id'))
@@ -38,7 +38,7 @@ def change_page(store, data):
             for content in entry['blocks']:
                 original = content['id']
                 content['id'] = uuid4().hex
-                if content['kind'] in {'text', 'rich_text'} and content['title']:
+                if has_block_anchor(content):
                     anchors[f'#block-{original}'] = f'#block-{content["id"]}'
             for content in entry['blocks']:
                 content['url'] = anchors.get(content['url'], content['url'])

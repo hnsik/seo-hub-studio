@@ -111,6 +111,8 @@ class Document(HTMLParser):
         self.heading_ids = {}
         self.heading_containers = []
         self.pending_container_ids = []
+        self.pending_text_ids = []
+        self.text_ids = {}
         self.navigation_depth = 0
         self.content = []
         self.rows = []
@@ -248,7 +250,9 @@ class Document(HTMLParser):
             if tag in HEADING_CONTAINERS and not self.details_depth:
                 self.heading_containers.append(tag)
                 if attrs.get('id'):
-                    self.pending_container_ids.append((len(self.heading_containers), attrs['id']))
+                    entry = (len(self.heading_containers), attrs['id'])
+                    self.pending_container_ids.append(entry)
+                    self.pending_text_ids.append(entry)
             if tag == 'hr' and not self.details_depth:
                 self.finish()
                 self.rows.append(('hr', ''))
@@ -257,7 +261,7 @@ class Document(HTMLParser):
             if tag in BLOCKS and not self.details_depth and not (self.navigation_depth and tag == 'li'):
                 self.finish()
                 self.current = self.lists[-1] if tag == 'li' and self.lists else tag
-                if tag in HEADINGS:
+                if tag in HEADINGS or tag in {'p', 'figcaption'}:
                     self.current_id = attrs.get('id') or ''
 
     def handle_endtag(self, tag):
@@ -303,8 +307,9 @@ class Document(HTMLParser):
                 if self.heading_containers[index] == tag:
                     self.finish()
                     del self.heading_containers[index:]
-                    while self.pending_container_ids and self.pending_container_ids[-1][0] > index:
-                        self.pending_container_ids.pop()
+                    for pending in (self.pending_container_ids, self.pending_text_ids):
+                        while pending and pending[-1][0] > index:
+                            pending.pop()
                     break
         if not self.hidden and self.lists and self.lists[-1] == tag:
             self.lists.pop()
@@ -329,10 +334,18 @@ class Document(HTMLParser):
             if self.current in HEADINGS:
                 identifiers = [identifier for _, identifier in self.pending_container_ids]
                 self.pending_container_ids.clear()
+                self.pending_text_ids.clear()
                 if self.current_id:
                     identifiers.append(self.current_id)
                 if identifiers:
                     self.heading_ids[len(self.rows)] = identifiers
+            elif self.current in {'p', 'figcaption'}:
+                identifiers = [identifier for _, identifier in self.pending_text_ids]
+                self.pending_text_ids.clear()
+                if self.current_id:
+                    identifiers.append(self.current_id)
+                if identifiers:
+                    self.text_ids[len(self.rows)] = identifiers
             self.rows.append((self.current, value[:6000]))
         self.current = None
         self.current_id = ''
@@ -354,7 +367,8 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
     hero = block('hero', headline, doc.description)
     blocks = [block('header', headline), hero]
     heading, heading_ids, paragraphs, items = '', (), [], []
-    anchors = {}
+    anchors, fallback_anchors = {}, {}
+    paragraph_ids = []
     for identifier in doc.heading_ids.get(first_h1, ()):
         anchors[identifier] = '#top'
     list_type = ''
@@ -371,8 +385,11 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
             blocks.append(text)
             for identifier in heading_ids:
                 anchors.setdefault(identifier, '#block-' + text['id'])
+            for identifier in paragraph_ids:
+                fallback_anchors.setdefault(identifier, '#block-' + text['id'])
         heading, heading_ids = '', ()
         paragraphs.clear()
+        paragraph_ids.clear()
 
     def flush_list():
         if items:
@@ -405,9 +422,14 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
             flush_text()
             blocks.append(block('quote' if tag == 'blockquote' else tag, '', value))
         else:
+            identifiers = doc.text_ids.get(index, ())
+            if identifiers and paragraphs:
+                flush_text()
             paragraphs.append(value)
+            paragraph_ids.extend(identifiers)
     flush_list()
     flush_text()
+    anchors = {**fallback_anchors, **anchors}
     navigation, references = [], []
     source_page = urldefrag(source).url
     destinations = set()
@@ -461,7 +483,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
             'interactive': 'Скрипты, формы и интерактивные вставки требуют ручной настройки.',
             'tables': 'Сложные таблицы перенесены в виде текста.',
             'limits': 'Часть контента пропущена из-за ограничения размера или числа блоков.',
-            'anchors': 'Некоторые ссылки на разделы пропущены: их цели отсутствуют среди импортированных заголовков.',
+            'anchors': 'Некоторые ссылки на разделы пропущены: их цели отсутствуют среди импортированных блоков.',
             'images_skipped': 'Изображения пропущены. Их можно добавить в редакторе.',
             'images_failed': 'Некоторые изображения не удалось загрузить в поддерживаемом формате.',
         }

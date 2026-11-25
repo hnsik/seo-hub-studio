@@ -184,3 +184,26 @@ class GalleryImportTests(unittest.TestCase):
         sections = {item['title']: item['id'] for item in page['blocks'] if item['kind'] == 'text'}
         # The article and its first section point to the same heading, so the first link wins.
         self.assertEqual(nav['body'], f'Article|#block-{sections["First"]}\nLater|#block-{sections["Second"]}')
+
+    def test_untitled_sections_and_paragraphs_keep_distinct_targets(self):
+        from render import render
+
+        markup = ('<nav><a href="#first">One</a><a href="#second">Two</a>'
+                  '<a href="#direct">Three</a><a href="#with-title">Four</a></nav><h1>Page</h1>'
+                  '<section id="first"><p>First body.</p></section>'
+                  '<article id="second"><p>Second body.</p></article>'
+                  '<p id="direct">Third body.</p>'
+                  '<section id="with-title"><p>Introduction.</p><h2>Preferred heading</h2></section>')
+        page = clean(from_html(markup, ''))
+        navigation = next(item for item in page['blocks'] if item['kind'] == 'navigation')
+        contents = {item['body'] or item['title']: item['id'] for item in page['blocks'] if item['kind'] == 'text'}
+        expected_links = [f'{label}|#block-{contents[value]}' for label, value in (
+            ('One', 'First body.'), ('Two', 'Second body.'), ('Three', 'Third body.'), ('Four', 'Preferred heading'),
+        )]
+        self.assertEqual(navigation['body'].splitlines(), expected_links)
+        html, _ = render(page, Path('web/assets'))
+        self.assertIn('id="about"', html)
+        for row in expected_links:
+            label, href = row.split('|')
+            self.assertEqual(html.count(f'id="{href[1:]}"'), 1)
+            self.assertIn(f'href="{href}">{label}</a>', html)

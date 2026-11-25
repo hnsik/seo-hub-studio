@@ -100,6 +100,10 @@ def mobile_cta_scroll(block):
     return block.get('layout', {}).get('mobile', {}).get('bar_scroll', 0)
 
 
+def has_block_anchor(block):
+    return block['kind'] in {'text', 'rich_text'} and bool(block['title'] or block['body'])
+
+
 def render(project, directory, preview=False, slug=''):
     page = page_data(project, slug)
     extra = project.get('pages', [])
@@ -118,7 +122,7 @@ def render(project, directory, preview=False, slug=''):
 
     headings = [(f'block-{block["id"]}', block['title']) for block in page['blocks']
                 if block['title'] and block['kind'] in {'text', 'rich_text'}]
-    available_anchors.update('#' + identifier for identifier, _ in headings)
+    available_anchors.update('#block-' + block['id'] for block in page['blocks'] if has_block_anchor(block))
 
     def page_link(value):
         if value.startswith('#') and value not in available_anchors:
@@ -171,12 +175,17 @@ def render(project, directory, preview=False, slug=''):
                 if order is not None:
                     block_attr += f' data-order-{device}="{order}"'
         prefix = f'<section class="{kind}{variant_class} wrap"{block_attr}'
+        block_id = f' id="block-{b["id"]}"' if has_block_anchor(b) else ''
+        paragraph_id = ''
         if kind == 'text' and not anchor:
             prefix += ' id="about"'
             anchor = True
-        heading_id = f' id="block-{b["id"]}"' if kind in {'text', 'rich_text'} else ''
-        heading = f'<h2{heading_id}>{title}</h2>' if title else ''
-        paragraph = f'<p>{body}</p>' if body else ''
+            if not title:
+                paragraph_id = block_id
+        elif not title:
+            prefix += block_id
+        heading = f'<h2{block_id}>{title}</h2>' if title else ''
+        paragraph = f'<p{paragraph_id}>{body}</p>' if body else ''
         terms = [(escape(a), escape(v)) for a, v in pairs(b['body'])]
         if kind == 'header':
             nav = ''.join(f'<a href="{href}">{label}</a>' for href, label in
