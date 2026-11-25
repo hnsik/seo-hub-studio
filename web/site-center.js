@@ -22,6 +22,7 @@ $('site-center').onclick = action(async () => {
   const clear = element('button', 'Снять выбор');
   const updateDesign = element('button', 'Оформление выбранных сайтов');
   const selected = new Map();
+  const linkChecks = linkCheckControls(() => [...selected.values()], output, feedback, 'Проверить ссылки выбранных сайтов');
   let generation = 0;
 
   function label(caption, input) {
@@ -54,6 +55,7 @@ $('site-center').onclick = action(async () => {
   function selection() {
     selectionStatus.textContent = 'Выбрано: ' + selected.size;
     audit.disabled = exportSites.disabled = clear.disabled = updateDesign.disabled = selected.size === 0;
+    linkChecks.sync();
   }
   function metrics(rows, key) {
     return rows.length ? rows.map((row) => row.currency + ' ' +
@@ -234,7 +236,7 @@ $('site-center').onclick = action(async () => {
     await openBulkUpdates(false, ids);
   });
   const actions = element('div', undefined, 'segments');
-  actions.append(selectionStatus, audit, exportSites, updateDesign, clear);
+  actions.append(selectionStatus, audit, ...linkChecks.elements, exportSites, updateDesign, clear);
   selection();
   dialog('Центр сайтов', [filters, totals, tablePanel, nav, actions, feedback, edit, output]);
   $('dialog').classList.add('geo-dialog');

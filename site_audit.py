@@ -23,18 +23,28 @@ class PageMarkup(HTMLParser):
 def normalized(text):
     return re.sub(r'\s+', ' ', text.strip()).casefold()
 
-def check_site(project, directory):
+
+def rendered_pages(project, directory):
     slugs = [''] + [page['slug'] for page in project.get('pages', [])]
     pages = {}
-    titles, descriptions = Counter(), Counter()
     for slug in slugs:
-        page = page_data(project, slug)
         name = slug + '.html' if slug else 'index.html'
         markup = PageMarkup()
         markup.feed(render(project, directory, slug=slug)[0])
-        titles[normalized(page['title'])] += 1
-        descriptions[normalized(page['description'])] += 1
-        pages[name] = (slug, page, markup)
+        pages[name] = (slug, page_data(project, slug), markup)
+    return pages
+
+
+def local_destination_exists(name, address, pages):
+    filename = ('index.html' if address.path == '/' else unquote(address.path).lstrip('/')) or name
+    destination = pages.get(filename)
+    return bool(destination and (not address.fragment or unquote(address.fragment) in destination[2].ids))
+
+
+def check_site(project, directory):
+    pages = rendered_pages(project, directory)
+    titles = Counter(normalized(page['title']) for _, page, _ in pages.values())
+    descriptions = Counter(normalized(page['description']) for _, page, _ in pages.values())
 
     findings = []
     for name, (slug, page, markup) in pages.items():
@@ -53,9 +63,7 @@ def check_site(project, directory):
             address = urlsplit(target)
             if address.scheme or address.netloc:
                 continue
-            filename = ('index.html' if address.path == '/' else unquote(address.path).lstrip('/')) or name
-            destination = pages.get(filename)
-            if destination is None or address.fragment and unquote(address.fragment) not in destination[2].ids:
+            if not local_destination_exists(name, address, pages):
                 findings.append(dict(page=name, message=f'Внутренняя ссылка недоступна: {target}', level='error'))
         known_paths = set(pages)
         for block in page['blocks']:

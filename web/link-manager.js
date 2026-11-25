@@ -24,11 +24,26 @@ $('link-manager').onclick = action(async () => {
   message.setAttribute('role', 'status');
   const results = element('div', undefined, 'deployments');
   const nav = element('div', undefined, 'segments');
+  const reportPanel = element('div', undefined, 'deployments');
+  const reportControls = element('div', undefined, 'segments');
+  const checks = linkCheckControls(() => [{id: project.id, revision: project.revision}], reportPanel, message,
+    'Проверить ссылки проекта');
+  const checkHistory = element('button', 'История проверок ссылок');
   let offset = 0;
   let generation = 0;
   let replacing = false;
 
   function failure(error) { message.textContent = error.message; }
+  checkHistory.onclick = async () => {
+    checkHistory.disabled = true;
+    try {
+      const reports = await api('link-checks/history', {id: project.id});
+      reportPanel.replaceChildren(...reports.map((report) => renderLinkCheck(report)));
+      message.textContent = reports.length ? `Проверок в истории ${reports.length}` : 'История проверок пока пуста.';
+    } catch (error) { failure(error); }
+    finally { checkHistory.disabled = false; }
+  };
+  reportControls.append(...checks.elements, checkHistory);
   function showSelection() {
     replace.disabled = clear.disabled = replacing || !selected.size;
     selection.textContent = 'Выбрано: ' + selected.size;
@@ -56,6 +71,7 @@ $('link-manager').onclick = action(async () => {
     finally { replacing = false; showSelection(); }
   };
   async function refresh() {
+    checks.sync();
     const current = ++generation;
     const data = await api('links/list', {id: project.id, query: query.value, offset});
     if (current !== generation) return;
@@ -119,6 +135,6 @@ $('link-manager').onclick = action(async () => {
   search.onclick = () => { offset = 0; refresh().catch(failure); };
   query.onkeydown = (event) => { if (event.key === 'Enter') search.click(); };
   showSelection();
-  dialog('Менеджер ссылок', [query, search, bulk, message, results, nav]);
+  dialog('Менеджер ссылок', [query, search, bulk, reportControls, message, reportPanel, results, nav]);
   await refresh();
 });

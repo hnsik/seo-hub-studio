@@ -26,21 +26,25 @@ BLOCKS = {*HEADINGS, 'p', 'li', 'blockquote', 'summary', 'figcaption'}
 
 def resolve_public(host, port):
     addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    if not addresses:
+        raise ValueError('Не удалось определить публичный IP-адрес сайта.')
     for family, _, _, _, endpoint in addresses:
         address = ip_address(endpoint[0].split('%')[0])
         if not address.is_global or address.is_multicast or address.is_reserved:
-            raise ValueError('Импорт поддерживает только публичные адреса.')
+            raise ValueError('Разрешены только публичные IP-адреса.')
     return addresses[0][4][0]
 
-def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None):
+def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None, *, status_chain=None):
+    """Fetch a public resource. A None media type set returns after the response headers."""
     deadline = monotonic() + time_limit
+    accept = '*/*' if allowed_types is None else ','.join(sorted(allowed_types))
     for _ in range(5):
         parts = urlsplit(url)
         port = parts.port or (443 if parts.scheme == 'https' else 80)
         if not external(url) or port != (443 if parts.scheme == 'https' else 80):
             raise ValueError('Введите публичный HTTP(S)-адрес со стандартным портом.')
-        host = parts.hostname.encode('idna').decode('ascii')
         try:
+            host = parts.hostname.encode('idna').decode('ascii')
             endpoint = resolve_public(host, port)
             timeout = min(5, deadline - monotonic())
             if timeout <= 0:
@@ -54,11 +58,13 @@ def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None):
                 path = quote(parts.path or '/', safe="/:@%+;,=-._~!()*'")
                 if parts.query:
                     path += '?' + quote(parts.query, safe="/?:@%+;,=&-._~!()*'")
-                connection.request('GET', path, headers={'Accept': ','.join(sorted(allowed_types)),
+                connection.request('GET', path, headers={'Accept': accept,
                                                          'User-Agent': 'SEOHubStudio/1'})
                 certificate = (connection.sock.getpeercert()
                                if observation is not None and isinstance(connection.sock, ssl.SSLSocket) else {})
                 response = connection.getresponse()
+                if status_chain is not None:
+                    status_chain.append(response.status)
                 if observation is not None:
                     observation.update(url=url, status=response.status, headers_ms=round((time_limit - deadline + monotonic()) * 1000),
                                        expires=certificate.get('notAfter'),
@@ -70,6 +76,8 @@ def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None):
                         raise ValueError('Сайт прислал перенаправление без адреса.')
                     url = urljoin(url, location)
                     continue
+                if allowed_types is None:
+                    return b'', url, 'utf-8'
                 if response.status != 200:
                     raise ValueError(f'Сайт ответил HTTP {response.status}.')
                 content_type = response.getheader('Content-Type', '')

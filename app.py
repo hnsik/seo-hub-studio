@@ -30,6 +30,7 @@ import editorial
 import duplicate_content
 import content_refresh
 import internal_links
+import link_checks
 import games
 import media_library
 import mcp_proposals
@@ -217,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/site-dashboard.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -626,6 +627,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/links/list':
             project = store.get(data.get('id'))
             return self.json(link_manager.listing(project, data.get('query', ''), data.get('offset', 0)))
+        if path == '/api/link-checks/run':
+            return self.json(link_checks.run(store, data))
+        if path == '/api/link-checks/history':
+            ident = store.get(data.get('id'))['id']
+            with store.connect() as db:
+                return self.json(link_checks.history(db, ident))
         if path == '/api/links/update':
             return self.json(link_manager.update(store, data))
         if path == '/api/links/replace-selected':
@@ -658,6 +665,7 @@ def make_server(root, port=0):
         games.create_tables(db)
         competitors.create_tables(db)
         site_health.create_tables(db)
+        link_checks.create_tables(db)
         indexing.create_tables(db)
         finance.create_tables(db)
         rank_tracker.create_tables(db)

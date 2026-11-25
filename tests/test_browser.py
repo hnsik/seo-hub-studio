@@ -605,6 +605,36 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(saved['blocks'][2], site['blocks'][2])
             browser.close()
 
+    def test_link_checks_for_selected_sites_and_persisted_history(self):
+        address = 'https://bgaming.com/games/aviamasters'
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_role('button', name='Центр сайтов', exact=True).click()
+            center = page.get_by_role('dialog', name='Центр сайтов')
+            center.get_by_label('Выбрать сайт Aviamasters', exact=True).check()
+            check = center.get_by_role('button', name='Проверить ссылки выбранных сайтов')
+            with patch('link_checks.public_status', return_value={'status': 'broken', 'chain': [302, 404]}) as network:
+                check.click()
+                expect(center.get_by_role('status')).to_have_text('Проверка сохранена · сайтов 1')
+                network.assert_not_called()
+                center.get_by_label('Проверить внешние URL по сети').check()
+                check.click()
+                expect(center.get_by_text(address, exact=False)).to_contain_text('302 → 404')
+                network.assert_called_once_with(address)
+            page.reload()
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_role('button', name='Менеджер ссылок', exact=True).click()
+            manager = page.get_by_role('dialog', name='Менеджер ссылок')
+            expect(manager.get_by_role('status')).to_contain_text('Найдено ссылок')
+            manager.get_by_role('button', name='История проверок ссылок').click()
+            expect(manager.get_by_role('status')).to_have_text('Проверок в истории 2')
+            manager.locator('summary').filter(has_text='недоступны 1').click()
+            expect(manager.get_by_text(address, exact=False)).to_be_visible()
+            browser.close()
+
     def test_revision_notes_and_bulk_styles_are_recoverable(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
