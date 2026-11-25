@@ -39,6 +39,7 @@ import research
 import trends
 import finance
 import rank_tracker
+import serp_archive
 import components
 import themes
 import user_templates
@@ -149,6 +150,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/components':
                 with store.connect() as db:
                     return self.json(components.listing(db))
+            if path.startswith('/api/serp-archive/image/'):
+                project = store.get(query.get('id', [''])[0])
+                ident = path.removeprefix('/api/serp-archive/image/')
+                with store.connect() as db:
+                    image, content_type = serp_archive.screenshot(db, project['id'], ident)
+                return self.reply(image, content_type)
             if path.startswith('/api/indexing/'):
                 ident = path.removeprefix('/api/indexing/')
                 store.get(ident)
@@ -198,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -257,9 +264,20 @@ class Handler(BaseHTTPRequestHandler):
             report = {}
             imported = store.create(import_file(self.read(IMPORT_LIMIT), report))
             return self.json(dict(imported, import_report=report))
-        data = json.loads(self.read(2 * 1024 * 1024))
+        limit = serp_archive.REQUEST_LIMIT if path == '/api/serp-archive/add' else 2 * 1024 * 1024
+        data = json.loads(self.read(limit))
         if not isinstance(data, dict):
             raise ValueError('Некорректный запрос.')
+        if path in {'/api/serp-archive/add', '/api/serp-archive/list', '/api/serp-archive/detail'}:
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                if path.endswith('/add'):
+                    result = serp_archive.create(db, project['id'], data)
+                elif path.endswith('/list'):
+                    result = serp_archive.listing(db, project['id'], data.get('query', ''), data.get('offset', 0))
+                else:
+                    result = serp_archive.detail(db, project['id'], data.get('snapshot'))
+            return self.json(result)
         if path in {'/api/research/keywords', '/api/research/keywords/export',
                     '/api/research/competition', '/api/research/competition/export'}:
             with store.connect() as db:
@@ -560,6 +578,7 @@ def make_server(root, port=0):
         indexing.create_tables(db)
         finance.create_tables(db)
         rank_tracker.create_tables(db)
+        serp_archive.create_tables(db)
         components.create_tables(db)
         themes.create_tables(db)
         user_templates.create_tables(db)

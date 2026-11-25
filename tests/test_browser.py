@@ -424,6 +424,40 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_label('Исключить эту страницу из индекса', exact=True)).to_be_checked()
             browser.close()
 
+    def test_serp_archive_preserves_manual_screenshot_and_results(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Снимки выдачи', exact=True).click()
+            archive = page.get_by_role('dialog', name='Снимки выдачи')
+            archive.get_by_label('Поисковый запрос', exact=True).fill('Website examples')
+            archive.get_by_label('Регион поиска').fill('BR')
+            archive.get_by_label('Код языка', exact=True).fill('pt-BR')
+            archive.get_by_label('Устройство', exact=True).select_option('mobile')
+            archive.get_by_label('Дата снимка').fill('2026-10-14')
+            archive.get_by_label('Таблица результатов', exact=False).fill(
+                '2 | https://example.org/guide | organic | Guide\n1 | https://ad.example.org | ad | Sponsored')
+            png = b64decode(page.evaluate("""() => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 20;
+                canvas.height = 10;
+                return canvas.toDataURL('image/png').split(',')[1];
+            }"""))
+            archive.get_by_label('Изображение снимка').set_input_files(
+                {'name': 'manual.png', 'mimeType': 'image/png', 'buffer': png})
+            archive.get_by_role('button', name='Сохранить снимок выдачи').click()
+            expect(archive.get_by_role('status')).to_have_text('Снимок сохранён.')
+            expect(archive.get_by_role('table')).to_contain_text('https://example.org/guide')
+            expect(archive.get_by_text('Органические домены: example.org (1)')).to_be_visible()
+            expect(archive.get_by_role('img')).to_have_js_property('naturalWidth', 20)
+            archive.get_by_role('button', name='Закрыть', exact=True).click()
+            page.get_by_role('button', name='Снимки выдачи', exact=True).click()
+            with page.expect_download() as downloaded:
+                archive.get_by_role('link', name='Скачать изображение').click()
+            self.assertEqual(Path(downloaded.value.path()).read_bytes(), png)
+            browser.close()
+
     def test_rank_history_from_manual_observations(self):
         from test_rank_tracker import snapshots
 
