@@ -38,3 +38,24 @@
   tablet.addEventListener('change', update);
   update();
 })();
+
+
+(() => {
+  const bar = document.querySelector('.mobile_cta[data-show-after]');
+  if (!bar) return;
+  const threshold = Number(bar.dataset.showAfter);
+  let frame = 0;
+  function update() {
+    frame = 0;
+    // Keep a keyboard user's active link available until focus moves away.
+    const focused = bar.contains(document.activeElement);
+    bar.classList.toggle('cta-await-scroll', !focused && window.scrollY < threshold);
+  }
+  function schedule() {
+    if (!frame) frame = requestAnimationFrame(update);
+  }
+  window.addEventListener('scroll', schedule, {passive: true});
+  window.addEventListener('pageshow', schedule);
+  bar.addEventListener('focusout', schedule);
+  update();
+})();

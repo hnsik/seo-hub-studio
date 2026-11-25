@@ -208,5 +208,35 @@ class BrowserTests(unittest.TestCase):
             browser.close()
 
 
+    def test_mobile_action_waits_for_scroll_and_keeps_keyboard_focus(self):
+        from presets import block, project
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            action = block('mobile_cta', button='Action', url='https://example.org/')
+            action['layout'] = {'mobile': {'bar_scroll': 180, 'bar_max_width': 414}}
+            sections = [block('text', f'Section {index}', 'Content') for index in range(20)]
+            site = project('Scroll test', '', '#112233', '#6644aa', [*sections, action])
+            saved = server.store.create(site)
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 390, 'height': 650})
+            page.goto(f'http://127.0.0.1:{server.server_port}/preview/{saved["id"]}')
+            button = page.get_by_role('link', name='Action', include_hidden=True)
+            expect(button).to_be_hidden()
+            expect(page.locator('body')).to_have_css('padding-bottom', '0px')
+            page.evaluate('scrollTo(0, 250)')
+            expect(button).to_be_visible()
+            button.focus()
+            page.evaluate('scrollTo(0, 0)')
+            expect(button).to_be_focused()
+            button.evaluate('(link) => link.blur()')
+            expect(button).to_be_hidden()
+            page.evaluate('scrollTo(0, 250)')
+            expect(button).to_be_visible()
+            page.set_viewport_size({'width': 430, 'height': 650})
+            expect(button).to_be_hidden()
+            expect(page.locator('body')).to_have_css('padding-bottom', '0px')
+            browser.close()
+
+
 if __name__ == '__main__':
     unittest.main()

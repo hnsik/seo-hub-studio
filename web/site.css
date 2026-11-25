@@ -59,6 +59,8 @@ hr{border:0;border-top:1px solid #ffffff18}
     background:color-mix(in srgb,var(--bg) var(--mobile-cta-opacity,100%),transparent)}
   .mobile_cta .cta{min-height:44px;display:flex;align-items:center;justify-content:center;max-width:100%;
     overflow-wrap:anywhere;text-align:center}
+  .mobile_cta.cta-await-scroll{display:none}
+  .site.has-mobile-cta:has(.cta-await-scroll){padding-block-end:0}
   .mobile_cta .cta span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 }
 

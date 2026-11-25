@@ -96,6 +96,10 @@ def uses_responsive_order(page):
                for block in page['blocks'])
 
 
+def mobile_cta_scroll(block):
+    return block.get('layout', {}).get('mobile', {}).get('bar_scroll', 0)
+
+
 def render(project, directory, preview=False, slug=''):
     page = page_data(project, slug)
     extra = project.get('pages', [])
@@ -129,6 +133,7 @@ def render(project, directory, preview=False, slug=''):
         return '<nav class="language-links" aria-label="Languages">' + ''.join(links) + '</nav>' if links else ''
 
     sticky_button = False
+    sticky_scroll = 0
     responsive_order = uses_responsive_order(page)
     for index, b in enumerate(page['blocks'], start=1):
         variant = VARIANTS.get(b['kind'])
@@ -268,8 +273,11 @@ def render(project, directory, preview=False, slug=''):
             sections.append(f'{prefix}><article>{heading}{media}{paragraph}{button}</article></section>')
         elif kind == 'mobile_cta':
             if button and not sticky_button and visible(b, 'mobile'):
-                sections.append(f'<aside class="mobile_cta"{block_attr}><a class="cta" href="{escape(href)}">'
-                                f'<span>{escape(b["button"])}</span></a></aside>')
+                sticky_scroll = mobile_cta_scroll(b)
+                condition = f' data-show-after="{sticky_scroll}"' if sticky_scroll else ''
+                hidden = ' cta-await-scroll' if sticky_scroll else ''
+                sections.append(f'<aside class="mobile_cta{hidden}"{block_attr}{condition}>'
+                                f'<a class="cta" href="{escape(href)}"><span>{escape(b["button"])}</span></a></aside>')
                 sticky_button = True
         elif kind == 'quote':
             sections.append(f'{prefix}><figure><blockquote>{paragraph}</blockquote><figcaption>{title}</figcaption></figure>{button}</section>')
@@ -343,10 +351,10 @@ def render(project, directory, preview=False, slug=''):
         favicon_tag = f'<link rel="icon" type="image/png" href="{icon_url}">'
     robots = '<meta name="robots" content="noindex">' if preview or not base else ''
     css_path = '/site.css' if preview else 'site.css'
-    order_script = ''
-    if responsive_order:
+    behavior_script = ''
+    if responsive_order or sticky_scroll:
         script_path = '/site-order.js' if preview else 'site-order.js'
-        order_script = f'<script defer src="{script_path}"></script>'
+        behavior_script = f'<script defer src="{script_path}"></script>'
     rtl = page['lang'].lower().split('-')[0] in {'ar', 'fa', 'he', 'ur', 'ps', 'dv', 'yi', 'sd', 'ug'}
     direction = ' dir="rtl"' if rtl else ''
     motion = ' motion' if project['motion'] else ''
@@ -357,7 +365,7 @@ def render(project, directory, preview=False, slug=''):
 <meta name="description" content="{escape(page['description'])}">
 {social}{favicon_tag}
 {robots}{canonical_tag}{alternates}<link rel="stylesheet" href="{css_path}">
-<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{styles(page['blocks'])}</style>{order_script}
+<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{styles(page['blocks'])}</style>{behavior_script}
 </head><body class="site{motion}{" has-mobile-cta" if sticky_button else ""}">{''.join(sections)}</body></html>"""
     return html, assets
 
@@ -417,7 +425,9 @@ def site_files(project, directory):
     files = {'site.css': WEB / 'site.css'}
     for slug, filename in pages:
         html, assets = render(project, directory, slug=slug)
-        if uses_responsive_order(page_data(project, slug)):
+        page = page_data(project, slug)
+        if uses_responsive_order(page) or any(
+                block['kind'] == 'mobile_cta' and mobile_cta_scroll(block) for block in page['blocks']):
             files['site-order.js'] = WEB / 'site-order.js'
         files[filename] = html.encode()
         for path in sorted(assets):

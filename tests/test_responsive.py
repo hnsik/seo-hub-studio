@@ -138,3 +138,16 @@ class ResponsiveTests(unittest.TestCase):
         self.assertTrue(files['site-order.js'].is_file())
         self.assertIn(b'<script defer src="site-order.js"></script>', files['index.html'])
         self.assertIn(b'data-content-order="3" data-order-mobile="1"', files['index.html'])
+
+
+    def test_sticky_scroll_condition_exports_behavior_script(self):
+        from presets import block
+        from render import site_files
+
+        button = block('mobile_cta', button='Action', url='https://example.org/')
+        button['layout'] = {'mobile': {'bar_scroll': 180}}
+        self.project['blocks'].append(button)
+        files = site_files(clean(self.project), self.assets)
+        self.assertIn('site-order.js', files)
+        self.assertIn(b'data-show-after="180"', files['index.html'])
+        self.assertIn(b'class="mobile_cta cta-await-scroll"', files['index.html'])
