@@ -9,7 +9,7 @@ from urllib.parse import urldefrag, urlsplit
 from bulk_styles import selected_projects
 from importer import fetch_resource
 from link_manager import locations
-from render import asset_path, block_images, external
+from render import asset_path, block_media_names, external
 from site_audit import local_destination_exists, rendered_pages
 
 NETWORK_BATCH = 20
@@ -56,7 +56,7 @@ def inventory(project, directory):
                 if not (address.scheme or address.netloc):
                     status = 'ok' if local_destination_exists(name, address, pages) else 'broken'
                     records.append(dict(page=name, target=target, kind='internal', status=status))
-        files = {filename for item in page['blocks'] for filename, _ in block_images(item)}
+        files = {filename for item in page['blocks'] for filename in block_media_names(item)}
         if project.get('favicon'):
             files.add(project['favicon'])
         if page.get('social_image'):

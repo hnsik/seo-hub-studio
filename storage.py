@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import activity
 from block_catalog import ADAPTIVE_IMAGE_TYPES, FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH, shared_container_depth
+from backgrounds import supports_background
 from demo import clean_demo
 from icons import clean_icon
 from responsive import clean_container_layouts, clean_layout, clean_theme_style
@@ -116,6 +117,8 @@ def clean(data):
                     raise ValueError('Некорректные данные редактора кода.')
                 row['code'] = {key: field(code, key, 12000) for key in ('css', 'js')}
             for settings in layout.values():
+                if settings.get('background') and not supports_background(row['kind']):
+                    raise ValueError('Фоновые слои поддерживаются для баннеров и контентных блоков.')
                 image = settings.get('image')
                 if image and (row['kind'] not in ADAPTIVE_IMAGE_TYPES or row['image'].endswith('.mp4')
                               or not ASSET.fullmatch(image) or image.endswith('.mp4')):

@@ -5,7 +5,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from block_catalog import LINK_LIST_TYPES
-from render import asset_path, block_images, audit, canonical, indexable, pairs, page_data, render
+from render import asset_path, block_media_names, audit, canonical, indexable, pairs, page_data, render
 
 class PageMarkup(HTMLParser):
     def __init__(self):
@@ -73,7 +73,7 @@ def check_site(project, directory):
             for target in set(candidate_links):
                 if target.endswith('.html') and re.fullmatch(r'[a-z0-9-]+\.html', target) and target not in known_paths:
                     findings.append(dict(page=name, message=f'Указана отсутствующая страница: {target}', level='error'))
-            for filename, _ in block_images(block):
+            for filename in block_media_names(block):
                 if not asset_path(filename, directory):
                     findings.append(dict(page=name, message=f'Недоступный медиафайл: {filename}', level='error'))
     excluded = [name for name, (_, page, _) in pages.items() if not indexable(page)]

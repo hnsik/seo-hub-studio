@@ -15,6 +15,7 @@ import webbrowser
 from backup import LIMIT, MEDIA_LIMIT, make_backup, media_type, restore_backup, write_asset
 from block_markup import code_fragment
 import animations
+import backgrounds
 from demo import clean_demo
 from icons import icon_catalog
 from importer import MAX_BYTES as IMPORT_LIMIT, import_file, import_url
@@ -258,7 +259,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(dict(projects=store.list(), templates=[p['name'] for p in catalog],
                                       types=TYPES, variants=editor_catalog(), fixedOrderTypes=sorted(FIXED_ORDER_TYPES),
                                       maxContainerDepth=MAX_CONTAINER_DEPTH, icons=icon_catalog(),
-                                      animations=animations.catalog()))
+                                      animations=animations.catalog(), backgrounds=backgrounds.catalog()))
             if path == '/code-lab':
                 return self.reply((WEB / 'code-lab.html').read_bytes(), 'text/html; charset=utf-8', code_lab=True)
             if path.startswith('/preview/'):

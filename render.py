@@ -9,6 +9,7 @@ from io import BytesIO
 
 from block_catalog import IMAGE_LIST_TYPES, FIXED_ORDER_TYPES, HERO_TYPES, VARIANTS, shared_container_depth
 from animations import watches_viewport
+from backgrounds import background_assets, background_parallax, layer_css
 from block_markup import html_frame, rich_text, table_rows
 from demo import demo_enabled, demo_markup
 from icons import svg_icon
@@ -112,11 +113,57 @@ def block_images(block):
 
 
 def media_names(project):
-    names = {name for block in all_blocks(project) for name, _ in block_images(block)}
+    names = {name for block in all_blocks(project) for name in block_media_names(block)}
     names.update(page['social_image'] for page in [project, *project.get('pages', [])] if page.get('social_image'))
     if project.get('favicon'):
         names.add(project['favicon'])
     return names
+
+
+def block_media_names(block):
+    yield from (name for name, _ in block_images(block))
+    yield from background_assets(block)
+
+
+def needs_motion_script(block):
+    return watches_viewport(block) or background_parallax(block)
+
+
+def render_background(block, asset_prefix, directory, assets, motion):
+    layers = []
+    rules = []
+    root = f'[data-block="{block["id"]}"]'
+    for device, query in QUERIES.items():
+        profile = block.get('layout', {}).get(device, {})
+        if not profile.get('background'):
+            continue
+        active = motion and not profile.get('calm')
+        css = [f'{root}{{position:relative;isolation:isolate}}', f'{root}>.studio-background{{display:block}}']
+        moving = []
+        for index, layer in enumerate(profile['background']):
+            url = ''
+            if layer.get('asset') and (path := asset_path(layer['asset'], directory)):
+                assets.add(path)
+                url = asset_prefix + path.name
+            attribute = ''
+            selector = f'{root}>.studio-background>[data-bg-device="{device}"][data-bg-layer="{index}"]'
+            css.append(f'{selector}{{display:block;{layer_css(layer, url)}}}')
+            if active and layer['movement'] != 'still':
+                depth = layer['depth']
+                movement = 'translate:0 var(--studio-parallax,0px);'
+                if layer['movement'] == 'parallax':
+                    attribute = f' data-bg-parallax="{depth}"'
+                else:
+                    movement = (f'--studio-bg-depth:{depth}px;animation:studio-bg-drift {layer["duration"]}ms '
+                                'ease-in-out infinite;')
+                moving.append(f'{selector}{{inset:-{depth}px;{movement}}}')
+            layers.append(f'<span class="studio-bg-layer" data-bg-device="{device}" data-bg-layer="{index}"'
+                          f'{attribute}></span>')
+        if moving:
+            css.append(f'@media (prefers-reduced-motion:no-preference){{{"".join(moving)}}}')
+        rules.append(f'@media {query}{{{"".join(css)}}}')
+    markup = f'<span class="studio-background" aria-hidden="true">{"".join(layers)}</span>' if layers else ''
+    return markup, ''.join(rules)
 
 def uses_responsive_order(page):
     return any(block['kind'] not in FIXED_ORDER_TYPES and
@@ -177,7 +224,8 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
     sticky_button = False
     sticky_scroll = 0
     responsive_order = uses_responsive_order(page)
-    viewport_motion = project['motion'] and any(watches_viewport(block) for block in page['blocks'])
+    viewport_motion = project['motion'] and any(needs_motion_script(block) for block in page['blocks'])
+    background_rules = []
     previous_path = []
     for index, b in enumerate(page['blocks'], start=1):
         path = b.get('containers', [])
@@ -185,6 +233,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
         sections.append('</div>' * (len(previous_path) - shared))
         sections.extend(f'<div data-container="{escape(ident)}">' for ident in path[shared:])
         previous_path = path
+        before = len(sections)
         variant = VARIANTS.get(b['kind'])
         kind = variant.renderer if variant else b['kind']
         variant_class = f' {b["kind"]}' if variant and kind != b['kind'] else ''
@@ -387,6 +436,11 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
             sections.append(f'{prefix}>{heading}{svg_icon(b)}{paragraph}{button}</section>')
         else:
             sections.append(f'{prefix}>{heading}{media}{paragraph}{button}</section>')
+        if len(sections) > before:
+            decoration, css = render_background(b, asset_prefix, directory, assets, project['motion'])
+            if decoration:
+                sections[-1] = sections[-1].replace('>', '>' + decoration, 1)
+                background_rules.append(css)
     sections.append('</div>' * len(previous_path))
     base = canonical(project)
     alternates = ''
@@ -448,6 +502,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
     direction = ' dir="rtl"' if rtl else ''
     motion = ' motion' if project['motion'] else ''
     page_styles = (theme_styles(project.get('theme_style', {})) + container_styles(page.get('container_layout', {}))
+                   + ''.join(background_rules)
                    + styles(page['blocks']))
     html = f"""<!doctype html>
 <html lang="{escape(page['lang'])}"{direction}><head><meta charset="utf-8">
@@ -479,7 +534,7 @@ def audit(project, directory, slug=''):
          any(b['kind'] in HERO_TYPES and b['title'].strip() for b in page['blocks'])),
         ('Canonical и sitemap: указан адрес сайта', bool(canonical(project))),
         ('Все указанные медиа доступны', all(asset_path(name, directory)
-                                               for b in page['blocks'] for name, _ in block_images(b))
+                                               for b in page['blocks'] for name in block_media_names(b))
          and all(not name or asset_path(name, directory) for name in extra_media)),
         ('Заполнен alt у изображений', all(name.endswith('.mp4') or alt.strip()
                                             for b in page['blocks'] for name, alt in block_images(b))),
@@ -487,6 +542,7 @@ def audit(project, directory, slug=''):
     ]
 
 def mobile_media(block):
+    yield from ((name, None) for name in background_assets(block, 'mobile'))
     if block['kind'] in IMAGE_LIST_TYPES:
         yield from block_images(block)
         return
@@ -506,7 +562,7 @@ def mobile_audit(project, directory, slug=''):
     missing = any(not asset_path(name, directory) for name, _ in images)
     report = [
         ('Один видимый непустой H1 на смартфоне', len(heroes) == 1 and bool(heroes[0]['title'].strip())),
-        ('Видимые изображения имеют alt', all(name.endswith('.mp4') or alt.strip() for name, alt in images)),
+        ('Видимые изображения имеют alt', all(alt is None or name.endswith('.mp4') or alt.strip() for name, alt in images)),
         ('Мобильные медиа доступны', not missing),
         ('Общий вес медиа страницы до 2 МБ', sum(path.stat().st_size for path in media) <= 2_000_000),
         ('Страница содержит видимые блоки', bool(blocks)),
@@ -529,12 +585,12 @@ def mobile_performance(project, directory, slug=''):
     for block in page['blocks']:
         if not visible(block, 'mobile'):
             continue
-        for name, _ in mobile_media(block):
+        for name, alt in mobile_media(block):
             caption = block['title'] or block['kind']
             labels = usages.setdefault(name, [])
             if caption not in labels and len(labels) < 3:
                 labels.append(caption)
-            group = 'video' if name.endswith('.mp4') else 'initial' if block is first_hero else 'deferred'
+            group = 'video' if name.endswith('.mp4') else 'initial' if block is first_hero or alt is None else 'deferred'
             if group == 'initial' or name not in selected:
                 selected[name] = group
     missing = []
@@ -577,7 +633,7 @@ def site_files(project, directory):
             files['site-order.js'] = WEB / 'site-order.js'
         if any(demo_enabled(block) for block in page['blocks']):
             files['site-demo.js'] = WEB / 'site-demo.js'
-        if project['motion'] and any(watches_viewport(block) for block in page['blocks']):
+        if project['motion'] and any(needs_motion_script(block) for block in page['blocks']):
             files['site-motion.js'] = WEB / 'site-motion.js'
         files[filename] = html.encode()
         for path in sorted(assets):

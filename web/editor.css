@@ -59,6 +59,9 @@ main{min-width:0;padding:16px}
 .demo-settings{display:grid;gap:8px}
 .animation-form{display:grid;gap:8px}
 .animation-form label[hidden]{display:none}
+.background-stack{display:grid;gap:6px}
+.background-stack details{border:1px solid var(--line);border-radius:8px;padding:8px}
+.background-stack summary{cursor:pointer;overflow-wrap:anywhere}
 .add{display:grid;gap:6px}
 .canvas{display:flex;justify-content:center;overflow:auto;padding:6px;background:#090e17;min-height:620px}
 iframe{width:100%;min-width:0;height:100%;min-height:600px;border:1px solid #8b61ef;border-radius:6px;background:#11182b}

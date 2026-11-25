@@ -1,6 +1,7 @@
 from base64 import b64decode
 from contextlib import contextmanager
 from hashlib import sha256
+from mimetypes import guess_type
 from pathlib import Path
 import os
 from tempfile import TemporaryDirectory
@@ -33,6 +34,8 @@ def open_exported_page(browser, archive_path, width, **options):
                                             ('site-order.js', 'text/javascript'), ('site-demo.js', 'text/javascript'),
                                             ('site-motion.js', 'text/javascript')]
                      if filename in site.namelist()}
+        resources.update({origin + filename: (site.read(filename), guess_type(filename)[0] or 'application/octet-stream')
+                          for filename in site.namelist() if filename.startswith('assets/')})
     page = browser.new_page(viewport={'width': width, 'height': 900}, **options)
 
     def serve(route):
@@ -49,6 +52,84 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_background_layers_presets_parallax_and_mobile_export(self):
+        from presets import block, project
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            banner = block('hero', 'Foreground text')
+            sections = [block('text', f'Section {index}', 'More content') for index in range(14)]
+            saved = server.store.create(project('Background test', '', '#112233', '#6644aa', [banner, *sections]))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            choose = page.get_by_role('button', name='Background test', exact=True)
+            choose.click()
+            expect(page.locator('#name')).to_have_text('Background test')
+            page.get_by_role('button', name='Фон', exact=True).click()
+            device = page.get_by_label('Устройство фона')
+            preset = page.get_by_label('Фоновый пресет')
+            apply = page.get_by_role('button', name='Заменить слои пресетом')
+            page.get_by_role('button', name='Смартфон', exact=True).click()
+            preset.select_option('Crash Miner')
+            apply.click()
+            selector = f'[data-block="{banner["id"]}"]'
+            frame = page.frame_locator('#preview')
+            mobile = frame.locator(selector + ' [data-bg-device="mobile"]')
+            expect(mobile).to_have_count(2)
+            self.assertIn('/assets/crash.webp', mobile.first.evaluate('el => getComputedStyle(el).backgroundImage'))
+            expect(mobile.nth(1)).to_have_css('opacity', '0.56')
+            page.get_by_role('button', name='Вперёд · Слой 1').click()
+            expect(mobile.first).to_have_css('opacity', '0.56')
+            page.get_by_role('button', name='Отменить правку').click()
+            expect(mobile.first).to_have_css('opacity', '1')
+
+            device.select_option('desktop')
+            preset.select_option('Falling Pickaxe')
+            apply.click()
+            first = page.locator('.background-stack details').first
+            first.get_by_label('Движение слоя').select_option('parallax')
+            first.get_by_label('Амплитуда слоя, px').fill('36')
+            first.get_by_label('Яркость слоя, %').fill('82')
+            first.get_by_label('Положение слоя').select_option('top')
+            page.get_by_role('button', name='Добавить слой').click()
+            third = page.locator('.background-stack details').nth(2)
+            third.get_by_label('Тип слоя').select_option('sparks')
+            third.get_by_label('Цвет слоя', exact=True).fill('#fbdc71')
+            third.get_by_label('Движение слоя').select_option('drift')
+            third.get_by_label('Цикл движения слоя, мс').fill('3600')
+            expect(page.locator('#status')).to_have_text('✓ Сохранено')
+            expect(frame.get_by_role('heading', name='Foreground text')).to_be_visible()
+            desktop = frame.locator(selector + ' [data-bg-device="desktop"]')
+            expect(desktop.first).to_have_attribute('data-bg-parallax', '36')
+            expect(desktop.first).to_have_css('background-position', '50% 0%')
+            expect(desktop.nth(2)).to_have_css('animation-name', 'studio-bg-drift')
+            page.reload()
+            choose.click()
+            expect(page.locator('#name')).to_have_text('Background test')
+            profiles = server.store.get(saved['id'])['blocks'][0]['layout']
+            self.assertEqual(profiles['desktop']['background'][2]['duration'], 3600)
+            self.assertEqual(profiles['mobile']['background'][0]['asset'], 'crash.webp')
+
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            package = download.value.path()
+            with ZipFile(package) as site:
+                self.assertTrue({'assets/pickaxe.webp', 'assets/crash.webp', 'site-motion.js'} <= set(site.namelist()))
+            published = open_exported_page(browser, package, 1366, reduced_motion='no-preference')
+            image = published.locator(selector + ' [data-bg-device="desktop"]').first
+            expect(image).to_have_css('inset', '-36px')
+            old = image.evaluate('el => getComputedStyle(el).translate')
+            published.evaluate('scrollTo(0, 120)')
+            expect(image).not_to_have_css('translate', old)
+            expect(published.get_by_role('heading', name='Foreground text')).to_be_visible()
+            published.set_viewport_size({'width': 390, 'height': 900})
+            expect(image).to_be_hidden()
+            expect(published.locator(selector + ' [data-bg-device="mobile"]').first).to_be_visible()
+            reduced = open_exported_page(browser, package, 1366, reduced_motion='reduce')
+            expect(reduced.locator(selector + ' [data-bg-parallax]')).to_have_css('translate', 'none')
+            expect(reduced.locator(selector + ' [data-bg-layer="2"]')).to_have_css('animation-name', 'none')
+            browser.close()
+
     def test_animation_profiles_preset_preview_and_reduced_motion_in_export(self):
         from presets import block, project
 

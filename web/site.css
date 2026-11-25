@@ -56,6 +56,9 @@ hr{border:0;border-top:1px solid #ffffff18}
 @keyframes studio-glow{0%,100%{filter:none}50%{filter:drop-shadow(0 0 var(--studio-glow) var(--accent))}}
 @keyframes studio-pulse{0%,100%{scale:1}50%{scale:var(--studio-scale)}}
 @keyframes studio-gradient{0%,100%{background-position:0 50%}50%{background-position:100% 50%}}
+.studio-background{display:none;position:absolute;inset:0;z-index:-1;overflow:hidden;border-radius:inherit;pointer-events:none}
+.studio-bg-layer{display:none;position:absolute;inset:0}
+@keyframes studio-bg-drift{0%,100%{translate:0 0}50%{translate:0 calc(-1 * var(--studio-bg-depth))}}
 .language-links{padding-inline:6px}
 .language-links a[aria-current=page]{font-weight:700;text-decoration:none}
 [dir=rtl] .hero img{inset-inline-start:auto;inset-inline-end:0}

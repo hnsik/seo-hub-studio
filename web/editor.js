@@ -1218,6 +1218,149 @@ function animationFields(box, project, page) {
   box.append(field('Включить анимации сайта', project, 'motion', {type: 'checkbox'}), form, replay, libraryButton);
 }
 
+function backgroundFields(box, project, page) {
+  const block = page.blocks.find((item) => item.id === state.selected);
+  const kind = block && (catalog.variants[block.kind]?.renderer ?? block.kind);
+  if (!block || (!isGroupable(block) && kind !== 'hero') || ['divider', 'spacer'].includes(kind)) {
+    box.append(element('small', 'Выберите баннер или контентный блок.'));
+    return;
+  }
+  const device = responsiveDevice;
+  const layers = structuredClone(block.layout?.[device]?.background ?? []);
+  const config = catalog.backgrounds;
+  const stack = element('div', undefined, 'background-stack');
+  function wrap(text, control) {
+    const label = element('label', text);
+    label.append(control);
+    return label;
+  }
+  function choice(label, choices, current, callback) {
+    const control = element('select');
+    control.setAttribute('aria-label', label);
+    for (const [key, caption] of Object.entries(choices)) control.add(new Option(caption, key));
+    control.value = current;
+    control.onchange = () => callback(control.value);
+    return wrap(label, control);
+  }
+  function commit() {
+    block.layout ??= {};
+    block.layout[device] ??= {};
+    const entry = block.layout[device];
+    if (layers.length) entry.background = structuredClone(layers);
+    else delete entry.background;
+    changed();
+  }
+  const add = element('button', 'Добавить слой');
+  add.onclick = () => {
+    if (layers.length >= config.limit) return;
+    layers.push({kind: 'solid', opacity: layers.length ? 55 : 100});
+    commit();
+    renderLayers(layers.length - 1);
+  };
+  function renderLayers(active) {
+    const rows = layers.map((layer, index) => {
+      const row = element('details');
+      row.open = index === active;
+      row.append(element('summary', `Слой ${index + 1} · ${config.kinds[layer.kind]}`));
+      function update(key, value, redraw = false) {
+        layer[key] = value;
+        commit();
+        if (redraw) renderLayers(index);
+      }
+      function number(key, label) {
+        const [min, max, fallback] = config.bounds[key];
+        const control = element('input');
+        Object.assign(control, {type: 'number', min, max, required: true, value: layer[key] ?? fallback});
+        control.oninput = () => {
+          if (control.validity.valid) update(key, control.valueAsNumber);
+          else status(`Укажите целое число от ${min} до ${max}.`, true);
+        };
+        return wrap(label, control);
+      }
+      function color(label, key, fallback) {
+        const control = element('input');
+        Object.assign(control, {type: 'color', value: layer[key] ?? fallback});
+        control.oninput = () => update(key, control.value);
+        return wrap(label, control);
+      }
+      row.append(choice('Тип слоя', config.kinds, layer.kind, (value) => update('kind', value, true)));
+      if (layer.kind === 'image') {
+        const input = element('input');
+        input.type = 'file';
+        input.accept = 'image/webp,image/jpeg,image/png';
+        input.onchange = action(async () => {
+          if (!input.files.length) return;
+          const file = await api('media', input.files[0], true);
+          if (!stack.isConnected || !layers.includes(layer)) return;
+          if (!/\.(webp|jpg|png)$/.test(file.name)) throw Error('Выберите изображение PNG, JPEG или WebP.');
+          update('asset', file.name, true);
+        });
+        const repeat = element('input');
+        repeat.type = 'checkbox';
+        repeat.checked = layer.repeat ?? false;
+        repeat.onchange = () => update('repeat', repeat.checked);
+        row.append(wrap('Изображение слоя', input));
+        if (layer.asset) {
+          const remove = element('button', 'Убрать изображение слоя');
+          remove.onclick = () => update('asset', '', true);
+          row.append(element('small', layer.asset), remove);
+        }
+        row.append(choice('Обрезка слоя', config.fit, layer.fit ?? 'cover', (value) => update('fit', value)),
+          wrap('Повторять изображение', repeat), number('brightness', 'Яркость слоя, %'),
+          number('contrast', 'Контраст слоя, %'), number('saturation', 'Насыщенность слоя, %'));
+      } else {
+        row.append(color('Цвет слоя', 'color', '#201735'));
+      }
+      if (layer.kind === 'gradient') {
+        row.append(color('Конечный цвет слоя', 'end', '#7353aa'), number('angle', 'Угол слоя, °'));
+      }
+      if (['image', 'glow'].includes(layer.kind)) {
+        row.append(choice('Положение слоя', config.positions, layer.position ?? 'center',
+          (value) => update('position', value)));
+      }
+      row.append(number('opacity', 'Непрозрачность слоя, %'), number('scale', 'Масштаб слоя, %'),
+        number('blur', 'Размытие слоя, px'),
+        choice('Движение слоя', config.movement, layer.movement ?? 'still', (value) => update('movement', value, true)));
+      if (layer.movement && layer.movement !== 'still') row.append(number('depth', 'Амплитуда слоя, px'));
+      if (layer.movement === 'drift') row.append(number('duration', 'Цикл движения слоя, мс'));
+      const actions = element('div', undefined, 'segments');
+      for (const [text, delta] of [['Назад', -1], ['Вперёд', 1]]) {
+        const move = element('button', text);
+        move.setAttribute('aria-label', `${text} · Слой ${index + 1}`);
+        move.disabled = !layers[index + delta];
+        move.onclick = () => {
+          [layers[index], layers[index + delta]] = [layers[index + delta], layers[index]];
+          commit();
+          renderLayers(index + delta);
+        };
+        actions.append(move);
+      }
+      const remove = element('button', 'Убрать слой');
+      remove.onclick = () => { layers.splice(index, 1); commit(); renderLayers(Math.max(0, index - 1)); };
+      actions.append(remove);
+      row.append(actions);
+      return row;
+    });
+    stack.replaceChildren(...rows);
+    add.disabled = layers.length >= config.limit;
+  }
+  const presets = element('select');
+  presets.setAttribute('aria-label', 'Фоновый пресет');
+  Object.keys(config.presets).forEach((name) => presets.add(new Option(name, name)));
+  const apply = element('button', 'Заменить слои пресетом');
+  apply.onclick = () => {
+    layers.splice(0, layers.length, ...structuredClone(config.presets[presets.value]));
+    commit();
+    renderLayers(0);
+  };
+  box.append(choice('Устройство фона', {mobile: 'Смартфон', tablet: 'Планшет', desktop: 'Десктоп'}, device, (value) => {
+    responsiveDevice = value;
+    setViewport({mobile: 390, tablet: 768, desktop: 1366}[value]);
+    fields();
+  }), wrap('Фоновый пресет', presets), apply, stack, add);
+  renderLayers(0);
+}
+
 function fields() {
   const project = state.project;
   const box = $('fields');
@@ -1226,6 +1369,7 @@ function fields() {
   const page = activePage();
   if (state.tab === 'responsive') { responsiveFields(box, page); return; }
   if (state.tab === 'animation') { animationFields(box, project, page); return; }
+  if (state.tab === 'background') { backgroundFields(box, project, page); return; }
   if (state.tab === 'design') {
     const palettes = element('button', 'Палитры сайта');
     palettes.onclick = action(() => editPalettes(project));
