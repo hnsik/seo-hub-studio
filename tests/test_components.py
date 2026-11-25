@@ -5,6 +5,29 @@ from app import make_server
 import components
 
 class ComponentsTests(TestCase):
+    def test_nested_project_backup_preserves_structure_anchor_and_standalone_component(self):
+        from backup import make_backup, restore_backup
+        from presets import block, project
+        from site_audit import check_site
+
+        data = self.enterContext(TemporaryDirectory())
+        with make_server(data) as server:
+            store = server.store
+            article = block('text', 'Article', 'Nested anchor')
+            article['containers'] = ['a' * 32, 'b' * 32]
+            second = block('text', 'Other section')
+            second['containers'] = ['a' * 32]
+            nav = block('button', 'Jump', button='Go to article', url='#block-' + article['id'])
+            site = store.create(project('Containers', 'Description', '#112233', '#6644aa', [nav, article, second]))
+            restored = restore_backup(make_backup(site, store.assets), store)
+            self.assertEqual(restored['blocks'], site['blocks'])
+            self.assertEqual([item for item in check_site(restored, store.assets)['findings'] if item['level'] == 'error'], [])
+            with store.connect() as db:
+                saved = components.save(db, restored, {'block': article['id'], 'name': 'Article'})
+                instance = components.instantiate(db, saved['id'])
+            self.assertNotIn('containers', instance)
+            self.assertEqual(instance['body'], article['body'])
+
     def test_component_survives_restart_and_inserts_as_an_independent_block(self):
         data = self.enterContext(TemporaryDirectory())
         with make_server(data) as server:

@@ -14,6 +14,21 @@ class ResponsiveTests(unittest.TestCase):
         self.project['blocks'][1]['layout'] = {'mobile': {'hidden': False, 'padding': None, 'align': ''}}
         project = clean(self.project)
         self.assertNotIn('layout', project['blocks'][1])
+        self.assertNotIn('containers', project['blocks'][2])
+
+    def test_container_validation_rejects_split_paths_fixed_blocks_and_invalid_ids(self):
+        from copy import deepcopy
+
+        outer, inner = 'a' * 32, 'b' * 32
+        for paths in ({2: [outer], 4: [outer]}, {2: [outer, inner], 3: [inner]},
+                      {1: [outer]}, {2: [outer, outer]}, {2: ['<div>']},
+                      {2: [str(number) * 32 for number in range(5)]}):
+            with self.subTest(paths=paths):
+                project = deepcopy(self.project)
+                for index, path in paths.items():
+                    project['blocks'][index]['containers'] = path
+                with self.assertRaises(ValueError):
+                    clean(project)
 
     def test_settings_emit_only_targeted_media_query(self):
         block = self.project['blocks'][1]
@@ -28,7 +43,8 @@ class ResponsiveTests(unittest.TestCase):
 
     def test_untrusted_layout_is_rejected(self):
         for layout in ({'mobile': {'padding': '0;display:none'}}, {'wide': {'hidden': True}},
-                       {'mobile': {'align': 'left}body{display:none'}}, {'tablet': {'padding': True}}):
+                       {'mobile': {'align': 'left}body{display:none'}}, {'tablet': {'padding': True}},
+                       {'mobile': {'max_width': '280;display:none'}}, {'desktop': {'line_height': 99}}):
             with self.subTest(layout=layout):
                 self.project['blocks'][1]['layout'] = layout
                 with self.assertRaises(ValueError):

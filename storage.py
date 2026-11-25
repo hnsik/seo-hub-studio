@@ -7,7 +7,7 @@ import sqlite3
 from uuid import uuid4
 
 import activity
-from block_catalog import ADAPTIVE_IMAGE_TYPES
+from block_catalog import ADAPTIVE_IMAGE_TYPES, FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH, shared_container_depth
 from responsive import clean_layout
 from presets import TYPES, presets
 from render import ASSET, HEX, LANG, SLUG
@@ -73,6 +73,8 @@ def clean(data):
         if not isinstance(blocks, list) or len(blocks) > 100:
             raise ValueError('Допустимо до 100 блоков на странице.')
         result = []
+        previous_path = []
+        used_containers = set()
         for raw in blocks:
             if not isinstance(raw, dict):
                 raise ValueError('Некорректный блок.')
@@ -84,6 +86,19 @@ def clean(data):
                 raise ValueError('Некорректный тип или идентификатор блока.')
             if row['image'] and not ASSET.fullmatch(row['image']):
                 raise ValueError('Некорректное имя медиафайла.')
+            path = raw.get('containers', [])
+            if (not isinstance(path, list) or len(path) > MAX_CONTAINER_DEPTH
+                    or any(not isinstance(ident, str) or not re.fullmatch(r'[a-f0-9]{32}', ident)
+                           for ident in path)
+                    or len(set(path)) != len(path) or (path and row['kind'] in FIXED_ORDER_TYPES)):
+                raise ValueError('Некорректная вложенность контейнеров.')
+            new_containers = path[shared_container_depth(previous_path, path):]
+            if used_containers.intersection(new_containers):
+                raise ValueError('Блоки контейнера должны идти подряд.')
+            used_containers.update(new_containers)
+            previous_path = path
+            if path:
+                row['containers'] = path.copy()
             if row['kind'] == 'custom_html' and 'code' in raw:
                 code = raw['code']
                 if not isinstance(code, dict):

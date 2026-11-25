@@ -1,5 +1,7 @@
 """Validated per-breakpoint block settings shared by preview, export and audits."""
 import re
+
+from block_catalog import FIXED_ORDER_TYPES
 DEVICES = ('mobile', 'tablet', 'desktop')
 QUERIES = {
     'mobile': '(max-width: 599px)',
@@ -21,6 +23,19 @@ NUMERIC = {
     'bar_max_width': (320, 599),
     'bar_scroll': (0, 4000),
     'order': (1, 100),
+    'max_width': (160, 1600),
+    'min_height': (0, 800),
+    'margin_block': (0, 128),
+    'padding_inline': (0, 64),
+    'border_radius': (0, 64),
+    'line_height': (100, 240),
+}
+BLOCK_LENGTHS = {
+    'max_width': 'max-width',
+    'min_height': 'min-height',
+    'margin_block': 'margin-block',
+    'padding_inline': 'padding-inline',
+    'border_radius': 'border-radius',
 }
 
 
@@ -93,6 +108,13 @@ def styles(blocks):
                 rules.append(f'{selector} :is(p,li,dt,dd,td,th,summary){{font-size:{settings["text_size"]}px}}')
             if 'heading_size' in settings:
                 rules.append(f'{selector} :is(h1,h2,h3){{font-size:{settings["heading_size"]}px}}')
+            if 'line_height' in settings:
+                rules.append(f'{selector} :is(h1,h2,h3,p,li,dt,dd,td,th,summary)'
+                             f'{{line-height:{settings["line_height"]}%}}')
+            if block['kind'] not in FIXED_ORDER_TYPES and block['kind'] != 'divider':
+                lengths = ''.join(f'{prop}:{settings[key]}px;' for key, prop in BLOCK_LENGTHS.items() if key in settings)
+                if lengths:
+                    rules.append(f'{selector}{{{lengths}}}')
             if 'button_height' in settings:
                 rules.append(f'{selector} .cta{{min-height:{settings["button_height"]}px}}')
 

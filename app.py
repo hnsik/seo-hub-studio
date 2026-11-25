@@ -16,7 +16,7 @@ from backup import LIMIT, MEDIA_LIMIT, make_backup, media_type, restore_backup, 
 from block_markup import code_fragment
 from importer import MAX_BYTES as IMPORT_LIMIT, import_file, import_url
 from pages import change_page
-from block_catalog import editor_catalog
+from block_catalog import FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH, editor_catalog
 from presets import TYPES, block, default_body, presets
 from render import WEB, asset_path, audit, export, mobile_audit, mobile_performance, render
 from site_audit import check_site
@@ -249,7 +249,9 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
             if path == '/api/library':
-                return self.json(dict(projects=store.list(), templates=[p['name'] for p in catalog], types=TYPES, variants=editor_catalog()))
+                return self.json(dict(projects=store.list(), templates=[p['name'] for p in catalog],
+                                      types=TYPES, variants=editor_catalog(), fixedOrderTypes=sorted(FIXED_ORDER_TYPES),
+                                      maxContainerDepth=MAX_CONTAINER_DEPTH))
             if path == '/code-lab':
                 return self.reply((WEB / 'code-lab.html').read_bytes(), 'text/html; charset=utf-8', code_lab=True)
             if path.startswith('/preview/'):

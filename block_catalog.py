@@ -68,6 +68,14 @@ PAIR_TYPES = {'facts', 'faq', 'features', 'glossary', 'timeline', *LINK_LIST_TYP
 
 
 FIXED_ORDER_TYPES = {*HERO_TYPES, 'header', 'sticky_header', 'mobile_header', 'footer', 'mobile_cta'}
+MAX_CONTAINER_DEPTH = 4
+
+
+def shared_container_depth(left, right):
+    for index, (first, second) in enumerate(zip(left, right)):
+        if first != second:
+            return index
+    return min(len(left), len(right))
 
 def editor_catalog():
     return {kind: {'renderer': spec.renderer, 'media': spec.media} for kind, spec in VARIANTS.items()}

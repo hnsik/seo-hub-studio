@@ -22,8 +22,9 @@ def save(db, site, raw):
     block = next((item for item in page_data(site, slug)['blocks'] if item['id'] == raw.get('block')), None)
     if block is None:
         raise KeyError('Блок не найден.')
+    content = {key: value for key, value in block.items() if key != 'containers'}
     ident = uuid4().hex
-    db.execute('INSERT INTO components VALUES (?,?,?)', (ident, name.strip(), json.dumps(block)))
+    db.execute('INSERT INTO components VALUES (?,?,?)', (ident, name.strip(), json.dumps(content)))
     return dict(id=ident, name=name.strip())
 
 def instantiate(db, ident):

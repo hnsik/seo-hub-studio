@@ -275,11 +275,104 @@ function open(project, slug = '', record = false) {
   status('✓ Открыт');
 }
 
+function blockPath(block) {
+  return block.containers ?? [];
+}
+
+function setBlockPath(block, path) {
+  if (path.length) block.containers = path.slice();
+  else delete block.containers;
+}
+
+function isGroupable(block) {
+  return !catalog.fixedOrderTypes.includes(block.kind);
+}
+
+function blockCaption(block) {
+  const label = catalog.types[block.kind];
+  return label + (block.title && !['header', 'hero'].includes(block.kind) ? ' · ' + block.title : '');
+}
+
+function blockTree(blocks) {
+  const root = [];
+  const groups = new Map();
+  blocks.forEach((block, index) => {
+    let entries = root;
+    for (const id of blockPath(block)) {
+      let group = groups.get(id);
+      if (!group) {
+        group = {id, from: index, children: [], caption: 'Контейнер ' + (groups.size + 1)};
+        groups.set(id, group);
+        entries.push(group);
+      }
+      group.to = index + 1;
+      entries = group.children;
+    }
+    entries.push({block, from: index, to: index + 1, caption: blockCaption(block)});
+  });
+  return {root, groups};
+}
+
+function moveStructureEntry(blocks, entry, target) {
+  const span = entry.to - entry.from;
+  const moved = blocks.splice(entry.from, span);
+  blocks.splice(target.from < entry.from ? target.from : target.to - span, 0, ...moved);
+}
+
+function structureChanged() {
+  displayBlocks();
+  fields();
+  changed();
+}
+
+function groupBlocks(blocks, entries, depth) {
+  const options = element('div', undefined, 'container-options');
+  const feedback = element('small');
+  feedback.setAttribute('role', 'status');
+  const apply = element('button', 'Создать контейнер', 'primary');
+  apply.disabled = true;
+  const choices = entries.map((entry) => {
+    const control = element('input');
+    control.type = 'checkbox';
+    const members = blocks.slice(entry.from, entry.to);
+    control.disabled = members.some((block) => !isGroupable(block) || blockPath(block).length >= catalog.maxContainerDepth);
+    const label = element('label');
+    label.append(control, document.createTextNode(entry.caption));
+    options.append(label);
+    return {entry, control};
+  });
+  const selected = () => choices.filter(({control}) => control.checked).map(({entry}) => entry);
+  options.onchange = () => {
+    const entries = selected();
+    const consecutive = entries.every((entry, index) => index === 0 || entries[index - 1].to === entry.from);
+    feedback.textContent = consecutive ? '' : 'Выберите соседние элементы.';
+    apply.disabled = !entries.length || !consecutive;
+  };
+  apply.onclick = () => {
+    const entries = selected();
+    if (!entries.length || activePage().blocks !== blocks) return;
+    const id = crypto.randomUUID().replaceAll('-', '');
+    for (const entry of entries) {
+      for (const block of blocks.slice(entry.from, entry.to)) {
+        const path = blockPath(block);
+        setBlockPath(block, [...path.slice(0, depth), id, ...path.slice(depth)]);
+      }
+    }
+    $('dialog').close();
+    structureChanged();
+  };
+  dialog('Группировка блоков', [
+    element('p', 'Выберите соседние элементы, которые войдут в контейнер.'),
+    options, feedback, apply
+  ]);
+}
+
 function displayBlocks() {
-  const rows = activePage().blocks.map((block) => {
-    const label = catalog.types[block.kind];
+  const {blocks} = activePage();
+  const {root} = blockTree(blocks);
+  function blockRow(block) {
     const row = element('li');
-    const button = element('button', '⋮⋮  ' + label + (block.title && !['header', 'hero'].includes(block.kind) ? ' · ' + block.title : ''));
+    const button = element('button', '⋮⋮  ' + blockCaption(block));
     button.setAttribute('aria-current', String(block.id === state.selected));
     button.onclick = () => {
       state.selected = block.id;
@@ -301,6 +394,8 @@ function displayBlocks() {
     };
     row.ondragover = (event) => {
       if (!draggedBlock || draggedBlock === block.id) return;
+      const moving = blocks.find((item) => item.id === draggedBlock);
+      if (!moving || (blockPath(block).length && !isGroupable(moving))) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = 'move';
       row.classList.add('drop-target');
@@ -308,23 +403,63 @@ function displayBlocks() {
     row.ondragleave = () => row.classList.remove('drop-target');
     row.ondrop = (event) => {
       if (!draggedBlock || event.dataTransfer.getData('text/plain') !== draggedBlock) return;
-      event.preventDefault();
-      const blocks = activePage().blocks;
       const from = blocks.findIndex((item) => item.id === draggedBlock);
       const to = blocks.indexOf(block);
       if (from === -1 || to === -1 || from === to) return;
+      const path = blockPath(block);
+      if (path.length && !isGroupable(blocks[from])) return;
+      event.preventDefault();
       const [moved] = blocks.splice(from, 1);
+      setBlockPath(moved, path);
       blocks.splice(to, 0, moved);
       draggedBlock = null;
       state.selected = moved.id;
-      displayBlocks();
-      fields();
-      changed();
+      structureChanged();
     };
     row.append(button);
     return row;
-  });
-  $('blocks').replaceChildren(...rows);
+  }
+  function rows(entries, depth) {
+    return entries.map((entry, index) => {
+      if (entry.block) return blockRow(entry.block);
+      const row = element('li', undefined, 'container-tree');
+      const heading = element('strong', entry.caption);
+      const actions = element('div', undefined, 'container-actions');
+      for (const [text, delta] of [['↑', -1], ['↓', 1]]) {
+        const move = element('button', text);
+        const target = entries[index + delta];
+        move.setAttribute('aria-label', (delta < 0 ? 'Поднять ' : 'Опустить ') + entry.caption.toLowerCase());
+        move.disabled = !target;
+        move.onclick = () => {
+          moveStructureEntry(blocks, entry, target);
+          structureChanged();
+        };
+        actions.append(move);
+      }
+      const nest = element('button', 'Вложить');
+      nest.setAttribute('aria-label', 'Вложить блоки в ' + entry.caption.toLowerCase());
+      nest.disabled = depth + 1 >= catalog.maxContainerDepth ||
+        !blocks.slice(entry.from, entry.to).some((block) => blockPath(block).length < catalog.maxContainerDepth);
+      nest.onclick = () => groupBlocks(blocks, entry.children, depth + 1);
+      const ungroup = element('button', 'Разгруппировать');
+      ungroup.setAttribute('aria-label', 'Разгруппировать ' + entry.caption.toLowerCase());
+      ungroup.onclick = () => {
+        for (const block of blocks.slice(entry.from, entry.to)) {
+          setBlockPath(block, blockPath(block).filter((id) => id !== entry.id));
+        }
+        structureChanged();
+      };
+      actions.append(nest, ungroup);
+      const children = element('ol', undefined, 'container-children');
+      children.replaceChildren(...rows(entry.children, depth + 1));
+      row.append(heading, actions, children);
+      return row;
+    });
+  }
+  $('blocks').replaceChildren(...rows(root, 0));
+  $('group-blocks').disabled = !root.some((entry) =>
+    blocks.slice(entry.from, entry.to).every((block) => isGroupable(block) && blockPath(block).length < catalog.maxContainerDepth));
+  $('group-blocks').onclick = () => groupBlocks(blocks, root, 0);
   syncPreviewSelection();
 }
 
@@ -336,6 +471,12 @@ function insertBlockCopy(source, page, after) {
   if (copy.url === '#block-' + oldId && ['text', 'rich_text'].includes(copy.kind)) {
     copy.url = '#block-' + copy.id;
   }
+  const anchorPath = after < 0 ? [] : blockPath(page.blocks[after]);
+  const path = isGroupable(copy) ? anchorPath : [];
+  if (!path.length && anchorPath.length) {
+    after = blockTree(page.blocks).groups.get(anchorPath[0]).to - 1;
+  }
+  setBlockPath(copy, path);
   page.blocks.splice(after + 1, 0, copy);
   state.selected = copy.id;
   setTab('content');
@@ -403,11 +544,18 @@ function responsiveFields(box, page) {
   const kind = catalog.variants[block.kind]?.renderer ?? block.kind;
   const media = catalog.variants[block.kind]?.media ?? ({hero: 'image', image: 'image', text: 'image', video: 'video'}[kind]);
   const sticky = kind === 'mobile_cta' && responsiveDevice === 'mobile';
+  const contentSize = isGroupable(block) && kind !== 'divider';
   const numbers = [
-    ['order', 'Позиция в порядке чтения', 1, 100, !['hero', 'header', 'footer', 'mobile_cta'].includes(kind)],
+    ['order', 'Позиция в порядке чтения', 1, 100, isGroupable(block)],
     ['padding', 'Вертикальный отступ, px', 0, 128, kind !== 'mobile_cta'],
+    ['padding_inline', 'Горизонтальный внутренний отступ, px', 0, 64, contentSize],
+    ['margin_block', 'Внешний вертикальный отступ, px', 0, 128, contentSize],
+    ['max_width', 'Максимальная ширина блока, px', 160, 1600, contentSize],
+    ['min_height', 'Минимальная высота блока, px', 0, 800, contentSize],
+    ['border_radius', 'Радиус углов, px', 0, 64, contentSize],
     ['text_size', 'Размер текста, px', 14, 40, true],
     ['heading_size', 'Размер заголовков, px', 18, 96, true],
+    ['line_height', 'Межстрочный интервал, %', 100, 240, true],
     ['button_height', 'Минимальная высота кнопок, px', 44, 80, true],
     ['columns', 'Количество колонок', 1, 4, ['features', 'article_grid', 'gallery'].includes(kind) && !['carousel', 'image_comparison'].includes(block.kind)],
     ['bar_padding', 'Отступы закреплённой панели, px', 4, 20, sticky],
@@ -451,8 +599,8 @@ function responsiveFields(box, page) {
     };
     box.append(wrap(label, input));
   }
-  if (!['hero', 'header', 'footer', 'mobile_cta'].includes(kind)) {
-    box.append(element('small', `Текущая позиция ${page.blocks.indexOf(block) + 1}. Блоки сортируются внутри группы между шапкой, баннером и подвалом. При равных позициях действует исходный порядок.`));
+  if (isGroupable(block)) {
+    box.append(element('small', `Текущая позиция ${page.blocks.indexOf(block) + 1}. Сортировка действует между соседними блоками на одном уровне. Контейнеры и закреплённые части страницы разделяют порядок. При равных позициях действует исходная последовательность.`));
   }
   box.append(wrap('Выключить анимацию блока', calm));
   if (sticky || ['header', 'navigation', 'contents', 'language_selector'].includes(kind)) {
@@ -778,20 +926,32 @@ function fields() {
   const kind = variant?.renderer ?? block.kind;
   const media = variant?.media || ({hero: 'image', image: 'image', video: 'video', text: 'image'}[block.kind]);
   const index = page.blocks.indexOf(block);
+  const path = blockPath(block);
+  const {root, groups} = blockTree(page.blocks);
+  const parent = groups.get(path.at(-1));
+  const entries = parent?.children ?? root;
+  const position = entries.findIndex((entry) => entry.block === block);
   const controls = element('div', undefined, 'segments');
   for (const [text, delta] of [['↑', -1], ['↓', 1]]) {
     const button = element('button', text);
     button.setAttribute('aria-label', delta < 0 ? 'Переместить выше' : 'Переместить ниже');
-    button.disabled = !page.blocks[index + delta];
+    const target = entries[position + delta];
+    button.disabled = !target;
     button.onclick = () => {
-      const other = page.blocks[index + delta];
-      page.blocks[index + delta] = block;
-      page.blocks[index] = other;
-      displayBlocks();
-      fields();
-      changed();
+      moveStructureEntry(page.blocks, entries[position], target);
+      structureChanged();
     };
     controls.append(button);
+  }
+  if (parent) {
+    const unnest = element('button', 'Вынести из контейнера');
+    unnest.onclick = () => {
+      setBlockPath(block, path.slice(0, -1));
+      page.blocks.splice(index, 1);
+      page.blocks.splice(parent.to - 1, 0, block);
+      structureChanged();
+    };
+    controls.append(unnest);
   }
   const duplicate = element('button', 'Дублировать блок');
   duplicate.disabled = page.blocks.length >= 100;

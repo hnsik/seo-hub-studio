@@ -3,23 +3,25 @@
 (() => {
   const mobile = matchMedia('(max-width: 599px)');
   const tablet = matchMedia('(min-width: 600px) and (max-width: 1023px)');
-  const root = document.body;
   const groups = [];
-  let members = [];
-  for (const child of root.children) {
-    if (child.hasAttribute('data-content-order')) {
-      members.push(child);
-    } else if (members.length) {
-      groups.push({members, end: child});
-      members = [];
+  const roots = [document.body, ...document.querySelectorAll('[data-container]')];
+  for (const root of roots) {
+    let members = [];
+    for (const child of root.children) {
+      if (child.hasAttribute('data-content-order')) {
+        members.push(child);
+      } else if (members.length) {
+        groups.push({root, members, end: child});
+        members = [];
+      }
     }
+    if (members.length) groups.push({root, members, end: null});
   }
-  if (members.length) groups.push({members, end: null});
 
   function update() {
     const device = mobile.matches ? 'mobile' : tablet.matches ? 'tablet' : 'desktop';
     const active = document.activeElement;
-    for (const {members, end} of groups) {
+    for (const {root, members, end} of groups) {
       const order = (node) => Number(node.getAttribute('data-order-' + device) ?? node.dataset.contentOrder);
       const sorted = [...members].sort((left, right) => order(left) - order(right));
       let next = end;
@@ -31,7 +33,7 @@
         next = node;
       }
     }
-    if (active !== root && document.activeElement !== active) active?.focus({preventScroll: true});
+    if (active !== document.body && document.activeElement !== active) active?.focus({preventScroll: true});
   }
 
   mobile.addEventListener('change', update);

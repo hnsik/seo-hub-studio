@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile, ZIP_DEFLATED
 from io import BytesIO
 
-from block_catalog import IMAGE_LIST_TYPES, FIXED_ORDER_TYPES, HERO_TYPES, VARIANTS
+from block_catalog import IMAGE_LIST_TYPES, FIXED_ORDER_TYPES, HERO_TYPES, VARIANTS, shared_container_depth
 from block_markup import html_frame, rich_text, table_rows
 from responsive import DEVICES, QUERIES, styles, visible
 
@@ -174,7 +174,13 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
     sticky_button = False
     sticky_scroll = 0
     responsive_order = uses_responsive_order(page)
+    previous_path = []
     for index, b in enumerate(page['blocks'], start=1):
+        path = b.get('containers', [])
+        shared = shared_container_depth(previous_path, path)
+        sections.append('</div>' * (len(previous_path) - shared))
+        sections.extend(f'<div data-container="{escape(ident)}">' for ident in path[shared:])
+        previous_path = path
         variant = VARIANTS.get(b['kind'])
         kind = variant.renderer if variant else b['kind']
         variant_class = f' {b["kind"]}' if variant and kind != b['kind'] else ''
@@ -370,6 +376,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
                 sections.append(f'{prefix}>{heading}{media}{paragraph}{button}</section>')
         else:
             sections.append(f'{prefix}>{heading}{media}{paragraph}{button}</section>')
+    sections.append('</div>' * len(previous_path))
     base = canonical(project)
     alternates = ''
     if base:

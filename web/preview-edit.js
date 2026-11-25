@@ -6,7 +6,7 @@
   const send = (type, details = {}) => {
     parent.postMessage({channel, type, ...details}, parentOrigin);
   };
-  const blocks = [...document.querySelectorAll('body > [data-block]')];
+  const blocks = [...document.querySelectorAll('body > [data-block], [data-container] > [data-block]')];
   let draft = null;
 
   function select(block) {
