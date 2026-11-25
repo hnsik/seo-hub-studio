@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from zipfile import ZIP_DEFLATED, ZipFile
 from pathlib import Path
 
-from analytics import number
+from analytics import latest_daily, number
 from bulk_styles import selected_projects
 from render import asset_path, audit, canonical, mobile_audit, site_files
 from site_audit import check_site
@@ -58,8 +58,10 @@ def available_metrics(db, ident, month):
         sum(CASE WHEN kind='revenue' THEN amount ELSE 0 END) AS revenue
         FROM finance_entries WHERE project=? AND day LIKE ? AND kind IN ('cost','revenue')
         GROUP BY currency ORDER BY currency""", (ident, month + '-%'))]
-    row = db.execute("SELECT body FROM analytics_reports WHERE project_id=? AND provider='google'", (ident,)).fetchone()
-    report = json.loads(row['body']) if row else {}
+    report = latest_daily(db, ident)
+    if report is None:
+        row = db.execute("SELECT body FROM analytics_reports WHERE project_id=? AND provider='google'", (ident,)).fetchone()
+        report = json.loads(row['body']) if row else {}
     search = None
     if report.get('dimension') == 'date' and report.get('rows'):
         dates = [entry['key'] for entry in report['rows']]
@@ -76,26 +78,26 @@ def matches(project, org, options):
                                          *org.get('tags', []))).casefold():
         return False
     if any(options.get(key) and org.get(key, '').casefold() != options[key].strip().casefold()
-           for key in ('folder', 'group', 'geo')):
+           for key in ('folder', 'group', 'geo', 'topic')):
         return False
     return (not options.get('language') or project['lang'].casefold() == options['language'].strip().casefold())
 
 
-def listing(db, directory, options):
+def inventory(db, directory, options):
     offset = options.get('offset', 0)
     sort = options.get('sort', 'updated')
     flag = options.get('visibility', 'active')
     chosen_status = options.get('status', '')
-    month = options.get('month') or date.today().strftime('%Y-%m')
-    filters = ('query', 'folder', 'group', 'geo', 'language', 'host')
+    filters = ('query', 'folder', 'group', 'geo', 'language', 'host', 'project', 'topic')
     if (type(offset) is not int or not 0 <= offset <= 1_000_000 or sort not in SORT
-        or not isinstance(month, str) or not re.fullmatch(r'[0-9]{4}-(?:0[1-9]|1[0-2])', month)
         or flag not in ('active', 'archived', 'favorites', 'all')
         or chosen_status not in ('', 'draft', 'published', 'preview', 'pending', 'issue')
         or any(not isinstance(options.get(key, ''), str) or len(options.get(key, '')) > 300 for key in filters)):
         raise ValueError('Проверьте фильтры центра сайтов.')
     rows = []
     for row in db.execute('SELECT id,revision,updated,body FROM projects'):
+        if options.get('project') and row['id'] != options['project']:
+            continue
         project = json.loads(row['body'])
         org = project.get('organization', {})
         archived = bool(org.get('archived'))
@@ -117,6 +119,15 @@ def listing(db, directory, options):
                    drafts=sum(row['status'] == 'draft' for row in rows),
                    domains=len({row['domain'] for row in rows if row['domain']}),
                    attention=sum(bool(row['issues']) or row['status'] == 'issue' for row in rows))
+    return rows, summary
+
+
+def listing(db, directory, options):
+    rows, summary = inventory(db, directory, options)
+    month = options.get('month') or date.today().strftime('%Y-%m')
+    if not isinstance(month, str) or not re.fullmatch(r'[0-9]{4}-(?:0[1-9]|1[0-2])', month):
+        raise ValueError('Укажите месяц отчёта.')
+    offset = options.get('offset', 0)
     page = [dict(row, **available_metrics(db, row['id'], month)) for row in rows[offset:offset + PAGE_SIZE]]
     return dict(total=len(rows), summary=summary, projects=page, month=month)
 

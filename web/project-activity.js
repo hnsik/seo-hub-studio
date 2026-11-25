@@ -1,5 +1,11 @@
 'use strict';
 
+const projectActionNames = {created: 'Создание проекта', saved: 'Сохранение версии', restored: 'Восстановление версии',
+    page_changed: 'Изменение страниц', links_changed: 'Изменение ссылок', replaced: 'Поиск и замена',
+    ai_applied: 'Применение черновика ИИ', mcp_applied: 'Применение предложения MCP',
+    styles_changed: 'Массовое обновление оформления', components_changed: 'Замена компонентов',
+    technical_fixed: 'Технические исправления', organization_changed: 'Организация проекта'};
+
 function revisionNotes(project, revision) {
   const panel = element('details', undefined, 'revision-notes');
   const comments = element('div');
@@ -56,11 +62,6 @@ $('project-activity').onclick = action(async () => {
   filter.add(new Option('Все проекты', ''));
   for (const project of catalog.projects) filter.add(new Option(project.name, project.id));
   filter.value = state.project?.id || '';
-  const actionNames = {created: 'Создание проекта', saved: 'Сохранение версии', restored: 'Восстановление версии',
-    page_changed: 'Изменение страниц', links_changed: 'Изменение ссылок', replaced: 'Поиск и замена',
-    ai_applied: 'Применение черновика ИИ', mcp_applied: 'Применение предложения MCP',
-    styles_changed: 'Массовое обновление оформления', components_changed: 'Замена компонентов',
-    technical_fixed: 'Технические исправления', organization_changed: 'Организация проекта'};
   const output = element('div', undefined, 'deployments');
   const navigation = element('div', undefined, 'segments');
   const feedback = element('p');
@@ -73,7 +74,7 @@ $('project-activity').onclick = action(async () => {
     if (request !== generation) return;
     feedback.textContent = 'Записей: ' + data.total;
     output.replaceChildren(...data.entries.map((entry) => element('p',
-      `${entry.name} · версия ${entry.revision} · ${actionNames[entry.action] || 'Изменение проекта'} · ${new Date(entry.occurred).toLocaleString('ru')}`)));
+      `${entry.name} · версия ${entry.revision} · ${projectActionNames[entry.action] || 'Изменение проекта'} · ${new Date(entry.occurred).toLocaleString('ru')}`)));
     navigation.replaceChildren();
     if (data.total > 40) {
       for (const [title, delta, disabled] of [['Назад', -40, !offset], ['Далее', 40, offset + 40 >= data.total]]) {

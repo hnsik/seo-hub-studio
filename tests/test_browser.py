@@ -424,6 +424,34 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_label('Исключить эту страницу из индекса', exact=True)).to_be_checked()
             browser.close()
 
+    def test_dashboard_charts_kept_daily_observations(self):
+        import analytics
+        from test_site_dashboard import DAILY
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            avi = next(row for row in server.store.list() if row['name'] == 'Aviamasters')
+            with server.store.connect() as db:
+                analytics.save_report(db, avi['id'], DAILY)
+                analytics.save_report(db, avi['id'], dict(DAILY, dimension='query', rows=[]))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Сводка проектов', exact=True).click()
+            dashboard = page.get_by_role('dialog', name='Сводка проектов')
+            dashboard.get_by_label('Проект сводки', exact=True).select_option(avi['id'])
+            dashboard.get_by_label('Период сводки', exact=True).select_option('7')
+            dashboard.get_by_label('Дата окончания периода').fill('2026-10-14')
+            dashboard.get_by_role('button', name='Обновить сводку').click()
+            expect(dashboard.get_by_role('status')).to_have_text('2026-10-08 — 2026-10-14')
+            expect(dashboard.get_by_text('Клики · 10', exact=True)).to_be_visible()
+            expect(dashboard.get_by_text('Дней с наблюдениями: 2')).to_be_visible()
+            expect(dashboard.get_by_role('img', name='Клики по дням · sc-domain:example.org')).to_be_visible()
+            dashboard.get_by_label('Показатель графика').select_option('position')
+            expect(dashboard.get_by_role('img', name='Средняя позиция по дням · sc-domain:example.org')).to_be_visible()
+            dashboard.get_by_text('Дневные значения', exact=True).click()
+            expect(dashboard.get_by_role('table').locator('tbody tr')).to_have_count(2)
+            browser.close()
+
     def test_site_center_organizes_and_builds_only_selected_sites(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

@@ -15,12 +15,67 @@ PROVIDERS = {'google': 'www.googleapis.com', 'yandex': 'api.webmaster.yandex.net
 DIMENSIONS = {'query', 'page', 'date', 'country', 'device', 'query_page'}
 COLUMNS = ('key', 'clicks', 'impressions', 'ctr', 'position')
 LIMIT = 250
+DAILY_LIMIT = 366
 
 def create_tables(db):
     db.execute('''CREATE TABLE IF NOT EXISTS analytics_reports(
         project_id TEXT NOT NULL, provider TEXT NOT NULL, body TEXT NOT NULL,
         PRIMARY KEY(project_id,provider)
     )''')
+
+    db.execute('SAVEPOINT daily_migration')
+    needs_backfill = not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='analytics_daily'"
+    ).fetchone()
+    db.execute('''CREATE TABLE IF NOT EXISTS analytics_daily(
+        project_id TEXT NOT NULL, target TEXT NOT NULL, day TEXT NOT NULL, captured TEXT NOT NULL,
+        clicks REAL, impressions REAL, position REAL,
+        PRIMARY KEY(project_id,target,day)
+    )''')
+    if needs_backfill:
+        for row in db.execute("SELECT project_id,body FROM analytics_reports WHERE provider='google'"):
+            save_daily(db, row['project_id'], json.loads(row['body']))
+    db.execute('RELEASE daily_migration')
+
+
+def save_daily(db, ident, report):
+    target = report.get('target')
+    if report['provider'] != 'google' or report.get('dimension') != 'date' or not target:
+        return
+    captured = report.get('fetched', '')
+    observations = {}
+    conflicts = set()
+    for row in report['rows']:
+        try:
+            day = parse_date(row['key']).isoformat()
+        except (KeyError, ValueError):
+            continue
+        if (report.get('start') and day < report['start']) or (report.get('end') and day > report['end']):
+            continue
+        values = tuple(number(row.get(key)) for key in ('clicks', 'impressions', 'position'))
+        if day in observations and observations[day] != values:
+            conflicts.add(day)
+        observations[day] = values
+    db.executemany('''INSERT INTO analytics_daily VALUES (?,?,?,?,?,?,?)
+                      ON CONFLICT(project_id,target,day) DO UPDATE SET
+                       captured=excluded.captured,clicks=excluded.clicks,
+                       impressions=excluded.impressions,position=excluded.position
+                      WHERE excluded.captured>=analytics_daily.captured''',
+                   [(ident, target, day, captured, *values)
+                    for day, values in observations.items() if day not in conflicts])
+
+
+def latest_daily(db, ident):
+    source = db.execute('''SELECT target FROM analytics_daily WHERE project_id=?
+        ORDER BY captured DESC,day DESC,target LIMIT 1''', (ident,)).fetchone()
+    if not source:
+        return None
+    rows = [dict(row) for row in db.execute('''SELECT day AS key,clicks,impressions,position FROM analytics_daily
+        WHERE project_id=? AND target=? ORDER BY day DESC LIMIT ?''',
+        (ident, source['target'], DAILY_LIMIT))]
+    return dict(provider='google', target=source['target'], dimension='date', end=rows[0]['key'],
+                start=rows[-1]['key'], rows=rows)
+
 
 def saved_reports(db, ident):
     return [json.loads(row['body']) for row in db.execute(
@@ -30,6 +85,7 @@ def save_report(db, ident, report):
     db.execute('''INSERT INTO analytics_reports VALUES (?,?,?)
                   ON CONFLICT(project_id,provider) DO UPDATE SET body=excluded.body''',
                (ident, report['provider'], json.dumps(report, ensure_ascii=False)))
+    save_daily(db, ident, report)
     return report
 
 def request(provider, path, token, data=None, *, inspection=False):
@@ -85,11 +141,12 @@ def google(property_id, token, start, end, dimension):
     if dimension not in DIMENSIONS:
         raise ValueError('Выберите параметр разбивки отчёта.')
     dimensions = ['query', 'page'] if dimension == 'query_page' else [dimension]
+    limit = DAILY_LIMIT if dimension == 'date' else LIMIT
     response = request('google', '/webmasters/v3/sites/' + quote(property_id, safe='') + '/searchAnalytics/query',
                        token, {'startDate': str(start), 'endDate': str(end), 'dimensions': dimensions,
-                               'rowLimit': LIMIT, 'type': 'web', 'dataState': 'final'})
+                               'rowLimit': limit, 'type': 'web', 'dataState': 'final'})
     rows = []
-    for row in response.get('rows', [])[:LIMIT]:
+    for row in response.get('rows', [])[:limit]:
         keys = row.get('keys')
         if not isinstance(keys, list) or len(keys) != len(dimensions) or not all(isinstance(key, str) for key in keys):
             continue
@@ -140,7 +197,7 @@ def load(data):
     else:
         rows, first, last = yandex(target, token, start, end, field(data, 'device') or 'ALL')
     report = dict(provider=provider, target=target, dimension=dimension, start=first, end=last,
-                  fetched=datetime.now(UTC).isoformat(), limit=LIMIT, rows=rows)
+                  fetched=datetime.now(UTC).isoformat(), limit=DAILY_LIMIT if dimension == 'date' else LIMIT, rows=rows)
     if dimension == 'query_page':
         report['overlaps'] = overlapping_queries(rows)
     return report
