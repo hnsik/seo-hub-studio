@@ -21,6 +21,7 @@ import ai_content
 import analytics
 import cloudflare_pages
 import competitors
+import editorial
 import internal_links
 import games
 import media_library
@@ -138,7 +139,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/site.css'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site.css'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -316,6 +317,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(store.restore(data.get('id'), data.get('version'), data.get('revision')))
         if path == '/api/backup':
             return self.reply(make_backup(data, directory), 'application/zip', download='project-backup.zip')
+        if path == '/api/content-review':
+            return self.json(editorial.review(clean(data)))
+        if path == '/api/content-replace':
+            return self.json(editorial.edit(store, data))
         if path == '/api/audit-site':
             return self.json(check_site(clean(data), directory))
         if path == '/api/audit-mobile':

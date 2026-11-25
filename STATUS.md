@@ -80,8 +80,8 @@ node --check web/editor.js
 | 31 | Theme Manager | Частично — фон и акцент |
 | 32 | Game Database | Частично — каталог, источники, CSV, черновики проектов и опциональный контекст AI |
 | 33 | Hosting Manager | Частично — Vercel Preview и Production, Cloudflare Pages Preview, история деплоев |
-| 34 | Content Quality Checker | Не начато |
-| 35 | Duplicate Content Checker | Не начато |
+| 34 | Content Quality Checker | Частично — локальные проверки пустых блоков и незаполненных строк |
+| 35 | Duplicate Content Checker | Частично — совпадающие тексты между страницами одного языка |
 | 36 | SERP History | Не начато |
 | 37 | Site Health Monitor | Не начато |
 | 38 | Version Control | Частично — история SQLite и откат |
@@ -141,7 +141,7 @@ node --check web/editor.js
 | 92 | Social Preview Editor | Частично — Open Graph title и description |
 | 93 | Custom Font Manager | Не начато |
 | 94 | Page Duplicator | Проверено — копирование страницы с независимыми блоками |
-| 95 | Global Search & Replace | Не начато |
+| 95 | Global Search & Replace | Проверено — предпросмотр, применение с проверкой ревизии и история |
 | 96 | DNS Manager | Не начато |
 | 97 | Domain Expiration Monitor | Не начато |
 | 98 | SSL Monitor | Не начато |
