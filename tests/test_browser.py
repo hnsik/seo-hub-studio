@@ -424,6 +424,41 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_label('Исключить эту страницу из индекса', exact=True)).to_be_checked()
             browser.close()
 
+    def test_site_center_organizes_and_builds_only_selected_sites(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_role('button', name='Центр сайтов', exact=True).click()
+            center = page.get_by_role('dialog', name='Центр сайтов')
+            expect(center.get_by_text('Проекты · 3', exact=True)).to_be_visible()
+            center.get_by_role('button', name='Параметры сайта Crash Miner', exact=True).click()
+            center.get_by_label('Папка', exact=True).fill('Archive folder')
+            center.get_by_label('В архиве', exact=True).check()
+            center.get_by_role('button', name='Сохранить параметры').click()
+            expect(center.get_by_role('status')).to_have_text('Параметры сохранены.')
+            expect(center.get_by_text('Проекты · 2', exact=True)).to_be_visible()
+
+            center.get_by_label('Выбрать сайт Aviamasters', exact=True).check()
+            center.get_by_role('button', name='Проверить выбранные сайты').click()
+            expect(center.get_by_role('status')).to_have_text('Проверено сайтов: 1')
+            with page.expect_download() as downloaded:
+                center.get_by_role('button', name='Собрать выбранные сайты').click()
+            with ZipFile(downloaded.value.path()) as bundle:
+                files = bundle.namelist()
+                self.assertEqual(len({name.split('/')[0] for name in files}), 1)
+                self.assertTrue(any(name.startswith('aviamasters-') and name.endswith('/index.html') for name in files))
+            center.get_by_label('Показывать', exact=True).select_option('archived')
+            center.get_by_role('button', name='Показать сайты').click()
+            expect(center.get_by_text('Archive folder', exact=True)).to_be_visible()
+            expect(center.get_by_role('button', name='Crash Miner', exact=True)).to_be_visible()
+            center.get_by_role('button', name='Оформление выбранных сайтов').click()
+            bulk = page.get_by_role('dialog', name='Массовое оформление')
+            expect(bulk.get_by_label('Aviamasters', exact=True)).to_be_checked()
+            expect(bulk.get_by_label('Crash Miner', exact=True)).not_to_be_checked()
+            browser.close()
+
     def test_bulk_repairs_and_component_replacement_apply_the_preview(self):
         import components
         from presets import block, project

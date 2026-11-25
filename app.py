@@ -41,6 +41,7 @@ import finance
 import activity
 import bulk_styles
 import bulk_updates
+import site_center
 import rank_tracker
 import serp_archive
 import backlinks
@@ -213,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -563,6 +564,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({'backups': bulk_styles.apply(store, data)})
             with store.connect() as db:
                 return self.json(bulk_styles.backups(db, data.get('offset', 0)))
+        if path == '/api/site-center/list':
+            with store.connect() as db:
+                return self.json(site_center.listing(db, directory, data))
+        if path == '/api/site-center/organize':
+            return self.json(site_center.organize(store, data))
+        if path == '/api/site-center/audit':
+            return self.json(site_center.audit_batch(store, data.get('projects')))
+        if path == '/api/site-center/export':
+            return self.reply(site_center.export_batch(store, data.get('projects')),
+                              'application/zip', download='selected-sites.zip')
         if path == '/api/activity':
             with store.connect() as db:
                 return self.json(activity.listing(db, data.get('id', ''), data.get('offset', 0)))

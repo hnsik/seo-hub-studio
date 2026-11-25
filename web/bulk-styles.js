@@ -1,6 +1,6 @@
 'use strict';
 
-async function openBulkUpdates(repairs) {
+async function openBulkUpdates(repairs, initialSelection = null) {
   await save();
   const {projects} = await api('library');
   const selection = element('fieldset', undefined, 'duplicate-projects');
@@ -9,7 +9,7 @@ async function openBulkUpdates(repairs) {
     const option = element('label');
     const checkbox = element('input');
     checkbox.type = 'checkbox';
-    checkbox.checked = state.project?.id === project.id;
+    checkbox.checked = initialSelection ? initialSelection.has(project.id) : state.project?.id === project.id;
     option.append(checkbox, element('span', project.name));
     selection.append(option);
     return {checkbox, id: project.id, revision: project.revision};

@@ -80,7 +80,7 @@ async function save() {
 
 function displayProjects() {
   const query = $('search').value.toLowerCase().trim();
-  const buttons = catalog.projects.filter((row) => row.name.toLowerCase().includes(query)).map((row) => {
+  const buttons = catalog.projects.filter((row) => !row.archived && row.name.toLowerCase().includes(query)).map((row) => {
     const button = element('button', row.name);
     button.setAttribute('aria-current', String(row.id === state.project?.id));
     button.onclick = action(async () => {
@@ -1259,6 +1259,7 @@ action(async () => {
   catalog = await api('library');
   Object.entries(catalog.types).forEach(([kind, text]) => $('types').add(new Option(text, kind)));
   catalog.templates.forEach((name, index) => $('templates').add(new Option(name, index)));
-  const first = catalog.projects.find((p) => p.name === 'Aviamasters') ?? catalog.projects[0];
+  const active = catalog.projects.filter((p) => !p.archived);
+  const first = active.find((p) => p.name === 'Aviamasters') ?? active[0] ?? catalog.projects[0];
   open(await api('project/' + first.id));
 })();

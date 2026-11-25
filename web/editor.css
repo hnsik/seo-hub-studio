@@ -126,3 +126,8 @@ dialog::backdrop{background:#05070bbb}
 .revision-notes{flex:1 0 100%}
 .revision-comment{padding-block:.4rem}
 .revision-comment span{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+
+.site-summary{display:flex;gap:8px;flex-wrap:wrap}
+.site-summary p{border:1px solid var(--line);border-radius:8px;padding:7px 10px}
+.site-center-table .site-thumb{width:76px;height:42px;object-fit:cover;border-radius:5px}
+.site-center-table td button{white-space:nowrap}

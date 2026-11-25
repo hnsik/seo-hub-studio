@@ -29,6 +29,28 @@ def clean(data):
         raise ValueError('Укажите название проекта и корректный код языка.')
     if not all(HEX.fullmatch(result[k]) for k in ('background', 'accent')):
         raise ValueError('Цвет должен быть в формате #RRGGBB.')
+    organization = data.get('organization', {})
+    if not isinstance(organization, dict):
+        raise ValueError('Некорректные параметры каталога.')
+    details = {}
+    for key, limit in [('folder', 80), ('group', 80), ('topic', 120), ('geo', 2)]:
+        value = field(organization, key, limit).strip()
+        if value:
+            details[key] = value.upper() if key == 'geo' else value
+    if 'geo' in details and not re.fullmatch(r'[A-Z]{2}', details['geo']):
+        raise ValueError('Укажите GEO двухбуквенным кодом.')
+    tags = organization.get('tags', [])
+    if not isinstance(tags, list) or len(tags) > 12 or any(
+        not isinstance(tag, str) or not 1 <= len(tag.strip()) <= 32 for tag in tags
+    ):
+        raise ValueError('Допустимо до 12 тегов длиной от 1 до 32 символов.')
+    if tags:
+        details['tags'] = list(dict.fromkeys(tag.strip() for tag in tags))
+    for key in ('favorite', 'archived'):
+        if organization.get(key) is True:
+            details[key] = True
+    if details:
+        result['organization'] = details
     def add_social(target, source):
         for key, limit in [('social_title', 240), ('social_description', 700),
                            ('social_image', 80), ('social_alt', 240)]:
@@ -163,7 +185,9 @@ class Store:
 
     def list(self):
         with self.connect() as db:
-            return [dict(row) for row in db.execute('SELECT id,name,updated,revision FROM projects ORDER BY updated DESC')]
+            return [dict(row) for row in db.execute(
+                "SELECT id,name,updated,revision,json_extract(body,'$.organization.archived') AS archived "
+                'FROM projects ORDER BY updated DESC')]
 
     def get(self, ident):
         with self.connect() as db:
