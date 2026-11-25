@@ -19,6 +19,8 @@ $('site-center').onclick = action(async () => {
   selectionStatus.setAttribute('aria-live', 'polite');
   const audit = element('button', 'Проверить выбранные сайты');
   const exportSites = element('button', 'Собрать выбранные сайты');
+  const publishSites = element('button', 'Опубликовать выбранные сайты');
+  const publishHistory = element('button', 'Пакеты публикации');
   const clear = element('button', 'Снять выбор');
   const updateDesign = element('button', 'Оформление выбранных сайтов');
   const selected = new Map();
@@ -54,7 +56,7 @@ $('site-center').onclick = action(async () => {
   function showError(error) { feedback.textContent = error.message; }
   function selection() {
     selectionStatus.textContent = 'Выбрано: ' + selected.size;
-    audit.disabled = exportSites.disabled = clear.disabled = updateDesign.disabled = selected.size === 0;
+    audit.disabled = exportSites.disabled = publishSites.disabled = clear.disabled = updateDesign.disabled = selected.size === 0;
     linkChecks.sync();
   }
   function metrics(rows, key) {
@@ -106,7 +108,7 @@ $('site-center').onclick = action(async () => {
         if (!edit.isConnected || !$('dialog').open) return;
         if (state.project?.id === saved.id) open(saved, state.slug);
         else displayProjects();
-        if (selected.has(saved.id)) selected.set(saved.id, {id: saved.id, revision: saved.revision});
+        if (selected.has(saved.id)) selected.set(saved.id, {...selected.get(saved.id), revision: saved.revision});
         edit.replaceChildren();
         await refresh();
         feedback.textContent = 'Параметры сохранены.';
@@ -140,7 +142,9 @@ $('site-center').onclick = action(async () => {
         if (check.checked && selected.size >= 10) {
           check.checked = false;
           feedback.textContent = 'Можно выбрать до 10 сайтов.';
-        } else if (check.checked) selected.set(row.id, {id: row.id, revision: row.revision});
+        } else if (check.checked) {
+          selected.set(row.id, {id: row.id, revision: row.revision, name: row.name, domain: row.domain});
+        }
         else selected.delete(row.id);
         selection();
       };
@@ -235,8 +239,18 @@ $('site-center').onclick = action(async () => {
     $('dialog').close();
     await openBulkUpdates(false, ids);
   });
+  async function showPublication(projects) {
+    const root = $('dialog');
+    const closed = new Promise((resolve) => root.addEventListener('close', resolve, {once: true}));
+    root.close();
+    await closed;
+    openBatchPublish(projects);
+  }
+  publishSites.onclick = action(() => showPublication([...selected.values()]));
+  publishHistory.onclick = action(() => showPublication([]));
   const actions = element('div', undefined, 'segments');
-  actions.append(selectionStatus, audit, ...linkChecks.elements, exportSites, updateDesign, clear);
+  actions.append(selectionStatus, audit, ...linkChecks.elements, exportSites, publishSites, publishHistory,
+    updateDesign, clear);
   selection();
   dialog('Центр сайтов', [filters, totals, tablePanel, nav, actions, feedback, edit, output]);
   $('dialog').classList.add('geo-dialog');

@@ -1,4 +1,4 @@
-"""Publish a saved page to a Vercel Preview deployment."""
+"""Publish a saved site to an existing Vercel project."""
 from base64 import b64encode
 from datetime import UTC, datetime
 from pathlib import Path
@@ -16,6 +16,11 @@ DEPLOY_ID = re.compile(r'dpl_[A-Za-z0-9]{1,100}\Z')
 DEPLOY_HOST = re.compile(r'[a-zA-Z0-9-]{1,63}\.vercel\.app\Z')
 STATES = {'QUEUED', 'INITIALIZING', 'BUILDING', 'READY', 'ERROR', 'CANCELED', 'DELETED'}
 FINAL_STATES = {'READY', 'ERROR', 'CANCELED', 'DELETED'}
+
+
+class Rejected(ValueError):
+    """A Vercel response explicitly refused the submitted request."""
+
 
 def create_tables(db):
     db.execute('''CREATE TABLE IF NOT EXISTS publications(
@@ -55,17 +60,21 @@ def update(db, previous, result):
                (result['status'], result['url'] or previous['url'], previous['id']))
     return get_deployment(db, previous['studio_id'], previous['id'])
 
-def credentials(raw, include_project=False):
+def access_token(raw):
     token = raw.get('token', '')
-    team = raw.get('team', '')
-    target = raw.get('target', '')
     if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{8,512}', token):
         raise ValueError('Введите действующий Access Token Vercel.')
+    return token
+
+
+def destination(raw, include_project=False):
+    team = raw.get('team', '')
+    target = raw.get('target', '')
     if not isinstance(team, str) or team and not TEAM_ID.fullmatch(team):
         raise ValueError('Team ID должен начинаться с team_.')
     if include_project and (not isinstance(target, str) or not PROJECT_ID.fullmatch(target)):
         raise ValueError('Укажите Project ID существующего проекта Vercel, начиная с prj_.')
-    return token, team, target
+    return team, target
 
 def api_request(method, path, token, team='', data=None):
     if team:
@@ -88,7 +97,8 @@ def api_request(method, path, token, team='', data=None):
                 413: 'Vercel отклонил размер запроса.',
                 429: 'Vercel ограничил частоту запросов. Повторите позже.',
             }
-            raise ValueError(descriptions.get(response.status, f'Vercel вернул HTTP {response.status}.'))
+            error = Rejected if response.status in descriptions else ValueError
+            raise error(descriptions.get(response.status, f'Vercel вернул HTTP {response.status}.'))
         content = response.read(1_048_577)
         if len(content) > 1_048_576:
             raise ValueError('Vercel прислал слишком большой ответ.')
@@ -145,35 +155,49 @@ def summarize(response, expected=None):
         'url': 'https://' + host if isinstance(host, str) and DEPLOY_HOST.fullmatch(host) else '',
     }
 
-def publish(project, directory, raw):
-    token, team, target = credentials(raw, include_project=True)
-    mode = raw.get('mode', 'preview')
-    if mode not in ('preview', 'production'):
-        raise ValueError('Неизвестная среда публикации.')
-    production = mode == 'production'
-    domain = production_domain(project, raw.get('confirmation')) if production else ''
-    files = deployment_files(project, directory, production)
+def verify_target(token, team, target, domain=''):
     existing = api_request('GET', '/v9/projects/' + target, token, team)
     name = existing.get('name')
     if existing.get('id') != target or not isinstance(name, str) or not re.fullmatch(r'[a-z0-9_.-]{1,100}', name):
         raise ValueError('Не удалось подтвердить существующий проект Vercel.')
-    if production:
+    if domain:
         info = api_request('GET', '/v9/projects/' + target + '/domains/' + quote(domain, safe=''), token, team)
         if (info.get('name') != domain or info.get('verified') is not True or
                 info.get('gitBranch') or info.get('redirect') or info.get('customEnvironmentId')):
             raise ValueError('Домен должен быть подтверждён и назначен Production этого проекта Vercel.')
+    return name
 
+
+def submit(token, team, target, name, mode, domain, files):
     body = {
         'name': name, 'project': target, 'files': files,
         'projectSettings': {'framework': None, 'buildCommand': None, 'installCommand': None,
                             'outputDirectory': None, 'rootDirectory': None},
     }
-    if production:
+    if mode == 'production':
         body['target'] = 'production'
     result = api_request('POST', '/v13/deployments', token, team, body)
-    return dict(summarize(result), mode=mode, domain=domain), target, team
+    return dict(summarize(result), mode=mode, domain=domain)
+
+
+def environment(raw):
+    mode = raw.get('mode', 'preview')
+    if mode not in ('preview', 'production'):
+        raise ValueError('Неизвестная среда публикации.')
+    return mode
+
+
+def publish(project, directory, raw):
+    token = access_token(raw)
+    team, target = destination(raw, include_project=True)
+    mode = environment(raw)
+    domain = production_domain(project, raw.get('confirmation')) if mode == 'production' else ''
+    files = deployment_files(project, directory, mode == 'production')
+    name = verify_target(token, team, target, domain)
+    return submit(token, team, target, name, mode, domain, files), target, team
 
 def refresh(deployment, raw):
-    token, _, _ = credentials(raw)
+    token = access_token(raw)
+    destination(raw)
     ident = deployment['id']
     return summarize(api_request('GET', '/v13/deployments/' + ident, token, deployment['team']), ident)

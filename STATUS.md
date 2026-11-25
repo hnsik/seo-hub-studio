@@ -79,7 +79,7 @@ node --check web/editor.js
 | 30 | Media Library | Частично — общий каталог, поиск, файлы проекта и записи об источниках и правах |
 | 31 | Theme Manager | Частично — фон, акцент и сохраняемые палитры |
 | 32 | Game Database | Частично — каталог, источники, CSV, черновики проектов и опциональный контекст AI |
-| 33 | Hosting Manager | Частично — Vercel Preview и Production, Cloudflare Pages Preview, история деплоев |
+| 33 | Hosting Manager | Частично — отдельная и пакетная публикация Vercel Preview и Production, Cloudflare Pages Preview и история |
 | 34 | Content Quality Checker | Частично — локальные проверки пустых блоков и незаполненных строк |
 | 35 | Duplicate Content Checker | Проверено — точные и близкие совпадения в выбранных проектах и языковых версиях |
 | 36 | SERP History | Проверено — датированные наблюдения, смена и исчезновение URL |

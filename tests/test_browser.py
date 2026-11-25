@@ -635,6 +635,50 @@ class BrowserTests(unittest.TestCase):
             expect(manager.get_by_text(address, exact=False)).to_be_visible()
             browser.close()
 
+    def test_batch_preview_publication_needs_confirmation_and_remembers_each_result(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            open_center = page.get_by_role('button', name='Центр сайтов', exact=True)
+            open_center.click()
+            center = page.get_by_role('dialog', name='Центр сайтов')
+            center.get_by_label('Выбрать сайт Aviamasters', exact=True).check()
+            center.get_by_label('Выбрать сайт Crash Miner', exact=True).check()
+            center.get_by_role('button', name='Опубликовать выбранные сайты').click()
+            form = page.get_by_role('dialog', name='Пакетная публикация Vercel')
+            form.get_by_label('Project ID Vercel для Aviamasters').fill('prj_avia')
+            form.get_by_label('Project ID Vercel для Crash Miner').fill('prj_crash')
+            expect(form.get_by_label('Project ID Vercel для Falling Pickaxe')).to_have_count(0)
+            with patch('publishing.api_request') as network:
+                form.get_by_role('button', name='Составить план публикации').click()
+                expect(form.get_by_role('status')).to_have_text('Проверьте проекты, ревизии и среду публикации.')
+                form.locator('summary').filter(has_text='Проверки проекта Aviamasters').click()
+                expect(form.get_by_text('Мобильные проверки', exact=False)).to_have_count(2)
+                form.get_by_label('Vercel Access Token').fill('sample-token')
+                send = form.get_by_role('button', name='Подтвердить и отправить пакет')
+                expect(send).to_be_disabled()
+                network.assert_not_called()
+                network.side_effect = [
+                    {'id': 'prj_avia', 'name': 'avia'}, {'id': 'prj_crash', 'name': 'crash'},
+                    {'id': 'dpl_avia', 'readyState': 'READY', 'url': 'avia.vercel.app'},
+                    {'id': 'dpl_crash', 'readyState': 'QUEUED', 'url': 'crash.vercel.app'},
+                ]
+                form.get_by_label('Подтверждаю публикацию указанных ревизий').check()
+                send.click()
+                expect(form.get_by_role('status')).to_have_text('Отправка пакета завершена')
+                self.assertEqual([call.args[0] for call in network.call_args_list], ['GET', 'GET', 'POST', 'POST'])
+            expect(form.get_by_role('link', name='Открыть деплой')).to_have_attribute('href', 'https://avia.vercel.app')
+            form.get_by_role('button', name='Закрыть', exact=True).click()
+            open_center.click()
+            center.get_by_role('button', name='Пакеты публикации').click()
+            expect(form.get_by_role('status')).to_have_text('Пакетов в истории 1')
+            expect(form.get_by_label('Vercel Access Token')).to_have_value('')
+            form.locator('summary').filter(has_text='Отправка пакета завершена').click()
+            expect(form.get_by_text('QUEUED · dpl_crash')).to_be_visible()
+            browser.close()
+
     def test_revision_notes_and_bulk_styles_are_recoverable(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

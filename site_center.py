@@ -140,18 +140,19 @@ def organize(store, data):
                       data.get('revision'), 'organization_changed')
 
 
+def audit_project(project, directory):
+    report = check_site(project, directory)
+    slugs = ['', *(page['slug'] for page in project.get('pages', []))]
+    counts = {}
+    for label, check in (('seo', audit), ('mobile', mobile_audit)):
+        results = [passed for slug in slugs for _, passed in check(project, directory, slug)]
+        counts[label] = {'passed': sum(results), 'total': len(results)}
+    return dict(name=project['name'], pages=report['pages'], total=report['total'],
+                findings=report['findings'][:30], **counts)
+
+
 def audit_batch(store, selected):
-    entries = []
-    for project in selected_projects(store, selected).values():
-        report = check_site(project, store.assets)
-        slugs = ['', *(page['slug'] for page in project.get('pages', []))]
-        counts = {}
-        for label, check in (('seo', audit), ('mobile', mobile_audit)):
-            results = [passed for slug in slugs for _, passed in check(project, store.assets, slug)]
-            counts[label] = {'passed': sum(results), 'total': len(results)}
-        entries.append(dict(name=project['name'], pages=report['pages'], total=report['total'],
-                            findings=report['findings'][:30], **counts))
-    return entries
+    return [audit_project(project, store.assets) for project in selected_projects(store, selected).values()]
 
 
 def export_batch(store, selected):
