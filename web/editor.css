@@ -119,3 +119,6 @@ dialog::backdrop{background:#05070bbb}
 
 .serp-detail{display:grid;gap:8px;min-width:0;overflow-wrap:anywhere}
 .serp-detail img{max-width:100%;max-height:60vh;object-fit:contain;object-position:left}
+
+.link-selection{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.6rem;align-items:start}
+.link-selection>input{margin-top:.65rem}

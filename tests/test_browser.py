@@ -424,6 +424,61 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_label('Исключить эту страницу из индекса', exact=True)).to_be_checked()
             browser.close()
 
+    def test_backlink_reports_show_new_and_unconfirmed_rows(self):
+        from test_backlinks import FIRST, SECOND
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Обратные ссылки', exact=True).click()
+            dialog = page.get_by_role('dialog', name='Обратные ссылки')
+            dialog.get_by_label('Источник данных').fill('Manual export')
+            dialog.get_by_label('Область выгрузки').fill('example.org')
+            dialog.get_by_label('Полная выгрузка для этой области').check()
+            dialog.get_by_label('Дата отчёта').fill('2026-10-01')
+            file = dialog.get_by_label('CSV обратных ссылок')
+            file.set_input_files({'name': 'first.csv', 'mimeType': 'text/csv', 'buffer': FIRST})
+            dialog.get_by_role('button', name='Импортировать отчёт').click()
+            expect(dialog.get_by_role('status')).to_have_text('Импортировано ссылок: 2')
+            dialog.get_by_label('Полная выгрузка для этой области').uncheck()
+            dialog.get_by_label('Дата отчёта').fill('2026-10-12')
+            file.set_input_files({'name': 'second.csv', 'mimeType': 'text/csv', 'buffer': SECOND})
+            dialog.get_by_role('button', name='Импортировать отчёт').click()
+            expect(dialog.get_by_role('status')).to_have_text('Импортировано ссылок: 1')
+            expect(dialog.get_by_text('Потеря не подтверждена: 2', exact=False)).to_be_visible()
+            dialog.get_by_label('Статус ссылки', exact=True).select_option('new')
+            expect(dialog.get_by_role('table').locator('tbody tr')).to_have_count(1)
+            expect(dialog.get_by_role('table')).to_contain_text('https://new.example/b')
+            with page.expect_download() as result:
+                dialog.get_by_role('button', name='Скачать историю CSV').click()
+            self.assertIn('unconfirmed', Path(result.value.path()).read_text(encoding='utf-8-sig'))
+            browser.close()
+
+    def test_link_manager_replaces_only_selected_addresses(self):
+        from presets import block, project
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            site = server.store.create(project('Batch', '', '#202030', '#aaaaff', [
+                block('hero', 'Batch'), block('links', 'Links',
+                    'First|https://example.org/a\nSecond|https://example.org/b\nThird|https://example.org/c'),
+            ]))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Batch', exact=True).click()
+            page.get_by_role('button', name='Менеджер ссылок', exact=True).click()
+            dialog = page.get_by_role('dialog', name='Менеджер ссылок')
+            dialog.get_by_label('Выбрать ссылку Batch · First', exact=True).check()
+            dialog.get_by_label('Выбрать ссылку Batch · Third', exact=True).check()
+            dialog.get_by_label('Новый адрес выбранных ссылок').fill('https://example.net/')
+            dialog.get_by_role('button', name='Заменить выбранные').click()
+            expect(dialog.get_by_role('status')).to_have_text('Адресов обновлено: 2')
+            refreshed = server.store.get(site['id'])
+            self.assertEqual(refreshed['blocks'][-1]['body'],
+                             'First|https://example.net/\nSecond|https://example.org/b\nThird|https://example.net/')
+            browser.close()
+
     def test_serp_archive_preserves_manual_screenshot_and_results(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

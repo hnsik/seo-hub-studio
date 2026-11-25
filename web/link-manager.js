@@ -10,14 +10,51 @@ $('link-manager').onclick = action(async () => {
   query.maxLength = 300;
   query.setAttribute('aria-label', 'Поиск по названию и адресу ссылки');
   const search = element('button', 'Найти');
+  const selected = new Map();
+  const replacement = element('input');
+  replacement.maxLength = 2000;
+  const replacementLabel = element('label', 'Новый адрес выбранных ссылок');
+  replacementLabel.append(replacement);
+  const replace = element('button', 'Заменить выбранные');
+  const clear = element('button', 'Снять выбор');
+  const selection = element('p');
+  const bulk = element('details');
+  bulk.append(element('summary', 'Массовая замена'), replacementLabel, replace, clear, selection);
   const message = element('p');
   message.setAttribute('role', 'status');
   const results = element('div', undefined, 'deployments');
   const nav = element('div', undefined, 'segments');
   let offset = 0;
   let generation = 0;
+  let replacing = false;
 
   function failure(error) { message.textContent = error.message; }
+  function showSelection() {
+    replace.disabled = clear.disabled = replacing || !selected.size;
+    selection.textContent = 'Выбрано: ' + selected.size;
+  }
+  clear.onclick = () => {
+    selected.clear();
+    showSelection();
+    for (const checkbox of results.querySelectorAll('input[type="checkbox"]')) checkbox.checked = false;
+  };
+  replace.onclick = async () => {
+    if (replacing || !selected.size) return;
+    const links = [...selected.values()];
+    replacing = true;
+    showSelection();
+    try {
+      const updated = await api('links/replace-selected', {id: project.id, revision: project.revision,
+        url: replacement.value.trim(), selected: links});
+      selected.clear();
+      project = updated;
+      if (state.project?.id !== updated.id) return;
+      open(updated, slug);
+      await refresh();
+      message.textContent = 'Адресов обновлено: ' + links.length;
+    } catch (error) { failure(error); }
+    finally { replacing = false; showSelection(); }
+  };
   async function refresh() {
     const current = ++generation;
     const data = await api('links/list', {id: project.id, query: query.value, offset});
@@ -41,13 +78,35 @@ $('link-manager').onclick = action(async () => {
             block: row.block, line: row.line, previous: row.url, url: input.value.trim()});
           if (state.project.id !== project.id) return;
           open(project, slug);
+          selected.clear();
+          showSelection();
           await refresh();
           message.textContent = 'Адрес обновлён.';
         } catch (error) { failure(error); }
         finally { apply.disabled = false; }
       };
+      const item = element('div', undefined, 'link-selection');
+      const checkbox = element('input');
+      const key = JSON.stringify([row.slug, row.block, row.line]);
+      checkbox.type = 'checkbox';
+      checkbox.checked = selected.has(key);
+      checkbox.setAttribute('aria-label', 'Выбрать ссылку ' + row.page + ' · ' + row.caption);
+      checkbox.onchange = () => {
+        if (replacing) { checkbox.checked = selected.has(key); return; }
+        if (checkbox.checked && selected.size >= 100) {
+          checkbox.checked = false;
+          message.textContent = 'Можно выбрать до 100 ссылок.';
+          return;
+        }
+        if (checkbox.checked) {
+          selected.set(key, {slug: row.slug, block: row.block, line: row.line, previous: row.url});
+          bulk.open = true;
+        } else selected.delete(key);
+        showSelection();
+      };
       details.append(label, apply);
-      results.append(details);
+      item.append(checkbox, details);
+      results.append(item);
     }
     for (const [caption, delta, disabled] of [['Назад', -40, !offset], ['Далее', 40, offset + 40 >= data.total]]) {
       const button = element('button', caption);
@@ -59,6 +118,7 @@ $('link-manager').onclick = action(async () => {
 
   search.onclick = () => { offset = 0; refresh().catch(failure); };
   query.onkeydown = (event) => { if (event.key === 'Enter') search.click(); };
-  dialog('Менеджер ссылок', [query, search, message, results, nav]);
+  showSelection();
+  dialog('Менеджер ссылок', [query, search, bulk, message, results, nav]);
   await refresh();
 });

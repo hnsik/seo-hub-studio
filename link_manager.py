@@ -26,6 +26,10 @@ def listing(project, query='', offset=0):
     return dict(total=len(rows), items=rows[offset:offset + 40])
 
 def update(store, data):
+    return update_many(store, dict(data, selected=[data]))
+
+
+def update_many(store, data):
     project = store.get(data.get('id'))
     revision = data.get('revision')
     if type(revision) is not int or revision != project['revision']:
@@ -33,21 +37,37 @@ def update(store, data):
     url = data.get('url')
     if not isinstance(url, str) or not 1 <= len(url) <= 2000 or '|' in url:
         raise ValueError('Введите корректный адрес ссылки.')
+    selected = data.get('selected')
+    if not isinstance(selected, list) or not 1 <= len(selected) <= 100:
+        raise ValueError('Выберите от 1 до 100 ссылок.')
+    inventory = {(page.get('slug', ''), block['id'], index): (page, block, old_url)
+                 for page, block, index, _, old_url in locations(project)}
     pages = {'index.html', *(page['slug'] + '.html' for page in project.get('pages', []))}
-    for page, block, index, _, old_url in locations(project):
-        if (page.get('slug', '') != data.get('slug', '') or block['id'] != data.get('block')
-                or index != data.get('line')):
-            continue
-        anchors = {'#top': HERO_TYPES, '#about': {'text'}}
+    edits = {}
+    anchors = {'#top': HERO_TYPES, '#about': {'text'}}
+    for item in selected:
+        if not isinstance(item, dict) or not isinstance(item.get('slug', ''), str) or not isinstance(item.get('block'), str):
+            raise ValueError('Некорректная ссылка.')
+        index = item.get('line')
+        if index is not None and (type(index) is not int or index < 0):
+            raise ValueError('Некорректная строка ссылки.')
+        key = item.get('slug', ''), item['block'], index
+        if key not in inventory:
+            raise KeyError('Ссылка не найдена.')
+        if key in edits:
+            raise ValueError('Ссылка выбрана несколько раз.')
+        page, block, old_url = inventory[key]
         valid_anchor = any(
-            item['kind'] in anchors.get(url, ())
-            or (has_block_anchor(item) and url == '#block-' + item['id'])
-            for item in page['blocks']
+            entry['kind'] in anchors.get(url, ())
+            or (has_block_anchor(entry) and url == '#block-' + entry['id'])
+            for entry in page['blocks']
         )
         if not (external(url) or url in pages or valid_anchor):
-            raise ValueError('Выберите HTTP(S), существующую страницу или доступный якорь.')
-        if old_url != data.get('previous'):
+            raise ValueError('Выберите HTTP(S), существующую страницу или доступный якорь на каждой странице.')
+        if old_url != item.get('previous'):
             raise Conflict('Адрес ссылки изменился.')
+        edits[key] = block
+    for (_, _, index), block in edits.items():
         if index is None:
             block['url'] = url
         else:
@@ -55,5 +75,4 @@ def update(store, data):
             line = lines[index].rstrip('\r\n')
             lines[index] = line.partition('|')[0] + '|' + url + lines[index][len(line):]
             block['body'] = ''.join(lines)
-        return store.save(project['id'], project, revision)
-    raise KeyError('Ссылка не найдена.')
+    return store.save(project['id'], project, revision)

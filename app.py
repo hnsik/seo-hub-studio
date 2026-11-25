@@ -40,6 +40,7 @@ import trends
 import finance
 import rank_tracker
 import serp_archive
+import backlinks
 import components
 import themes
 import user_templates
@@ -205,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -237,6 +238,13 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
                 return self.json(games.import_csv(db, raw))
+        if path == '/api/backlinks/import':
+            params = {key: values[0] for key, values in query.items()}
+            project = store.get(params.get('id'))
+            raw = self.read(backlinks.LIMIT)
+            with store.connect() as db:
+                report = backlinks.import_report(db, project['id'], params, raw)
+            return self.json(report)
         if path == '/api/rank-tracker/import':
             project = store.get(query.get('id', [''])[0])
             raw = self.read(rank_tracker.CSV_LIMIT)
@@ -451,6 +459,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(trends.period_report(rows, data, offset) if 'period' in data else trends.compare(rows, offset))
         if path == '/api/research/forecast':
             return self.json(trends.scenarios(data.get('volume'), data.get('ctrs'), data.get('exposure', 100)))
+        if path in {'/api/backlinks/list', '/api/backlinks/view', '/api/backlinks/export'}:
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                offset = data.get('offset', 0)
+                if path.endswith('/list'):
+                    return self.json(backlinks.listing(db, project['id'], offset))
+                if path.endswith('/view'):
+                    return self.json(backlinks.view(db, project['id'], data.get('report'),
+                                                    data.get('state', 'all'), data.get('query', ''), offset))
+                payload = backlinks.export(db, project['id'], data.get('report'))
+            return self.reply(payload, 'text/csv; charset=utf-8', download='backlink-history.csv')
         if path in {'/api/rank-tracker/series', '/api/rank-tracker/history'}:
             project = store.get(data.get('id'))
             with store.connect() as db:
@@ -548,6 +567,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(link_manager.listing(project, data.get('query', ''), data.get('offset', 0)))
         if path == '/api/links/update':
             return self.json(link_manager.update(store, data))
+        if path == '/api/links/replace-selected':
+            return self.json(link_manager.update_many(store, data))
         if path == '/api/audit-site':
             return self.json(check_site(clean(data), directory))
         if path == '/api/mobile-performance':
@@ -579,6 +600,7 @@ def make_server(root, port=0):
         finance.create_tables(db)
         rank_tracker.create_tables(db)
         serp_archive.create_tables(db)
+        backlinks.create_tables(db)
         components.create_tables(db)
         themes.create_tables(db)
         user_templates.create_tables(db)
