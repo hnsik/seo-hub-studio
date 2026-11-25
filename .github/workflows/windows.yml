@@ -13,8 +13,12 @@ jobs:
   package:
     runs-on: windows-2022
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -23,8 +27,30 @@ jobs:
       - run: ./build-windows.ps1
       - run: ./test-windows-install.ps1
       - uses: actions/upload-artifact@v4
+        id: installer_artifact
+        continue-on-error: true
         with:
           name: SEOHubStudio-Setup-x64
           path: installer/SEOHubStudio-Setup-x64.exe
           if-no-files-found: error
           retention-days: 7
+          compression-level: 0
+      - name: Store installer in a private draft when artifact storage is unavailable
+        if: >-
+          steps.installer_artifact.outcome == 'failure' &&
+          (github.event_name == 'workflow_dispatch' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref == 'windows-release-validation'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $installer = 'installer/SEOHubStudio-Setup-x64.exe'
+          $checksum = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          $tag = "windows-validation-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          gh release create $tag $installer --draft --target $env:SOURCE_SHA `
+            --title "Windows x64 validation — $($env:SOURCE_SHA.Substring(0, 7))" `
+            --notes "CI run $env:GITHUB_RUN_ID. SHA-256 ($installer): $checksum. Internal validation build."
