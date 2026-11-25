@@ -29,6 +29,7 @@ VARIANTS = {
     'feature_card': Variant('Карточка особенности', 'card'),
     'feature_grid': Variant('Сетка особенностей', 'features'),
     'icon_card': Variant('Карточка со значком', 'card', 'image'),
+    'svg_icon': Variant('SVG-значок', 'svg_icon'),
     'info_card': Variant('Информационная карточка', 'card'),
     'statistics': Variant('Статистика', 'facts'),
     'pros_cons': Variant('Плюсы и минусы', 'pros_cons'),

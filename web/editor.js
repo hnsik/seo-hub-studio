@@ -1190,6 +1190,12 @@ function fields() {
       box.append(formats);
     }
     box.append(body);
+    if (kind === 'demo') {
+      const settings = element('button', 'Настроить интерактивное демо');
+      settings.onclick = () => editDemo(page, block);
+      box.append(settings);
+    }
+    if (kind === 'svg_icon') iconFields(box, block, project);
     if (kind === 'custom_html') {
       const code = element('button', 'Редактор HTML, CSS и JS');
       code.onclick = action(() => openCodeEditor(project, page, block));
@@ -1238,6 +1244,78 @@ function fields() {
   }
   if (kind === 'mobile_cta') box.append(element('small', 'На смартфоне показывается первая видимая кнопка с заполненной ссылкой.'));
   box.append(controls);
+}
+
+function editDemo(page, block) {
+  const form = element('form', undefined, 'demo-settings');
+  const settings = block.demo ?? {};
+  function input(label, name, type, maxLength) {
+    const field = element('label', label);
+    const control = element('input');
+    Object.assign(control, {type, maxLength, value: settings[name] ?? ''});
+    field.append(control);
+    form.append(field);
+    return control;
+  }
+  const embed = input('HTTPS-адрес встраивания', 'embed', 'url', 2000);
+  const source = input('HTTPS-ссылка на источник', 'source', 'url', 2000);
+  const attribution = input('Подпись источника или лицензии', 'attribution', 'text', 300);
+  const approval = element('label', 'Встраивание разрешено правообладателем');
+  const approved = element('input');
+  approved.type = 'checkbox';
+  approved.checked = settings.approved === true;
+  approval.append(approved);
+  const feedback = element('p');
+  feedback.setAttribute('role', 'status');
+  const saveDemo = element('button', 'Применить настройки демо', 'primary');
+  saveDemo.type = 'submit';
+  form.append(approval, feedback, saveDemo);
+  const panel = $('dialog');
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    saveDemo.disabled = true;
+    try {
+      const result = await api('demo-settings', {
+        embed: embed.value, source: source.value, attribution: attribution.value, approved: approved.checked
+      });
+      if (!panel.open || !form.isConnected || activePage() !== page || !page.blocks.includes(block)) return;
+      if (Object.keys(result).length) block.demo = result;
+      else delete block.demo;
+      panel.close();
+      changed();
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      saveDemo.disabled = false;
+    }
+  };
+  dialog('Интерактивное демо', [element('small', 'Адреса и подпись попадут в опубликованный сайт.'), form]);
+}
+
+function iconFields(box, block, project) {
+  const settings = block.icon ?? {};
+  function update(key, value) {
+    block.icon ??= {};
+    block.icon[key] = value;
+    changed();
+  }
+  const picker = element('select');
+  picker.setAttribute('aria-label', 'Символ значка');
+  for (const [key, label] of Object.entries(catalog.icons)) picker.add(new Option(label, key));
+  picker.value = settings.name ?? 'star';
+  picker.onchange = () => update('name', picker.value);
+  const label = element('label', 'Символ значка');
+  label.append(picker);
+  const size = element('input');
+  Object.assign(size, {type: 'number', min: 16, max: 192, value: settings.size ?? 48, required: true});
+  size.oninput = () => {
+    if (size.validity.valid) update('size', size.valueAsNumber);
+    else status('Укажите размер значка от 16 до 192 пикселей.', true);
+  };
+  const sizeLabel = element('label', 'Размер значка, px');
+  sizeLabel.append(size);
+  box.append(label, sizeLabel, colorOverride('Цвет значка', settings.color, project.accent, (value) => update('color', value)),
+    field('Описание значка для чтения', block, 'alt', {limit: 240, placeholder: 'Пустое поле для декоративного значка'}));
 }
 
 function comparisonFull(block) {

@@ -1,5 +1,6 @@
 """Plan technical fixes and component replacements without changing the selected sites."""
 from copy import deepcopy
+import json
 from textwrap import shorten
 from urllib.parse import urlsplit
 
@@ -14,6 +15,7 @@ from storage import clean
 MAX_BLOCKS = 100
 BLOCK_FIELDS = {'title': 'заголовок', 'body': 'текст', 'image': 'медиа', 'alt': 'альтернативный текст',
                 'url': 'адрес ссылки', 'button': 'надпись на кнопке'}
+COMPONENT_SETTINGS = {'demo': ('demo', 'параметры демонстрации'), 'svg_icon': ('icon', 'параметры значка')}
 
 
 def site_paths(project):
@@ -79,6 +81,18 @@ def replace_components(store, projects, options):
                     if replacement[field] != old[field]:
                         changes.append(dict(page=page['name'], label=f'{old["title"] or old["kind"]} · {caption}',
                                             before=old[field], after=replacement[field]))
+                if source['kind'] in COMPONENT_SETTINGS:
+                    field, caption = COMPONENT_SETTINGS[source['kind']]
+                    before, after = old.get(field), source.get(field)
+                    if before != after:
+                        changes.append(dict(page=page['name'], label=f'{old["title"] or old["kind"]} · {caption}',
+                                            before=json.dumps(before, ensure_ascii=False) if before else '',
+                                            after=json.dumps(after, ensure_ascii=False) if after else ''))
+                    if after:
+                        replacement[field] = deepcopy(after)
+                    else:
+                        replacement.pop(field, None)
+                        old.pop(field, None)
                 old.update(replacement)
         if changes:
             planned.append((original, cloned, changes))

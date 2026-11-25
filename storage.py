@@ -8,6 +8,8 @@ from uuid import uuid4
 
 import activity
 from block_catalog import ADAPTIVE_IMAGE_TYPES, FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH, shared_container_depth
+from demo import clean_demo
+from icons import clean_icon
 from responsive import clean_container_layouts, clean_layout, clean_theme_style
 from presets import TYPES, presets
 from render import ASSET, HEX, LANG, SLUG
@@ -102,6 +104,12 @@ def clean(data):
             previous_path = path
             if path:
                 row['containers'] = path.copy()
+            if row['kind'] == 'demo' and 'demo' in raw:
+                demo = clean_demo(raw['demo'])
+                if demo:
+                    row['demo'] = demo
+            if row['kind'] == 'svg_icon' and 'icon' in raw:
+                row['icon'] = clean_icon(raw['icon'])
             if row['kind'] == 'custom_html' and 'code' in raw:
                 code = raw['code']
                 if not isinstance(code, dict):

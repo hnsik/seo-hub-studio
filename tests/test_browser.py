@@ -25,14 +25,14 @@ def browser_server(root):
             worker.join(timeout=5)
 
 
-def open_exported_page(browser, archive_path, width):
+def open_exported_page(browser, archive_path, width, **options):
     origin = 'https://export.example/'
     with ZipFile(archive_path) as site:
         resources = {origin + filename: (site.read(filename), kind)
                      for filename, kind in [('index.html', 'text/html; charset=utf-8'), ('site.css', 'text/css'),
-                                            ('site-order.js', 'text/javascript')]
+                                            ('site-order.js', 'text/javascript'), ('site-demo.js', 'text/javascript')]
                      if filename in site.namelist()}
-    page = browser.new_page(viewport={'width': width, 'height': 900})
+    page = browser.new_page(viewport={'width': width, 'height': 900}, **options)
 
     def serve(route):
         resource = resources.get(route.request.url)
@@ -48,6 +48,89 @@ def open_exported_page(browser, archive_path, width):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_demo_activates_only_on_published_site_and_svg_survives_export(self):
+        from presets import block, project
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            demo = block('demo', 'Sample demo', 'Optional interactive material')
+            icon = block('svg_icon', 'Status')
+            saved = server.store.create(project('Components test', '', '#112233', '#6644aa', [demo, icon]))
+            provider = 'https://provider.example.com'
+            embed = provider + '/embed?mode=demo'
+            source = provider + '/license'
+            origin = f'http://127.0.0.1:{server.server_port}'
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.route(provider + '/**', lambda route: route.abort())
+            editor_requests = []
+            page.on('request', lambda request: editor_requests.append(request.url) if request.url.startswith(provider) else None)
+            page.goto(origin)
+            choose = page.get_by_role('button', name='Components test', exact=True)
+            choose.click()
+            expect(page.locator('#name')).to_have_text('Components test')
+            page.get_by_role('button', name='Настроить интерактивное демо').click()
+            modal = page.get_by_role('dialog', name='Интерактивное демо')
+            modal.get_by_label('HTTPS-адрес встраивания').fill('https://localhost/embed')
+            modal.get_by_label('HTTPS-ссылка на источник').fill(source)
+            modal.get_by_label('Встраивание разрешено правообладателем').check()
+            apply = modal.get_by_role('button', name='Применить настройки демо')
+            apply.click()
+            expect(modal.get_by_role('status')).to_contain_text('HTTPS-адрес на публичном домене')
+            modal.get_by_label('HTTPS-адрес встраивания').fill(embed)
+            modal.get_by_label('Подпись источника или лицензии').fill('Source <approved by owner>')
+            apply.click()
+            expect(modal).to_be_hidden()
+            frame = page.frame_locator('#preview')
+            expect(frame.get_by_text('Демонстрация запускается на экспортированном сайте.')).to_be_visible()
+            expect(frame.get_by_role('link', name='Открыть у источника')).to_have_attribute('href', source)
+            expect(frame.locator('.demo iframe')).to_have_count(0)
+            self.assertEqual(editor_requests, [])
+
+            page.locator('#blocks').get_by_role('button', name='SVG-значок · Status').click()
+            page.get_by_label('Символ значка').select_option('shield')
+            page.get_by_label('Размер значка, px').fill('64')
+            page.get_by_label('Цвет значка', exact=True).fill('#739acc')
+            page.get_by_label('Описание значка для чтения').fill('Verified symbol')
+            expect(frame.get_by_role('img', name='Verified symbol')).to_have_attribute('width', '64')
+            expect(frame.get_by_role('img', name='Verified symbol')).to_have_attribute('stroke', '#739acc')
+            expect(page.locator('#status')).to_have_text('✓ Сохранено')
+            page.reload()
+            choose.click()
+            expect(frame.get_by_role('img', name='Verified symbol')).to_be_visible()
+            settings = server.store.get(saved['id'])['blocks']
+            self.assertEqual(settings[0]['demo']['embed'], embed)
+            self.assertEqual(settings[1]['icon']['name'], 'shield')
+
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            package = download.value.path()
+            exported = open_exported_page(browser, package, 390)
+            exported.route(embed, lambda route: route.fulfill(body='<main>Interactive sample</main>', content_type='text/html'))
+            requests = []
+            exported.on('request', lambda request: requests.append(request.url) if request.url.startswith(provider) else None)
+            exported.reload()
+            start = exported.get_by_role('button', name='Запустить демо')
+            expect(start).to_be_visible()
+            expect(exported.locator('iframe')).to_have_count(0)
+            self.assertEqual(requests, [])
+            expect(exported.get_by_text('Source <approved by owner>', exact=True)).to_be_visible()
+            expect(exported.get_by_role('img', name='Verified symbol')).to_have_attribute('width', '64')
+            start.press('Enter')
+            player = exported.locator('.demo iframe')
+            expect(player).to_have_attribute('sandbox', 'allow-scripts')
+            expect(player).to_have_attribute('referrerpolicy', 'no-referrer')
+            expect(exported.frame_locator('.demo iframe').get_by_text('Interactive sample')).to_be_visible()
+            self.assertEqual(requests, [embed])
+            stop = exported.get_by_role('button', name='Закрыть демо')
+            expect(stop).to_have_attribute('aria-expanded', 'true')
+            stop.press('Enter')
+            expect(player).to_have_count(0)
+
+            static = open_exported_page(browser, package, 390, java_script_enabled=False)
+            expect(static.get_by_role('button', name='Запустить демо')).to_have_count(0)
+            expect(static.get_by_role('link', name='Открыть у источника')).to_have_attribute('href', source)
+            browser.close()
+
     def test_theme_and_local_link_states_gradient_and_position_survive_export(self):
         from presets import block, project
 

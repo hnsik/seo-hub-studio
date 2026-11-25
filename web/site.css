@@ -3,6 +3,13 @@
 body{margin:0;background:var(--bg);color:var(--site-text,#faf8ff);font:16px/1.55 var(--site-font,system-ui,sans-serif);overflow-wrap:anywhere}
 .wrap{width:min(1160px,calc(100% - 36px));margin-inline:auto}
 a{color:inherit;text-underline-offset:.24em}
+.demo-start{font:inherit;cursor:pointer;border:0}
+.demo-start[hidden],.demo-stage:empty{display:none}
+.demo-stage{margin-block:12px}
+.demo-stage iframe{display:block;width:100%;aspect-ratio:4/3;border:0;border-radius:10px;background:#101526}
+.demo-source,.demo-credit{margin-block-start:10px}
+.studio-icon{max-width:100%;height:auto;vertical-align:middle}
+@media(min-width:740px){.demo-stage iframe{aspect-ratio:16/9}}
 header{position:relative;background:color-mix(in srgb,var(--bg),black 13%);border-bottom:1px solid #ffffff15}
 header .wrap{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:12px;min-height:61px}
 header strong{font-size:1.25rem}

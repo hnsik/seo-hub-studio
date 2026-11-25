@@ -14,6 +14,8 @@ import webbrowser
 
 from backup import LIMIT, MEDIA_LIMIT, make_backup, media_type, restore_backup, write_asset
 from block_markup import code_fragment
+from demo import clean_demo
+from icons import icon_catalog
 from importer import MAX_BYTES as IMPORT_LIMIT, import_file, import_url
 from pages import change_page
 from block_catalog import FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH, editor_catalog
@@ -251,7 +253,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/library':
                 return self.json(dict(projects=store.list(), templates=[p['name'] for p in catalog],
                                       types=TYPES, variants=editor_catalog(), fixedOrderTypes=sorted(FIXED_ORDER_TYPES),
-                                      maxContainerDepth=MAX_CONTAINER_DEPTH))
+                                      maxContainerDepth=MAX_CONTAINER_DEPTH, icons=icon_catalog()))
             if path == '/code-lab':
                 return self.reply((WEB / 'code-lab.html').read_bytes(), 'text/html; charset=utf-8', code_lab=True)
             if path.startswith('/preview/'):
@@ -612,6 +614,8 @@ class Handler(BaseHTTPRequestHandler):
             if kind not in TYPES:
                 raise ValueError('Тип блока не найден.')
             return self.json(dict(block(kind, TYPES[kind], default_body(kind)), alt=''))
+        if path == '/api/demo-settings':
+            return self.json(clean_demo(data))
         if path == '/api/import-url':
             include_gallery = data.get('include_gallery') is True
             image_assets = directory if data.get('include_image') is True or include_gallery else None

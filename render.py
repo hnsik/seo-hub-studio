@@ -9,6 +9,8 @@ from io import BytesIO
 
 from block_catalog import IMAGE_LIST_TYPES, FIXED_ORDER_TYPES, HERO_TYPES, VARIANTS, shared_container_depth
 from block_markup import html_frame, rich_text, table_rows
+from demo import demo_enabled, demo_markup
+from icons import svg_icon
 from responsive import DEVICES, QUERIES, container_styles, styles, theme_styles, visible
 
 WEB = Path(__file__).resolve().parent / 'web'
@@ -374,6 +376,11 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
         elif kind in {'image', 'video'}:
             if media or body:
                 sections.append(f'{prefix}>{heading}{media}{paragraph}{button}</section>')
+        elif kind == 'demo':
+            settings = demo_markup(b, preview, page['lang'])
+            sections.append(f'{prefix}>{heading}{media}{paragraph}{button}{settings}</section>')
+        elif kind == 'svg_icon':
+            sections.append(f'{prefix}>{heading}{svg_icon(b)}{paragraph}{button}</section>')
         else:
             sections.append(f'{prefix}>{heading}{media}{paragraph}{button}</section>')
     sections.append('</div>' * len(previous_path))
@@ -422,6 +429,8 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
     if responsive_order or sticky_scroll:
         script_path = resource_prefix + 'site-order.js'
         behavior_script = f'<script defer src="{script_path}"></script>'
+    if not preview and any(demo_enabled(block) for block in page['blocks']):
+        behavior_script += f'<script defer src="{resource_prefix}site-demo.js"></script>'
     edit_resources = ''
     if editable:
         edit_resources = ('<link rel="stylesheet" href="/preview-edit.css">'
@@ -503,8 +512,9 @@ def mobile_performance(project, directory, slug=''):
     html, _ = render(project, directory, slug=slug)
     files = {'index.html' if not slug else slug + '.html': (len(html.encode()), 'initial'),
              'site.css': ((WEB / 'site.css').stat().st_size, 'initial')}
-    if any(f'<script defer src="{prefix}site-order.js">' in html for prefix in ('', '/')):
-        files['site-order.js'] = ((WEB / 'site-order.js').stat().st_size, 'initial')
+    for script in ('site-order.js', 'site-demo.js'):
+        if any(f'<script defer src="{prefix}{script}">' in html for prefix in ('', '/')):
+            files[script] = ((WEB / script).stat().st_size, 'initial')
     selected = {}
     usages = {}
     first_hero = next((block for block in page['blocks'] if block['kind'] in HERO_TYPES), None)
@@ -559,6 +569,8 @@ def site_files(project, directory):
         if uses_responsive_order(page) or any(
                 block['kind'] == 'mobile_cta' and mobile_cta_scroll(block) for block in page['blocks']):
             files['site-order.js'] = WEB / 'site-order.js'
+        if any(demo_enabled(block) for block in page['blocks']):
+            files['site-demo.js'] = WEB / 'site-demo.js'
         files[filename] = html.encode()
         for path in sorted(assets):
             files['assets/' + path.name] = path
