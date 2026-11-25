@@ -106,3 +106,23 @@ class ResponsiveTests(unittest.TestCase):
             self.project['blocks'][1].pop('layout')
             result = dict(mobile_audit(clean(self.project), assets))
             self.assertFalse(result['Общий вес медиа страницы до 2 МБ'])
+
+
+    def test_sticky_appearance_and_navigation_are_scoped(self):
+        from presets import block
+
+        header = self.project['blocks'][0]
+        header['layout'] = {'tablet': {'placement': 'center'}}
+        cta = block('mobile_cta', button='Mobile CTA', url='https://example.org/')
+        cta['layout'] = {'mobile': {'placement': 'right', 'button_height': 68,
+                                    'bar_padding': 16, 'bar_opacity': 90, 'button_color': '#aa0033'}}
+        self.project['blocks'].append(cta)
+        markup, _ = render(clean(self.project), self.assets)
+        self.assertIn('justify-content:end', markup)
+        self.assertIn('justify-content:center', markup)
+        self.assertIn('--mobile-cta-extra:40px', markup)
+        self.assertIn('--mobile-cta-opacity:90%', markup)
+        self.assertIn('--accent:#aa0033', markup)
+        cta['layout']['mobile']['button_color'] = 'red;background:blue'
+        with self.assertRaises(ValueError):
+            clean(self.project)

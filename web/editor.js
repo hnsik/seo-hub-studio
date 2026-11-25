@@ -217,12 +217,15 @@ function responsiveFields(box, page) {
   hidden.checked = layout.hidden ?? false;
   const kind = catalog.variants[block.kind]?.renderer ?? block.kind;
   const media = catalog.variants[block.kind]?.media ?? ({hero: 'image', image: 'image', text: 'image', video: 'video'}[kind]);
+  const sticky = kind === 'mobile_cta' && responsiveDevice === 'mobile';
   const numbers = [
     ['padding', 'Вертикальный отступ, px', 0, 128, kind !== 'mobile_cta'],
     ['text_size', 'Размер текста, px', 14, 40, true],
     ['heading_size', 'Размер заголовков, px', 18, 96, true],
     ['button_height', 'Минимальная высота кнопок, px', 44, 80, true],
     ['columns', 'Количество колонок', 1, 4, ['features', 'article_grid', 'gallery'].includes(kind) && block.kind !== 'carousel'],
+    ['bar_padding', 'Отступы закреплённой панели, px', 4, 20, sticky],
+    ['bar_opacity', 'Непрозрачность закреплённой панели, %', 85, 100, sticky],
     ['video_width', 'Ширина видео, %', 25, 100, media === 'video' || block.image?.endsWith('.mp4')],
   ];
   function wrap(text, control) {
@@ -261,6 +264,19 @@ function responsiveFields(box, page) {
     box.append(wrap(label, input));
   }
   box.append(wrap('Выключить анимацию блока', calm));
+  if (sticky || ['header', 'navigation', 'contents', 'language_selector'].includes(kind)) {
+    box.append(selection('placement', sticky ? 'Расположение закреплённой кнопки' : 'Расположение навигации',
+      {left: 'В начале', center: 'По центру', right: 'В конце'}));
+  }
+  if (sticky) {
+    const color = element('input');
+    color.type = 'color';
+    color.value = layout.button_color || state.project.accent;
+    color.oninput = () => update('button_color', color.value);
+    const reset = element('button', 'Цвет кнопки по теме');
+    reset.onclick = () => { update('button_color', ''); fields(); };
+    box.append(wrap('Цвет закреплённой кнопки', color), reset);
+  }
   if (media === 'image' && !block.image?.endsWith('.mp4')) {
     const device = responsiveDevice;
     const project = state.project;

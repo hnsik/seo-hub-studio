@@ -1,4 +1,5 @@
 """Validated per-breakpoint block settings shared by preview, export and audits."""
+import re
 DEVICES = ('mobile', 'tablet', 'desktop')
 QUERIES = {
     'mobile': '(max-width: 599px)',
@@ -6,6 +7,7 @@ QUERIES = {
     'desktop': '(min-width: 1024px)',
 }
 ALIGNMENTS = ('left', 'center', 'right')
+PLACEMENTS = {'left': 'start', 'center': 'center', 'right': 'end'}
 CROPS = ('center', 'top', 'bottom', 'left', 'right')
 NUMERIC = {
     'padding': (0, 128),
@@ -14,6 +16,8 @@ NUMERIC = {
     'button_height': (44, 80),
     'columns': (1, 4),
     'video_width': (25, 100),
+    'bar_padding': (4, 20),
+    'bar_opacity': (85, 100),
 }
 
 
@@ -24,7 +28,7 @@ def clean_layout(raw):
         raise ValueError('Некорректные настройки адаптивности.')
     result = {}
     for device, entry in raw.items():
-        if not isinstance(entry, dict) or set(entry) - {*NUMERIC, 'hidden', 'align', 'image', 'crop', 'calm'}:
+        if not isinstance(entry, dict) or set(entry) - {*NUMERIC, 'hidden', 'align', 'image', 'crop', 'calm', 'placement', 'button_color'}:
             raise ValueError('Некорректный параметр адаптивности.')
         settings = {}
         for key, (minimum, maximum) in NUMERIC.items():
@@ -40,12 +44,17 @@ def clean_layout(raw):
                 raise ValueError('Некорректный переключатель адаптивности.')
             if value:
                 settings[key] = True
-        for key, choices in (('align', ALIGNMENTS), ('crop', CROPS)):
+        for key, choices in (('align', ALIGNMENTS), ('crop', CROPS), ('placement', ALIGNMENTS)):
             value = entry.get(key, '')
             if value not in ('', *choices):
                 raise ValueError('Некорректное выравнивание или кадрирование.')
             if value:
                 settings[key] = value
+        color = entry.get('button_color', '')
+        if not isinstance(color, str) or color and not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
+            raise ValueError('Укажите цвет кнопки в формате #RRGGBB.')
+        if color:
+            settings['button_color'] = color
         image = entry.get('image', '')
         if not isinstance(image, str) or len(image) > 80:
             raise ValueError('Некорректное имя адаптивного изображения.')
@@ -82,9 +91,26 @@ def styles(blocks):
                 rules.append(f'{selector} :is(h1,h2,h3){{font-size:{settings["heading_size"]}px}}')
             if 'button_height' in settings:
                 rules.append(f'{selector} .cta{{min-height:{settings["button_height"]}px}}')
-                if device == 'mobile' and block['kind'] == 'mobile_cta' and visible(block, device):
-                    rules.append(f'.site.has-mobile-cta:has({selector})'
-                                 f'{{--mobile-cta-extra:{settings["button_height"] - 44}px}}')
+
+            mobile_cta = device == 'mobile' and block['kind'] == 'mobile_cta'
+            if 'placement' in settings:
+                placement = PLACEMENTS[settings['placement']]
+                if mobile_cta:
+                    rules.append(f'{selector}{{justify-content:{placement}}}')
+                else:
+                    rules.append(f'{selector} :is(nav,nav ul,nav ol){{justify-content:{placement}}}')
+                    rules.append(f'{selector} nav :is(ul,ol){{width:100%}}')
+                    rules.append(f'header{selector} nav:first-of-type{{flex:1 1 auto}}')
+            if mobile_cta:
+                extra = settings.get('button_height', 44) - 44 + max(0, 2 * (settings.get('bar_padding', 8) - 8))
+                rules.append(f'.site.has-mobile-cta:has({selector}){{--mobile-cta-extra:{extra}px}}')
+                if 'bar_padding' in settings:
+                    rules.append(f'{selector}{{--mobile-cta-padding:{settings["bar_padding"]}px}}')
+                if 'bar_opacity' in settings:
+                    rules.append(f'{selector}{{--mobile-cta-opacity:{settings["bar_opacity"]}%}}')
+                if 'button_color' in settings:
+                    rules.append(f'{selector} .cta{{--accent:{settings["button_color"]};'
+                                 'background:color-mix(in srgb,var(--accent),#151025 60%)}')
             if 'columns' in settings:
                 rules.append(f'{selector} .cards,{selector}.gallery:not(.carousel) .image-strip'
                              f'{{grid-template-columns:repeat({settings["columns"]},minmax(0,1fr))}}')
