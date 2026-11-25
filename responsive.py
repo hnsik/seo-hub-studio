@@ -123,12 +123,12 @@ def styles(blocks):
             if 'columns' in settings:
                 rules.append(f'{selector} .cards,{selector}.gallery:not(.carousel,.image_comparison) .image-strip'
                              f'{{grid-template-columns:repeat({settings["columns"]},minmax(0,1fr))}}')
-            if 'video_width' in settings:
+            if 'video_width' in settings and block['kind'] != 'background_video':
                 rules.append(f'{selector} video{{width:{settings["video_width"]}%}}')
             if 'crop' in settings:
                 rules.append(f'{selector} img{{object-position:{settings["crop"]}}}')
             if settings.get('calm'):
-                rules.append(f'.motion {selector} img,.motion {selector} .cta'
+                rules.append(f'.motion {selector} img,.motion {selector} .cta,.motion {selector}::before'
                              '{animation:none;transition:none}')
         if rules:
             output.append(f'@media {query}{{{"".join(rules)}}}')

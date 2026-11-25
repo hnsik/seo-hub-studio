@@ -229,7 +229,7 @@ function responsiveFields(box, page) {
     ['bar_opacity', 'Непрозрачность закреплённой панели, %', 85, 100, sticky],
     ['bar_max_width', 'Показывать кнопку до ширины, px', 320, 599, sticky],
     ['bar_scroll', 'Показывать после прокрутки, px', 0, 4000, sticky],
-    ['video_width', 'Ширина видео, %', 25, 100, media === 'video' || block.image?.endsWith('.mp4')],
+    ['video_width', 'Ширина видео, %', 25, 100, kind !== 'background_video' && (media === 'video' || block.image?.endsWith('.mp4'))],
   ];
   function wrap(text, control) {
     const label = element('label', text);
@@ -697,7 +697,7 @@ function fields() {
       box.append(field('Альтернативный текст', block, 'alt', { limit: 240 }));
     }
   }
-  if (['header', 'hero', 'text', 'image', 'video', 'links', 'notice', 'footer', 'quote', 'contact', 'mobile_cta', 'button', 'demo', 'card', 'rich_text'].includes(kind)) {
+  if (['header', 'hero', 'text', 'image', 'video', 'links', 'notice', 'footer', 'quote', 'contact', 'mobile_cta', 'button', 'demo', 'card', 'rich_text', 'background_video', 'animated_background', 'particle_layer'].includes(kind)) {
     box.append(field('Текст кнопки', block, 'button', { limit: 100 }),
       field('Ссылка кнопки', block, 'url', { placeholder: 'https://… или guide.html', limit: 2000 }));
   }

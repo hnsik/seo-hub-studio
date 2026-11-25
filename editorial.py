@@ -8,7 +8,7 @@ from keywords import tokens
 from render import ASSET, pairs
 from storage import Conflict, clean
 
-BODY_FIELDS = {'hero', 'text', 'features', 'facts', 'faq', 'steps', 'notice', 'image', 'video', 'footer', 'rich_text', 'card', 'pros_cons', 'tabs'}
+BODY_FIELDS = {'background_video', 'animated_background', 'particle_layer', 'hero', 'text', 'features', 'facts', 'faq', 'steps', 'notice', 'image', 'video', 'footer', 'rich_text', 'card', 'pros_cons', 'tabs'}
 
 def text_kind(kind):
     return VARIANTS[kind].renderer if kind in VARIANTS else kind

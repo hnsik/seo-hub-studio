@@ -151,11 +151,14 @@ def render(project, directory, preview=False, slug=''):
         if kind != 'gallery':
             sources = {device: asset_path(name, directory) for device, name in adaptive_images(b).items() if name}
             fallback = path or next((item for item in reversed(sources.values()) if item), None)
-            if fallback:
+            if fallback and (kind != 'background_video' or fallback.suffix == '.mp4'):
                 assets.add(fallback)
                 source = base_path + fallback.name
                 if fallback.suffix == '.mp4':
-                    media = f'<video controls preload="none" src="{source}"></video>'
+                    if kind == 'background_video':
+                        media = f'<video controls muted playsinline preload="none" src="{source}"></video>'
+                    else:
+                        media = f'<video controls preload="none" src="{source}"></video>'
                 else:
                     loading = 'eager' if kind == 'hero' and not top_anchor else 'lazy'
                     media = f'<img src="{source}" alt="{escape(b["alt"] or b["title"])}" loading="{loading}">'
@@ -201,6 +204,10 @@ def render(project, directory, preview=False, slug=''):
             hero_id = '' if top_anchor else ' id="top"'
             top_anchor = True
             sections.append(f'<section class="hero{variant_class}"{hero_id}{block_attr}>{media}<div class="wrap"><h1>{title}</h1>{paragraph}{button}</div></section>')
+        elif kind == 'background_video':
+            video_class = ' class="background-video-stage"' if media else ''
+            sections.append(f'{prefix}><div{video_class}>{media}'
+                            f'<div class="background-copy">{heading}{paragraph}{button}</div></div></section>')
         elif kind == 'features':
             cards = ''.join(f'<article><span aria-hidden="true">◇</span><h3>{a}</h3><p>{v}</p></article>' for a,v in terms)
             sections.append(f'{prefix}>{heading}<div class="cards">{cards}</div></section>')

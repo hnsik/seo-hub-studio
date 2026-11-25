@@ -80,6 +80,28 @@ class BlockCatalogTests(unittest.TestCase):
                 self.assertIn('<figcaption>After</figcaption>', html)
                 self.assertNotIn('Extra', html)
 
+    def test_background_components_preserve_content_and_package_local_video(self):
+        with TemporaryDirectory() as folder:
+            store = Store(folder)
+            name = 'a' * 64 + '.mp4'
+            (store.assets / name).write_bytes(b'fixture')
+            video = block('background_video', 'Video', 'Caption', image=name)
+            animation = block('animated_background', 'Gradient', 'Text')
+            animation['layout'] = {'mobile': {'calm': True}}
+            particles = block('particle_layer', 'Particles', '<caption>')
+            site = store.create(project('Backgrounds', 'Description', '#000000', '#ffffff',
+                                        [video, animation, particles]))
+            saved = store.get(site['id'])
+            self.assertEqual(saved['blocks'], [video, animation, particles])
+            with ZipFile(BytesIO(export(saved, store.assets))) as archive:
+                html = archive.read('index.html').decode()
+                self.assertIn('assets/' + name, archive.namelist())
+                self.assertIn('prefers-reduced-motion:no-preference', archive.read('site.css').decode())
+            self.assertIn(f'<video controls muted playsinline preload="none" src="assets/{name}">', html)
+            self.assertIn('class="background-copy"><h2>Video</h2><p>Caption</p>', html)
+            self.assertIn(f'.motion [data-block="{animation["id"]}"]::before', html)
+            self.assertIn('<h2>Particles</h2><p>&lt;caption&gt;</p>', html)
+
     def test_page_copy_retargets_authored_section_links(self):
         with TemporaryDirectory() as folder:
             store = Store(folder)
