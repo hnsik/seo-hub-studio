@@ -215,36 +215,79 @@ function responsiveFields(box, page) {
   const hidden = element('input');
   hidden.type = 'checkbox';
   hidden.checked = layout.hidden ?? false;
-  const padding = element('input');
-  padding.type = 'number';
-  padding.min = 0;
-  padding.max = 128;
-  padding.placeholder = 'По теме';
-  padding.value = layout.padding ?? '';
-  const align = element('select');
-  Object.entries({ '': 'По теме', left: 'Слева', center: 'По центру', right: 'Справа' })
-    .forEach(([key, caption]) => align.add(new Option(caption, key)));
-  align.value = layout.align ?? '';
+  const kind = catalog.variants[block.kind]?.renderer ?? block.kind;
+  const media = catalog.variants[block.kind]?.media ?? ({hero: 'image', image: 'image', text: 'image', video: 'video'}[kind]);
+  const numbers = [
+    ['padding', 'Вертикальный отступ, px', 0, 128, kind !== 'mobile_cta'],
+    ['text_size', 'Размер текста, px', 14, 40, true],
+    ['heading_size', 'Размер заголовков, px', 18, 96, true],
+    ['button_height', 'Минимальная высота кнопок, px', 44, 80, true],
+    ['columns', 'Количество колонок', 1, 4, ['features', 'article_grid', 'gallery'].includes(kind) && block.kind !== 'carousel'],
+    ['video_width', 'Ширина видео, %', 25, 100, media === 'video' || block.image?.endsWith('.mp4')],
+  ];
   function wrap(text, control) {
     const label = element('label', text);
     label.append(control);
     return label;
   }
-  function update() {
-    if (!padding.validity.valid) {
-      status('Укажите целый отступ от 0 до 128.', true);
-      return;
-    }
+  function update(key, value) {
     block.layout ??= {};
-    block.layout[responsiveDevice] = {
-      hidden: hidden.checked, padding: padding.value === '' ? null : Number(padding.value), align: align.value
-    };
+    block.layout[responsiveDevice] ??= {};
+    block.layout[responsiveDevice][key] = value;
     changed();
   }
-  hidden.onchange = padding.oninput = align.onchange = update;
+  function selection(key, label, options) {
+    const control = element('select');
+    Object.entries({'': 'По теме', ...options}).forEach(([value, text]) => control.add(new Option(text, value)));
+    control.value = layout[key] ?? '';
+    control.onchange = () => update(key, control.value);
+    return wrap(label, control);
+  }
+  hidden.onchange = () => update('hidden', hidden.checked);
+  const calm = element('input');
+  calm.type = 'checkbox';
+  calm.checked = layout.calm ?? false;
+  calm.onchange = () => update('calm', calm.checked);
   box.append(wrap('Устройство', choices), wrap('Скрыть блок', hidden),
-    wrap('Вертикальный отступ, px', padding), wrap('Выравнивание текста', align),
-    element('small', 'Смартфон до 599 px, планшет 600–1023 px, десктоп от 1024 px.'));
+    selection('align', 'Выравнивание текста', {left: 'Слева', center: 'По центру', right: 'Справа'}));
+  for (const [key, label, min, max, supported] of numbers) {
+    if (!supported) continue;
+    const input = element('input');
+    Object.assign(input, {type: 'number', min, max, placeholder: 'По теме', value: layout[key] ?? ''});
+    input.oninput = () => {
+      if (input.validity.valid) update(key, input.value === '' ? null : Number(input.value));
+      else status(`Укажите целое число от ${min} до ${max}.`, true);
+    };
+    box.append(wrap(label, input));
+  }
+  box.append(wrap('Выключить анимацию блока', calm));
+  if (media === 'image' && !block.image?.endsWith('.mp4')) {
+    const device = responsiveDevice;
+    const project = state.project;
+    const input = element('input');
+    input.type = 'file';
+    input.accept = 'image/png,image/jpeg,image/webp';
+    input.onchange = action(async () => {
+      if (!input.files.length) return;
+      const result = await api('media', input.files[0], true);
+      if (project !== state.project || !page.blocks.includes(block)) return;
+      if (result.name.endsWith('.mp4')) throw Error('Выберите PNG, JPEG или WebP.');
+      block.layout ??= {};
+      block.layout[device] ??= {};
+      block.layout[device].image = result.name;
+      changed();
+      if (device === responsiveDevice && block.id === state.selected && state.tab === 'responsive') fields();
+    });
+    box.append(wrap('Изображение для устройства', input),
+      selection('crop', 'Фокус кадрирования', {center:'По центру', top:'Сверху', bottom:'Снизу', left:'Слева', right:'Справа'}));
+    if (layout.image) {
+      const remove = element('button', 'Убрать изображение устройства');
+      remove.onclick = () => { update('image', ''); fields(); };
+      box.append(remove);
+    }
+  }
+  box.append(element('small', 'Смартфон до 599 px, планшет 600–1023 px, десктоп от 1024 px.'));
+
 }
 
 function socialSettings(page, project) {
@@ -480,6 +523,9 @@ function fields() {
       if (!input.files.length) return;
       const result = await api('media', input.files[0], true);
       if (state.project !== project || !page.blocks.includes(block)) return;
+      if ((media === 'video') !== result.name.endsWith('.mp4')) {
+        throw Error(media === 'video' ? 'Выберите MP4.' : 'Выберите PNG, JPEG или WebP.');
+      }
       if (media === 'gallery') {
         block.body = [block.body.trimEnd(), result.name + '|'].filter(Boolean).join('\n');
       } else {
@@ -494,7 +540,9 @@ function fields() {
       const clear = element('button', 'Убрать медиа');
       clear.onclick = () => { block.image = ''; fields(); changed(); };
       box.append(clear);
-      if (media !== 'video') box.append(field('Альтернативный текст', block, 'alt', { limit: 240 }));
+    }
+    if (media === 'image' && (block.image || Object.values(block.layout ?? {}).some((item) => item.image))) {
+      box.append(field('Альтернативный текст', block, 'alt', { limit: 240 }));
     }
   }
   if (['header', 'hero', 'text', 'image', 'video', 'links', 'notice', 'footer', 'quote', 'contact', 'mobile_cta', 'button', 'demo', 'card', 'rich_text'].includes(kind)) {
@@ -799,17 +847,25 @@ $('history').onclick = action(async () => {
 $('close').onclick = () => $('dialog').close();
 document.querySelectorAll('[data-tab]').forEach((button) => { button.onclick = () => setTab(button.dataset.tab); });
 const widthPicker = $('viewport');
-[320, 360, 375, 390, 414, 430, 599, 768, 1024, 1366, 1600, 1920]
-  .forEach((width) => widthPicker.add(new Option(width + ' px', width)));
+const deviceHeights = new Map([[360, 800], [375, 812], [390, 844], [414, 896], [430, 932], [768, 1024]]);
+const deviceLabels = {360: 'Android', 375: 'iPhone', 390: 'iPhone', 414: 'iPhone', 430: 'iPhone', 768: 'Планшет'};
+[320, 360, 375, 390, 414, 430, 599, 768, 1024, 1366, 1440, 1600, 1920]
+  .forEach((width) => {
+    const profile = deviceLabels[width];
+    const label = profile ? `${profile} · ${width} × ${deviceHeights.get(width)}` : `${width} px`;
+    widthPicker.add(new Option(label, width));
+  });
+widthPicker.add(new Option('Пользовательская ширина', 'custom'));
+const customViewport = $('custom-viewport');
+widthPicker.title = 'Эмуляция размеров в браузере. Для приёмки проверьте реальные устройства.';
 
 const rotatePreview = $('rotate-preview');
-const deviceHeights = new Map([[390, 844], [768, 1024]]);
 let landscape = false;
 
 function fitViewport() {
   const area = preview.parentElement.clientWidth - 12;
   if (area <= 0) return;
-  const height = deviceHeights.get(targetWidth);
+  const height = customViewport.hidden ? deviceHeights.get(targetWidth) : undefined;
   const width = landscape && height ? height : targetWidth;
   preview.style.width = width + 'px';
   preview.style.height = height ? (landscape ? targetWidth : height) + 'px' : '';
@@ -817,12 +873,13 @@ function fitViewport() {
   preview.style.zoom = Math.min(1, area / width);
 }
 
-function setViewport(width) {
+function setViewport(width, custom = false) {
   targetWidth = width;
   landscape = false;
-  rotatePreview.disabled = !deviceHeights.has(width);
+  rotatePreview.disabled = custom || !deviceHeights.has(width);
   rotatePreview.setAttribute('aria-pressed', 'false');
-  widthPicker.value = String(width);
+  widthPicker.value = custom ? 'custom' : String(width);
+  customViewport.hidden = !custom;
   document.querySelectorAll('[data-size]').forEach((button) => {
     button.setAttribute('aria-pressed', String(Number(button.dataset.size) === width));
   });
@@ -835,7 +892,16 @@ rotatePreview.onclick = () => {
   fitViewport();
 };
 
-widthPicker.onchange = () => setViewport(Number(widthPicker.value));
+widthPicker.onchange = () => {
+  if (widthPicker.value === 'custom') {
+    customViewport.value = targetWidth;
+    setViewport(targetWidth, true);
+    customViewport.focus();
+  } else setViewport(Number(widthPicker.value));
+};
+customViewport.oninput = () => {
+  if (customViewport.validity.valid) setViewport(customViewport.valueAsNumber, true);
+};
 document.querySelectorAll('[data-size]').forEach((button) => {
   button.onclick = () => setViewport(Number(button.dataset.size));
 });

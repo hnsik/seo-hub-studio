@@ -6,6 +6,7 @@ import re
 import sqlite3
 from uuid import uuid4
 
+from block_catalog import ADAPTIVE_IMAGE_TYPES
 from responsive import clean_layout
 from presets import TYPES, presets
 from render import ASSET, HEX, LANG, SLUG
@@ -58,6 +59,11 @@ def clean(data):
                 raise ValueError('Некорректный тип или идентификатор блока.')
             if row['image'] and not ASSET.fullmatch(row['image']):
                 raise ValueError('Некорректное имя медиафайла.')
+            for settings in layout.values():
+                image = settings.get('image')
+                if image and (row['kind'] not in ADAPTIVE_IMAGE_TYPES or row['image'].endswith('.mp4')
+                              or not ASSET.fullmatch(image) or image.endswith('.mp4')):
+                    raise ValueError('Для адаптивного изображения выберите PNG, JPEG или WebP.')
             seen.add(row['id'])
             if layout:
                 row['layout'] = layout

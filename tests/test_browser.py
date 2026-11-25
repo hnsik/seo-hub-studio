@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 import os
 from tempfile import TemporaryDirectory
@@ -46,13 +47,30 @@ class BrowserTests(unittest.TestCase):
             rotate.click()
             self.assertEqual(frame.evaluate('(el) => [el.offsetWidth, el.offsetHeight]'), [390, 844])
             page.get_by_role('button', name='Адаптивность', exact=True).click()
+            page.get_by_label('Размер заголовков, px').fill('32')
+            page.get_by_label('Фокус кадрирования').select_option('top')
+            sample = Path(__file__).resolve().parents[1] / 'web/assets/pickaxe.webp'
+            with page.expect_response(lambda response: response.url.endswith('/api/media')) as upload:
+                page.get_by_label('Изображение для устройства').set_input_files(sample)
+            self.assertTrue(upload.value.ok)
+            filename = sha256(sample.read_bytes()).hexdigest() + '.webp'
+            photo = page.frame_locator('#preview').locator('.hero img')
+            expect(photo).to_have_css('object-position', '50% 0%')
+            expect(photo).to_have_js_property('currentSrc', f'{origin}/assets/{filename}')
+            expect(page.frame_locator('#preview').locator('h1')).to_have_css('font-size', '32px')
             page.get_by_label('Скрыть блок').check()
             expect(page.frame_locator('#preview').locator('h1')).to_be_hidden()
             page.get_by_role('button', name='Десктоп', exact=True).click()
             expect(page.frame_locator('#preview').locator('h1')).to_be_visible()
+            expect(photo).to_have_js_property('currentSrc', f'{origin}/assets/avia.webp')
+            expect(page.frame_locator('#preview').locator('h1')).not_to_have_css('font-size', '32px')
+
             page.get_by_role('button', name='Смартфон', exact=True).click()
             page.get_by_label('Скрыть блок').uncheck()
             expect(page.frame_locator('#preview').locator('h1')).to_be_visible()
+            page.get_by_label('Ширина предпросмотра').select_option('custom')
+            page.get_by_label('Пользовательская ширина, px').fill('333')
+            self.assertEqual(page.locator('#preview').evaluate('(el) => el.offsetWidth'), 333)
             page.get_by_role('button', name='Дизайн', exact=True).click()
             page.get_by_label('Анимация баннера').uncheck()
             expect(page.frame_locator('#preview').locator('body')).not_to_have_class('site motion')
@@ -89,7 +107,7 @@ class BrowserTests(unittest.TestCase):
             expect(page.frame_locator('#preview').locator('html')).to_have_attribute('lang', 'pt-BR')
             expect(page.frame_locator('#preview').locator('.language-links')).to_contain_text('pt-BR')
             page.get_by_role('button', name='Медиатека', exact=True).click()
-            expect(page.locator('.media-card')).to_have_count(3)
+            expect(page.locator('.media-card')).to_have_count(4)
             page.get_by_role('button', name='Закрыть').click()
             projects = page.request.get(origin + '/api/library').json()['projects']
             for name in ('Crash Miner', 'Aviamasters', 'Falling Pickaxe'):

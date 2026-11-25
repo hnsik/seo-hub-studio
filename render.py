@@ -8,7 +8,7 @@ from io import BytesIO
 
 from block_catalog import HERO_TYPES, VARIANTS
 from block_markup import html_frame, rich_text, table_rows
-from responsive import styles, visible
+from responsive import DEVICES, QUERIES, styles, visible
 
 WEB = Path(__file__).resolve().parent / 'web'
 HEX = re.compile(r'#[0-9a-fA-F]{6}\Z')
@@ -67,12 +67,20 @@ def all_blocks(project):
     for page in project.get('pages', []):
         yield from page['blocks']
 
+def adaptive_images(block):
+    return {device: block.get('layout', {}).get(device, {}).get('image', '') for device in DEVICES}
+
+
 def block_images(block):
     if block['kind'] in {'gallery', 'carousel'}:
         yield from ((name.strip(), alt.strip()) for name, alt in pairs(block['body'])
                     if ASSET.fullmatch(name.strip()) and not name.strip().endswith('.mp4'))
-    elif block['image']:
-        yield block['image'], block['alt']
+    else:
+        if block['image']:
+            yield block['image'], block['alt']
+        for name in adaptive_images(block).values():
+            if name:
+                yield name, block['alt']
 
 
 def media_names(project):
@@ -122,14 +130,25 @@ def render(project, directory, preview=False, slug=''):
         title, body = escape(b['title']), escape(b['body'])
         path = asset_path(b['image'], directory)
         media = ''
-        if path and kind != 'gallery':
-            assets.add(path)
-            source = ('/assets/' if preview else 'assets/') + path.name
-            if path.suffix == '.mp4':
-                media = f'<video controls preload="none" src="{source}"></video>'
-            else:
-                loading = 'eager' if kind == 'hero' and not top_anchor else 'lazy'
-                media = f'<img src="{source}" alt="{escape(b["alt"] or b["title"])}" loading="{loading}">'
+        base_path = '/assets/' if preview else 'assets/'
+        if kind != 'gallery':
+            sources = {device: asset_path(name, directory) for device, name in adaptive_images(b).items() if name}
+            fallback = path or next((item for item in reversed(sources.values()) if item), None)
+            if fallback:
+                assets.add(fallback)
+                source = base_path + fallback.name
+                if fallback.suffix == '.mp4':
+                    media = f'<video controls preload="none" src="{source}"></video>'
+                else:
+                    loading = 'eager' if kind == 'hero' and not top_anchor else 'lazy'
+                    media = f'<img src="{source}" alt="{escape(b["alt"] or b["title"])}" loading="{loading}">'
+                    variants = []
+                    for device, alternate in sources.items():
+                        if alternate:
+                            assets.add(alternate)
+                            variants.append(f'<source media="{QUERIES[device]}" srcset="{base_path + alternate.name}">')
+                    if variants:
+                        media = '<picture class="adaptive-picture">' + ''.join(variants) + media + '</picture>'
         href = page_link(b['url'])
         button = f'<a class="cta" href="{escape(href)}">{escape(b["button"])}</a>' if href and b['button'] else ''
         block_attr = f' data-block="{b["id"]}"'
@@ -354,9 +373,17 @@ def mobile_audit(project, directory, slug=''):
     page = page_data(project, slug)
     blocks = [block for block in page['blocks'] if visible(block, 'mobile')]
     heroes = [block for block in blocks if block['kind'] in HERO_TYPES]
-    images = [(name, alt) for block in blocks for name, alt in block_images(block)]
-    media = {path for block in page['blocks'] for name, _ in block_images(block)
-             if (path := asset_path(name, directory))}
+    images = []
+    for block in blocks:
+        if block['kind'] in {'gallery', 'carousel'}:
+            images.extend(block_images(block))
+            continue
+        alternatives = adaptive_images(block)
+        name = alternatives['mobile'] or block['image'] or next(
+            (name for name in reversed(alternatives.values()) if name), '')
+        if name:
+            images.append((name, block['alt']))
+    media = {path for name, _ in images if (path := asset_path(name, directory))}
     missing = any(not asset_path(name, directory) for name, _ in images)
     report = [
         ('Один видимый непустой H1 на смартфоне', len(heroes) == 1 and bool(heroes[0]['title'].strip())),

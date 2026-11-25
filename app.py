@@ -56,8 +56,12 @@ class Handler(BaseHTTPRequestHandler):
                          "default-src 'self'; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         if download:
             self.send_header('Content-Disposition', f'attachment; filename="{download}"')
-        self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.end_headers()
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            # Switching preview sizes can cancel an in-flight image request.
+            self.close_connection = True
 
     def json(self, data, status=200):
         self.reply(json.dumps(data, ensure_ascii=False).encode(), 'application/json', status)

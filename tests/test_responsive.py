@@ -50,3 +50,59 @@ class ResponsiveTests(unittest.TestCase):
         self.assertNotIn('>Unsafe</a>', markup)
         self.assertNotIn('>Hidden</a>', markup)
         self.assertNotIn('>Second link</a>', markup)
+
+    def test_adaptive_media_is_exported_and_restored(self):
+        from hashlib import sha256
+        from io import BytesIO
+        from tempfile import TemporaryDirectory
+        from zipfile import ZipFile
+
+        from backup import make_backup, restore_backup
+        from render import export
+        from storage import Store
+
+        content = (self.assets / 'pickaxe.webp').read_bytes()
+        name = sha256(content).hexdigest() + '.webp'
+        hero = self.project['blocks'][1]
+        hero['layout'] = {
+            'mobile': {'image': name, 'crop': 'top', 'heading_size': 32, 'calm': True},
+            'tablet': {'image': 'avia.webp', 'heading_size': 48},
+        }
+        with TemporaryDirectory() as source, TemporaryDirectory() as destination:
+            store = Store(source)
+            (store.assets / name).write_bytes(content)
+            project = store.create(self.project)
+            with ZipFile(BytesIO(export(project, store.assets))) as archive:
+                html = archive.read('index.html').decode()
+                self.assertEqual(archive.read(f'assets/{name}'), content)
+            self.assertIn(f'<source media="(max-width: 599px)" srcset="assets/{name}">', html)
+            self.assertIn('font-size:32px', html)
+            self.assertIn('object-position:top', html)
+            self.assertIn('animation:none;transition:none', html)
+            target = Store(destination)
+            restored = restore_backup(make_backup(project, store.assets), target)
+            self.assertEqual(restored['blocks'][1]['layout'], hero['layout'])
+            self.assertEqual((target.assets / name).read_bytes(), content)
+
+    def test_adaptive_image_rejects_non_image_and_invalid_targets(self):
+        for index, value in ((0, 'avia.webp'), (1, '../avia.webp'), (1, 'a' * 64 + '.mp4')):
+            with self.subTest(index=index, value=value):
+                project = presets()[0]
+                project['blocks'][index]['layout'] = {'mobile': {'image': value}}
+                with self.assertRaises(ValueError):
+                    clean(project)
+
+
+    def test_mobile_budget_uses_mobile_source_instead_of_desktop_image(self):
+        from tempfile import TemporaryDirectory
+
+        heavy = 'a' * 64 + '.webp'
+        self.project['blocks'][1].update(image=heavy, layout={'mobile': {'image': 'pickaxe.webp'}})
+        with TemporaryDirectory() as folder:
+            assets = Path(folder)
+            (assets / heavy).write_bytes(b'x' * 2_100_000)
+            result = dict(mobile_audit(clean(self.project), assets))
+            self.assertTrue(result['Общий вес медиа страницы до 2 МБ'])
+            self.project['blocks'][1].pop('layout')
+            result = dict(mobile_audit(clean(self.project), assets))
+            self.assertFalse(result['Общий вес медиа страницы до 2 МБ'])

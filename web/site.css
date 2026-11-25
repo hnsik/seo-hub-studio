@@ -52,7 +52,7 @@ hr{border:0;border-top:1px solid #ffffff18}
 .contact address{font-style:normal}
 .mobile_cta{display:none}
 @media(max-width:599px){
-  .site.has-mobile-cta{padding-block-end:calc(76px + env(safe-area-inset-bottom,0px))}
+  .site.has-mobile-cta{padding-block-end:calc(76px + var(--mobile-cta-extra,0px) + env(safe-area-inset-bottom,0px))}
   .mobile_cta{display:flex;position:fixed;z-index:10;inset-inline:0;bottom:0;justify-content:center;
     padding:8px max(12px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px));
     background:var(--bg)}
@@ -101,3 +101,6 @@ section.spacer{padding-block:24px}
 .table-scroll{overflow-x:auto}
 .table-scroll table{min-width:24rem}
 .demo video{display:block;width:min(100%,56rem);margin-block-end:1rem}
+
+.adaptive-picture{display:contents}
+summary{min-height:44px}

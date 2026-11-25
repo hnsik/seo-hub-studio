@@ -52,6 +52,8 @@ VARIANTS = {
     'developer_info': Variant('Информация о разработчике', 'card'),
 }
 
+ADAPTIVE_IMAGE_TYPES = {'hero', 'image', 'text', *(key for key, value in VARIANTS.items() if value.media == 'image')}
+
 HERO_TYPES = {'hero', *(key for key, value in VARIANTS.items() if value.renderer == 'hero')}
 LINK_LIST_TYPES = {'links', *(key for key, value in VARIANTS.items()
                               if value.renderer in {'links', 'navigation', 'article_grid'})}
