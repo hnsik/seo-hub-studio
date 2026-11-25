@@ -13,7 +13,7 @@
 - [ ] 8 — Domain Finder — Не начато
 - [ ] 9 — Expired Domain Analyzer — Не начато
 - [ ] 10 — Site Builder — Частично — конструктор с отдельными страницами
-- [ ] 11 — Template Studio — Частично — 11 стартовых пресетов
+- [ ] 11 — Template Studio — Частично — 11 стартовых пресетов и локальные шаблоны проектов
 - [ ] 12 — AI Content Studio — Частично — редактор черновиков OpenAI, Gemini и Anthropic
 - [ ] 13 — AI Image Studio — Не начато
 - [ ] 14 — Localization Studio — Частично — языковые версии, переключатель, hreflang, x-default и RTL
@@ -63,7 +63,7 @@
 - [ ] 60 — Action History — Не начато
 - [ ] 62 — GitHub Sync — Не начато
 - [ ] 63 — Auto Update — Не начато
-- [ ] 64 — Preset Manager — Частично — выбор и дублирование шаблонов
+- [ ] 64 — Preset Manager — Частично — выбор, сохранение и создание проекта из пользовательского шаблона
 - [ ] 65 — Connection Diagnostics — Не начато
 - [ ] 66 — Auto Responsive — Частично — общие адаптивные стили
 - [ ] 67 — Mobile First — Частично — мобильный CSS по умолчанию

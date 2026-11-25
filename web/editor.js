@@ -476,6 +476,60 @@ async function create(endpoint, payload) {
 
 $('search').oninput = displayProjects;
 $('new').onclick = action(() => create('new', { index: Number($('templates').value) }));
+$('user-templates').onclick = action(async () => {
+  await save();
+  const project = state.project;
+  const name = element('input');
+  name.maxLength = 120;
+  name.value = (project?.name || '').slice(0, 120);
+  const projectName = element('input');
+  projectName.maxLength = 140;
+  const picker = element('select');
+  const storeTemplate = element('button', 'Сохранить текущий проект как шаблон');
+  const createProject = element('button', 'Создать проект', 'primary');
+  const message = element('p');
+  message.setAttribute('role', 'status');
+
+  function label(title, control) {
+    const node = element('label', title);
+    node.append(control);
+    return node;
+  }
+  async function refresh() {
+    const rows = await api('user-templates');
+    picker.replaceChildren(...rows.map(row => new Option(row.name, row.id)));
+    createProject.disabled = !rows.length;
+    if (!rows.length) picker.add(new Option('Шаблонов пока нет', ''));
+    picker.onchange();
+  }
+  picker.onchange = () => {
+    projectName.value = picker.value ? picker.selectedOptions[0].text : '';
+  };
+  storeTemplate.disabled = !project;
+  storeTemplate.onclick = async () => {
+    storeTemplate.disabled = true;
+    try {
+      const template = await api('user-templates/save', { id: project.id, revision: project.revision, name: name.value });
+      await refresh();
+      picker.value = template.id;
+      picker.onchange();
+      message.textContent = 'Шаблон сохранён.';
+    } catch (error) { message.textContent = error.message; }
+    finally { storeTemplate.disabled = false; }
+  };
+  createProject.onclick = async () => {
+    createProject.disabled = true;
+    try {
+      await create('user-templates/create', { template: picker.value, name: projectName.value });
+      $('dialog').close();
+    } catch (error) { message.textContent = error.message; }
+    finally { createProject.disabled = !picker.value; }
+  };
+  dialog('Мои шаблоны', [label('Название шаблона', name), storeTemplate,
+    label('Сохранённый шаблон', picker), label('Название нового проекта', projectName), createProject, message]);
+  await refresh();
+});
+
 $('duplicate').onclick = action(() => create('duplicate', { id: state.project.id }));
 $('save').onclick = action(save);
 $('add').onclick = action(async () => {
