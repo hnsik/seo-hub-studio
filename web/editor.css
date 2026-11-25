@@ -62,6 +62,8 @@ main{min-width:0;padding:16px}
 .background-stack{display:grid;gap:6px}
 .background-stack details{border:1px solid var(--line);border-radius:8px;padding:8px}
 .background-stack summary{cursor:pointer;overflow-wrap:anywhere}
+.logo-form{display:grid;gap:8px}
+.logo-image-preview{max-width:100%;max-height:96px;object-fit:contain;justify-self:start}
 .add{display:grid;gap:6px}
 .canvas{display:flex;justify-content:center;overflow:auto;padding:6px;background:#090e17;min-height:620px}
 iframe{width:100%;min-width:0;height:100%;min-height:600px;border:1px solid #8b61ef;border-radius:6px;background:#11182b}

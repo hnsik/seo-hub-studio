@@ -11,6 +11,7 @@ from block_catalog import ADAPTIVE_IMAGE_TYPES, FIXED_ORDER_TYPES, MAX_CONTAINER
 from backgrounds import supports_background
 from demo import clean_demo
 from icons import clean_icon
+from logos import clean_logo
 from responsive import clean_container_layouts, clean_layout, clean_theme_style
 from presets import TYPES, presets
 from render import ASSET, HEX, LANG, SLUG
@@ -35,6 +36,12 @@ def clean(data):
     theme = clean_theme_style(data.get('theme_style', {}))
     if theme:
         result['theme_style'] = theme
+    logo = clean_logo(data.get('logo', {}))
+    if logo:
+        asset = logo.get('asset', '')
+        if asset and (not ASSET.fullmatch(asset) or asset.endswith('.mp4')):
+            raise ValueError('Для логотипа выберите локальное изображение PNG, JPEG или WebP.')
+        result['logo'] = logo
     organization = data.get('organization', {})
     if not isinstance(organization, dict):
         raise ValueError('Некорректные параметры каталога.')

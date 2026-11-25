@@ -13,6 +13,9 @@ a{color:inherit;text-underline-offset:.24em}
 header{position:relative;background:color-mix(in srgb,var(--bg),black 13%);border-bottom:1px solid #ffffff15}
 header .wrap{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:12px;min-height:61px}
 header strong{font-size:1.25rem}
+.site-logo{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;flex-wrap:wrap}
+.site-logo img{width:auto;height:var(--logo-height);max-width:min(42vw,240px);object-fit:contain}
+.site-logo strong{font-size:clamp(1rem,calc(var(--logo-height) * .55),2.5rem)}
 nav{display:flex;flex-wrap:wrap;gap:14px;font-size:.86rem}
 nav a{padding:12px 0}
 section.wrap{padding-block:23px}
@@ -58,6 +61,9 @@ hr{border:0;border-top:1px solid #ffffff18}
 @keyframes studio-gradient{0%,100%{background-position:0 50%}50%{background-position:100% 50%}}
 .studio-background{display:none;position:absolute;inset:0;z-index:-1;overflow:hidden;border-radius:inherit;pointer-events:none}
 .studio-bg-layer{display:none;position:absolute;inset:0}
+.studio-background .studio-bg-layer>.studio-bg-video{display:block;position:static;width:100%;height:100%;
+  min-height:0;max-height:none;visibility:hidden;object-fit:cover}
+.studio-background .studio-bg-layer>.studio-bg-video[data-bg-playing]{visibility:visible}
 @keyframes studio-bg-drift{0%,100%{translate:0 0}50%{translate:0 calc(-1 * var(--studio-bg-depth))}}
 .language-links{padding-inline:6px}
 .language-links a[aria-current=page]{font-weight:700;text-decoration:none}

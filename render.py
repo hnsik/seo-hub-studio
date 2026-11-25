@@ -9,10 +9,11 @@ from io import BytesIO
 
 from block_catalog import IMAGE_LIST_TYPES, FIXED_ORDER_TYPES, HERO_TYPES, VARIANTS, shared_container_depth
 from animations import watches_viewport
-from backgrounds import background_assets, background_parallax, layer_css
+from backgrounds import background_assets, background_motion, layer_css
 from block_markup import html_frame, rich_text, table_rows
 from demo import demo_enabled, demo_markup
 from icons import svg_icon
+from logos import HEADER_TYPES, logo_markup
 from responsive import DEVICES, QUERIES, container_styles, styles, theme_styles, visible
 
 WEB = Path(__file__).resolve().parent / 'web'
@@ -117,7 +118,15 @@ def media_names(project):
     names.update(page['social_image'] for page in [project, *project.get('pages', [])] if page.get('social_image'))
     if project.get('favicon'):
         names.add(project['favicon'])
+    if project.get('logo', {}).get('asset'):
+        names.add(project['logo']['asset'])
     return names
+
+
+def page_logo_asset(project, page, device=None):
+    if any(block['kind'] in HEADER_TYPES and (device is None or visible(block, device)) for block in page['blocks']):
+        return project.get('logo', {}).get('asset', '')
+    return ''
 
 
 def block_media_names(block):
@@ -126,7 +135,7 @@ def block_media_names(block):
 
 
 def needs_motion_script(block):
-    return watches_viewport(block) or background_parallax(block)
+    return watches_viewport(block) or background_motion(block)
 
 
 def render_background(block, asset_prefix, directory, assets, motion):
@@ -157,8 +166,13 @@ def render_background(block, asset_prefix, directory, assets, motion):
                     movement = (f'--studio-bg-depth:{depth}px;animation:studio-bg-drift {layer["duration"]}ms '
                                 'ease-in-out infinite;')
                 moving.append(f'{selector}{{inset:-{depth}px;{movement}}}')
+            video = ''
+            if active and layer['kind'] == 'video' and url:
+                video = (f'<video class="studio-bg-video" data-bg-video="{url}" loop muted playsinline '
+                         'preload="none"></video>')
+                css.append(f'{selector}>.studio-bg-video{{object-fit:{layer["fit"]};object-position:{layer["position"]}}}')
             layers.append(f'<span class="studio-bg-layer" data-bg-device="{device}" data-bg-layer="{index}"'
-                          f'{attribute}></span>')
+                          f'{attribute}>{video}</span>')
         if moving:
             css.append(f'@media (prefers-reduced-motion:no-preference){{{"".join(moving)}}}')
         rules.append(f'@media {query}{{{"".join(css)}}}')
@@ -198,6 +212,12 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
         page_links[name] = '?page=' + item['slug'] + version_query if preview else file_prefix + name
 
     assets = set()
+    branding = project.get('logo', {})
+    logo_url = ''
+    if logo_file := asset_path(page_logo_asset(project, page), directory):
+        assets.add(logo_file)
+        logo_url = asset_prefix + logo_file.name
+    logo = logo_markup(branding, logo_url, project['name'])
     sections = []
     anchor = False
     top_anchor = False
@@ -295,7 +315,8 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
                 entries = [('index.html', 'Главная')] + [(item['slug'] + '.html', item['name']) for item in extra if not item.get('translation_of')]
                 nav = ''.join(f'<a href="{escape(page_links[ref])}">{escape(name)}</a>' for ref, name in entries)
             header_class = f' class="{b["kind"]}"' if variant else ''
-            sections.append(f'<header{header_class}{block_attr}><div class="wrap"><strong{title_field}>{title}</strong>'
+            brand = logo or f'<strong{title_field}>{title}</strong>'
+            sections.append(f'<header{header_class}{block_attr}><div class="wrap">{brand}'
                             f'<nav>{nav}</nav>{language_menu()}{button}</div></header>')
         elif kind == 'hero':
             hero_id = '' if top_anchor else ' id="top"'
@@ -526,7 +547,7 @@ def canonical(project):
 
 def audit(project, directory, slug=''):
     page = page_data(project, slug)
-    extra_media = [page.get('social_image'), project.get('favicon')]
+    extra_media = [page.get('social_image'), project.get('favicon'), page_logo_asset(project, page)]
     return [
         ('SEO-заголовок (рекомендуется 1–60 символов)', 0 < len(page['title'].strip()) <= 60),
         ('Описание (рекомендуется 1–160 символов)', 0 < len(page['description'].strip()) <= 160),
@@ -582,6 +603,8 @@ def mobile_performance(project, directory, slug=''):
     first_hero = next((block for block in page['blocks'] if block['kind'] in HERO_TYPES), None)
     if project.get('favicon'):
         selected[project['favicon']] = 'initial'
+    if logo := page_logo_asset(project, page, 'mobile'):
+        selected[logo] = 'initial'
     for block in page['blocks']:
         if not visible(block, 'mobile'):
             continue

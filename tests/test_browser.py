@@ -52,6 +52,115 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_background_video_plays_only_while_visible_and_motion_is_enabled(self):
+        from presets import block, project
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            banner = block('hero', 'Video background')
+            below = [block('text', str(index), 'Continue scrolling') for index in range(14)]
+            server.store.create(project('Video layers', '', '#112233', '#6644aa', [banner, *below]))
+            sample = Path(__file__).with_name('fixtures') / 'background-sample.mp4'
+            filename = sha256(sample.read_bytes()).hexdigest() + '.mp4'
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True, reduced_motion='no-preference')
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Video layers', exact=True).click()
+            expect(page.locator('#name')).to_have_text('Video layers')
+            page.get_by_role('button', name='Фон', exact=True).click()
+            page.get_by_label('Устройство фона').select_option('desktop')
+            page.get_by_role('button', name='Добавить слой').click()
+            page.get_by_label('Тип слоя').select_option('video')
+            page.get_by_label('Видео слоя').set_input_files(sample)
+            preview = page.frame_locator('#preview').locator('.studio-bg-video')
+            expect(preview).to_have_attribute('data-bg-playing', '')
+            self.assertTrue(preview.evaluate('(video) => video.muted && video.loop && video.videoWidth === 32'))
+            page.get_by_role('button', name='Смартфон', exact=True).click()
+            expect(preview).not_to_have_attribute('data-bg-playing', '')
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(download.value.path()) as site:
+                self.assertIn('assets/' + filename, site.namelist())
+                self.assertIn('site-motion.js', site.namelist())
+            published = open_exported_page(browser, download.value.path(), 390, reduced_motion='no-preference')
+            video = published.locator('.studio-bg-video')
+            expect(video).to_be_hidden()
+            self.assertIsNone(video.get_attribute('src'))
+            published.set_viewport_size({'width': 1366, 'height': 900})
+            expect(video).to_have_attribute('data-bg-playing', '')
+            published.evaluate('scrollTo(0, 1000)')
+            expect(video).not_to_have_attribute('data-bg-playing', '')
+            self.assertTrue(video.evaluate('(el) => el.paused'))
+            published.evaluate('scrollTo(0, 0)')
+            expect(video).to_have_attribute('data-bg-playing', '')
+            published.emulate_media(reduced_motion='reduce')
+            expect(video).not_to_have_attribute('data-bg-playing', '')
+            self.assertTrue(video.evaluate('(el) => el.paused'))
+            expect(published.get_by_role('heading', name='Video background')).to_be_visible()
+            reduced = open_exported_page(browser, download.value.path(), 1366, reduced_motion='reduce')
+            self.assertIsNone(reduced.locator('.studio-bg-video').get_attribute('src'))
+            browser.close()
+
+    def test_site_logo_applies_to_headers_and_exports_uploaded_asset(self):
+        from presets import block, project
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            site = project('Logo test', '', '#112233', '#6644aa',
+                           [block('header', 'Header fallback'), block('hero', 'Content heading')])
+            site['pages'] = [{'slug': 'more', 'name': 'More', 'title': 'More title', 'description': '',
+                              'lang': 'en', 'blocks': [block('mobile_header', 'More fallback')]}]
+            saved = server.store.create(site)
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            choose = page.get_by_role('button', name='Logo test', exact=True)
+            choose.click()
+            expect(page.locator('#name')).to_have_text('Logo test')
+            page.get_by_role('button', name='Дизайн', exact=True).click()
+            settings = page.get_by_role('button', name='Логотип сайта')
+            settings.click()
+            logo = page.get_by_role('dialog', name='Логотип сайта')
+            logo.get_by_label('Текст логотипа').fill('Studio <North>')
+            logo.get_by_label('Значок логотипа').select_option('check')
+            logo.get_by_label('Высота логотипа, px').fill('56')
+            logo.get_by_label('Цвет логотипа', exact=True).fill('#aaff33')
+            logo.get_by_role('button', name='Сбросить цвет логотипа').click()
+            expect(logo).to_be_visible()
+            logo.get_by_label('Цвет логотипа', exact=True).fill('#aaff33')
+            asset = Path(__file__).resolve().parents[1] / 'web/assets/avia.webp'
+            logo.get_by_label('Изображение логотипа', exact=True).set_input_files(asset)
+            expect(logo.locator('.logo-image-preview')).to_be_visible()
+            logo.get_by_role('button', name='Применить логотип').click()
+            frame = page.frame_locator('#preview')
+            header = frame.locator('header .site-logo')
+            expect(header).to_contain_text('Studio <North>')
+            expect(header).to_have_css('color', 'rgb(170, 255, 51)')
+            expect(header.locator('img')).to_have_attribute('height', '56')
+            self.assertAlmostEqual(header.locator('img').evaluate('img => parseFloat(getComputedStyle(img).height)'),
+                                   56, delta=.2)
+            expect(header.locator('img')).to_have_attribute('alt', '')
+            expect(header.locator('svg')).to_have_attribute('aria-hidden', 'true')
+            page.locator('#pages').select_option('more')
+            expect(frame.locator('header.mobile_header .site-logo')).to_contain_text('Studio <North>')
+            page.reload()
+            choose.click()
+            expect(header).to_contain_text('Studio <North>')
+            filename = server.store.get(saved['id'])['logo']['asset']
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(download.value.path()) as exported:
+                self.assertIn('assets/' + filename, exported.namelist())
+                for name in ('index.html', 'more.html'):
+                    markup = exported.read(name).decode()
+                    self.assertIn('Studio &lt;North&gt;', markup)
+                    self.assertIn(f'assets/{filename}', markup)
+            page.get_by_role('button', name='Дизайн', exact=True).click()
+            settings.click()
+            logo.get_by_role('button', name='Вернуть заголовок шапки').click()
+            expect(frame.locator('header strong')).to_have_text('Header fallback')
+            page.get_by_role('button', name='Отменить правку').click()
+            expect(header).to_contain_text('Studio <North>')
+            browser.close()
+
     def test_background_layers_presets_parallax_and_mobile_export(self):
         from presets import block, project
 

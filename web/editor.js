@@ -617,6 +617,7 @@ function colorOverride(label, value, fallback, update) {
   Object.assign(input, {type: 'color', value: value || fallback});
   field.append(input);
   const reset = element('button', 'Сбросить');
+  reset.type = 'button';
   reset.setAttribute('aria-label', 'Сбросить ' + label.toLowerCase());
   reset.disabled = !value;
   input.oninput = () => { update(input.value); reset.disabled = false; };
@@ -656,6 +657,85 @@ function globalStyles(project) {
     box.append(colorOverride(label, styles[key], fallback, (value) => update(key, value)));
   }
   return box;
+}
+
+function editLogo(project) {
+  const form = element('form', undefined, 'logo-form');
+  const settings = {...project.logo};
+  function addField(label, control) {
+    const wrapper = element('label', label);
+    wrapper.append(control);
+    form.append(wrapper);
+  }
+  const image = element('img', undefined, 'logo-image-preview');
+  image.alt = '';
+  const clearImage = element('button', 'Убрать изображение логотипа');
+  clearImage.type = 'button';
+  function redrawImage() {
+    image.hidden = !settings.asset;
+    clearImage.disabled = !settings.asset;
+    if (settings.asset) image.src = '/assets/' + settings.asset;
+    else image.removeAttribute('src');
+  }
+  clearImage.onclick = () => { delete settings.asset; redrawImage(); };
+  const upload = element('input');
+  upload.type = 'file';
+  upload.accept = 'image/png,image/jpeg,image/webp';
+  upload.onchange = action(async () => {
+    if (!upload.files.length) return;
+    apply.disabled = true;
+    try {
+      const result = await api('media', upload.files[0], true);
+      if (!form.isConnected || !$('dialog').open || state.project !== project) return;
+      if (!/\.(webp|jpg|png)$/.test(result.name)) throw Error('Выберите изображение PNG, JPEG или WebP.');
+      settings.asset = result.name;
+      redrawImage();
+    } finally {
+      apply.disabled = false;
+    }
+  });
+  addField('Изображение логотипа', upload);
+  form.append(image, clearImage);
+  redrawImage();
+  const text = element('input');
+  Object.assign(text, {maxLength: 100, value: settings.text ?? ''});
+  addField('Текст логотипа', text);
+  const alt = element('input');
+  Object.assign(alt, {maxLength: 160, value: settings.alt ?? '', placeholder: project.name});
+  addField('Описание графического логотипа', alt);
+  const symbol = element('select');
+  symbol.setAttribute('aria-label', 'Значок логотипа');
+  symbol.add(new Option('Без значка', ''));
+  for (const [value, label] of Object.entries(catalog.icons)) symbol.add(new Option(label, value));
+  symbol.value = settings.symbol ?? '';
+  addField('Значок логотипа', symbol);
+  const height = element('input');
+  Object.assign(height, {type: 'number', min: 16, max: 96, required: true, value: settings.height ?? 40});
+  addField('Высота логотипа, px', height);
+  form.append(colorOverride('Цвет логотипа', settings.color, project.theme_style?.text_color || '#faf8ff',
+    (value) => { settings.color = value; }));
+  const apply = element('button', 'Применить логотип', 'primary');
+  apply.type = 'submit';
+  const reset = element('button', 'Вернуть заголовок шапки');
+  reset.type = 'button';
+  reset.disabled = !project.logo;
+  reset.onclick = () => {
+    delete project.logo;
+    $('dialog').close();
+    changed();
+  };
+  form.append(apply, reset);
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (state.project !== project) return;
+    const logo = {...settings, text: text.value.trim(), alt: alt.value.trim(), symbol: symbol.value,
+      height: height.valueAsNumber};
+    if (logo.text || logo.asset || logo.symbol) project.logo = logo;
+    else delete project.logo;
+    $('dialog').close();
+    changed();
+  };
+  dialog('Логотип сайта', [form]);
 }
 
 function responsiveFields(box, page) {
@@ -1283,30 +1363,39 @@ function backgroundFields(box, project, page) {
         control.oninput = () => update(key, control.value);
         return wrap(label, control);
       }
-      row.append(choice('Тип слоя', config.kinds, layer.kind, (value) => update('kind', value, true)));
-      if (layer.kind === 'image') {
+      row.append(choice('Тип слоя', config.kinds, layer.kind, (value) => {
+        delete layer.asset;
+        delete layer.repeat;
+        update('kind', value, true);
+      }));
+      if (['image', 'video'].includes(layer.kind)) {
+        const video = layer.kind === 'video';
         const input = element('input');
         input.type = 'file';
-        input.accept = 'image/webp,image/jpeg,image/png';
+        input.accept = video ? 'video/mp4' : 'image/webp,image/jpeg,image/png';
         input.onchange = action(async () => {
           if (!input.files.length) return;
+          const kind = layer.kind;
           const file = await api('media', input.files[0], true);
-          if (!stack.isConnected || !layers.includes(layer)) return;
-          if (!/\.(webp|jpg|png)$/.test(file.name)) throw Error('Выберите изображение PNG, JPEG или WebP.');
+          if (!stack.isConnected || !layers.includes(layer) || layer.kind !== kind) return;
+          if (video ? !file.name.endsWith('.mp4') : !/\.(webp|jpg|png)$/.test(file.name)) {
+            throw Error(video ? 'Выберите видео MP4.' : 'Выберите изображение PNG, JPEG или WebP.');
+          }
           update('asset', file.name, true);
         });
         const repeat = element('input');
         repeat.type = 'checkbox';
         repeat.checked = layer.repeat ?? false;
         repeat.onchange = () => update('repeat', repeat.checked);
-        row.append(wrap('Изображение слоя', input));
+        row.append(wrap(video ? 'Видео слоя' : 'Изображение слоя', input));
         if (layer.asset) {
-          const remove = element('button', 'Убрать изображение слоя');
+          const remove = element('button', video ? 'Убрать видео слоя' : 'Убрать изображение слоя');
           remove.onclick = () => update('asset', '', true);
           row.append(element('small', layer.asset), remove);
         }
+        if (!video) row.append(wrap('Повторять изображение', repeat));
         row.append(choice('Обрезка слоя', config.fit, layer.fit ?? 'cover', (value) => update('fit', value)),
-          wrap('Повторять изображение', repeat), number('brightness', 'Яркость слоя, %'),
+          number('brightness', 'Яркость слоя, %'),
           number('contrast', 'Контраст слоя, %'), number('saturation', 'Насыщенность слоя, %'));
       } else {
         row.append(color('Цвет слоя', 'color', '#201735'));
@@ -1314,7 +1403,7 @@ function backgroundFields(box, project, page) {
       if (layer.kind === 'gradient') {
         row.append(color('Конечный цвет слоя', 'end', '#7353aa'), number('angle', 'Угол слоя, °'));
       }
-      if (['image', 'glow'].includes(layer.kind)) {
+      if (['image', 'video', 'glow'].includes(layer.kind)) {
         row.append(choice('Положение слоя', config.positions, layer.position ?? 'center',
           (value) => update('position', value)));
       }
@@ -1373,7 +1462,9 @@ function fields() {
   if (state.tab === 'design') {
     const palettes = element('button', 'Палитры сайта');
     palettes.onclick = action(() => editPalettes(project));
-    box.append(palettes,field('Цвет фона', project, 'background', { type: 'color' }),
+    const logo = element('button', 'Логотип сайта');
+    logo.onclick = () => editLogo(project);
+    box.append(palettes, logo, field('Цвет фона', project, 'background', { type: 'color' }),
       field('Цвет акцента', project, 'accent', { type: 'color' }),
       field('Анимация баннера', project, 'motion', { type: 'checkbox' }), globalStyles(project));
     return;

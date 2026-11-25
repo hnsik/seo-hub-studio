@@ -14,6 +14,8 @@ class BackgroundTests(TestCase):
     def test_only_local_assets_and_safe_layer_values_are_accepted(self):
         for invalid in ([{'kind': 'image', 'asset': 'https://example.com/a.webp'}],
                         [{'kind': 'image', 'asset': '../pickaxe.webp'}], [{'kind': 'image', 'repeat': 'false'}],
+                        [{'kind': 'video', 'asset': 'pickaxe.webp'}],
+                        [{'kind': 'image', 'asset': '0' * 64 + '.mp4'}],
                         [{'kind': 'gradient', 'end': '#123456;display:none'}], [{'kind': 'snow', 'depth': True}],
                         [{'kind': 'solid'}] * 6):
             with self.subTest(layers=invalid), self.assertRaises(ValueError):

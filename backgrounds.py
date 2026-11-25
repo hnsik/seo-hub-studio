@@ -3,7 +3,7 @@ import re
 
 from block_catalog import FIXED_ORDER_TYPES, HERO_TYPES
 
-KINDS = {'solid': 'Цвет и затемнение', 'gradient': 'Градиент', 'image': 'Изображение',
+KINDS = {'solid': 'Цвет и затемнение', 'gradient': 'Градиент', 'image': 'Изображение', 'video': 'Видео MP4',
          'glow': 'Свечение', 'dust': 'Пыль', 'snow': 'Снег', 'sparks': 'Искры'}
 POSITIONS = {'center': 'По центру', 'top': 'Сверху', 'bottom': 'Снизу', 'left': 'Слева', 'right': 'Справа'}
 MOVEMENT = {'still': 'Без движения', 'drift': 'Плавное движение', 'parallax': 'Параллакс'}
@@ -13,6 +13,7 @@ NUMBERS = {'opacity': (0, 100, 100), 'angle': (0, 360, 135), 'scale': (100, 180,
            'brightness': (25, 175, 100), 'contrast': (25, 175, 100), 'saturation': (0, 175, 100)}
 MAX_LAYERS = 5
 IMAGE = re.compile(r'(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg)\Z')
+VIDEO = re.compile(r'[a-f0-9]{64}\.mp4\Z')
 HEX = re.compile(r'#[0-9a-fA-F]{6}\Z')
 PRESETS = {
     'Crash Miner': ('crash.webp', '#100820', '#351e56'),
@@ -59,21 +60,25 @@ def clean_layers(raw):
             layer[key] = value
         asset = entry.get('asset', '')
         repeat = entry.get('repeat', False)
-        if not isinstance(asset, str) or (asset and not IMAGE.fullmatch(asset)) or type(repeat) is not bool:
-            raise ValueError('Укажите локальное изображение и корректный режим повторения.')
+        pattern = VIDEO if layer['kind'] == 'video' else IMAGE
+        if not isinstance(asset, str) or (asset and not pattern.fullmatch(asset)) or type(repeat) is not bool:
+            raise ValueError('Укажите локальное медиа подходящего типа и корректный режим повторения.')
+        if layer['kind'] in ('image', 'video'):
+            layer['asset'] = asset
         if layer['kind'] == 'image':
-            layer.update(asset=asset, repeat=repeat)
+            layer['repeat'] = repeat
         result.append(layer)
     return result
 
 
 def background_assets(block, device=None):
     return (layer['asset'] for scope, profile in block.get('layout', {}).items() if device is None or scope == device
-            for layer in profile.get('background', []) if layer['kind'] == 'image' and layer.get('asset'))
+            for layer in profile.get('background', []) if layer.get('asset'))
 
 
-def background_parallax(block):
+def background_motion(block):
     return any(not profile.get('calm') and any(layer['movement'] == 'parallax'
+               or (layer['kind'] == 'video' and layer.get('asset'))
                for layer in profile.get('background', [])) for profile in block.get('layout', {}).values())
 
 
@@ -89,6 +94,8 @@ def layer_css(layer, asset_url):
         size = 'auto' if layer['repeat'] else layer['fit']
         fill = (f'background-image:url("{asset_url}");background-position:{layer["position"]};'
                 f'background-size:{size};background-repeat:{repeat};') if asset_url else ''
+    elif kind == 'video':
+        fill = ''
     elif kind == 'glow':
         fill = f'background-image:radial-gradient(ellipse at {layer["position"]},{color},transparent 70%);'
     else:

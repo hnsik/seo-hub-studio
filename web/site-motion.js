@@ -42,3 +42,45 @@ if (parallaxLayers.length && 'IntersectionObserver' in window) {
   window.addEventListener('resize', scheduleParallax);
   preference.addEventListener('change', scheduleParallax);
 }
+
+const backgroundVideos = document.querySelectorAll('.motion video[data-bg-video]');
+if (backgroundVideos.length && 'IntersectionObserver' in window) {
+  const preference = matchMedia('(prefers-reduced-motion:no-preference)');
+  const visible = new Set();
+  const playing = new Set();
+  const videos = new Map(Array.from(backgroundVideos, (video) => [video.parentElement, video]));
+  function syncVideo(video) {
+    const enable = visible.has(video) && !document.hidden && preference.matches;
+    if (enable === playing.has(video)) return;
+    if (enable) {
+      playing.add(video);
+      video.muted = true;
+      if (!video.hasAttribute('src')) video.src = video.dataset.bgVideo;
+      video.play().catch(() => {});
+    } else {
+      playing.delete(video);
+      video.pause();
+      video.removeAttribute('data-bg-playing');
+    }
+  }
+  const observer = new IntersectionObserver((entries) => {
+    for (const entry of entries) {
+      const video = videos.get(entry.target);
+      if (entry.isIntersecting) visible.add(video);
+      else visible.delete(video);
+      syncVideo(video);
+    }
+  });
+  for (const [layer, video] of videos) {
+    observer.observe(layer);
+    video.addEventListener('playing', () => {
+      if (playing.has(video)) video.setAttribute('data-bg-playing', '');
+    });
+    for (const event of ['pause', 'error']) {
+      video.addEventListener(event, () => video.removeAttribute('data-bg-playing'));
+    }
+  }
+  const syncAll = () => backgroundVideos.forEach(syncVideo);
+  preference.addEventListener('change', syncAll);
+  document.addEventListener('visibilitychange', syncAll);
+}
