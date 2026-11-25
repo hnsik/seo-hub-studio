@@ -32,6 +32,7 @@ import keywords
 import publishing
 import research
 import trends
+import finance
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -152,7 +153,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/site.css'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/site.css'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -326,6 +327,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(trends.compare(rows, offset))
         if path == '/api/research/forecast':
             return self.json(trends.scenarios(data.get('volume'), data.get('ctrs')))
+        if path in ('/api/finance/report', '/api/finance/add', '/api/finance/export'):
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                if path.endswith('/report'):
+                    return self.json(finance.report(db, project['id'], data.get('month'), data.get('offset', 0)))
+                if path.endswith('/export'):
+                    return self.reply(finance.export(db, project['id']), 'text/csv; charset=utf-8', download='finance.csv')
+                finance.record(db, project['id'], data)
+            return self.json({'saved': True})
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -379,6 +389,7 @@ def make_server(root, port=0):
         competitors.create_tables(db)
         site_health.create_tables(db)
         indexing.create_tables(db)
+        finance.create_tables(db)
     server.catalog = presets()
     return server
 

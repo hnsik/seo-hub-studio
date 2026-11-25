@@ -1,0 +1,79 @@
+"""Project ledger. Amounts are stored as integer hundredths per currency."""
+import csv
+from datetime import date
+from decimal import Decimal
+from io import StringIO
+import re
+from uuid import uuid4
+
+KINDS = ('cost', 'estimate', 'revenue')
+CATEGORIES = ('domain', 'hosting', 'seo', 'ai', 'content', 'design', 'other')
+
+def create_tables(db):
+    db.execute('''CREATE TABLE IF NOT EXISTS finance_entries(
+        id TEXT PRIMARY KEY, project TEXT NOT NULL, day TEXT NOT NULL, currency TEXT NOT NULL,
+        kind TEXT NOT NULL, category TEXT NOT NULL, amount INTEGER NOT NULL,
+        clicks INTEGER NOT NULL, conversions INTEGER NOT NULL, note TEXT NOT NULL
+    )''')
+    db.execute('CREATE INDEX IF NOT EXISTS finance_project ON finance_entries(project,day)')
+
+def integer(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{1,9}', value or '0'):
+        raise ValueError('Клики и конверсии должны быть целыми неотрицательными числами.')
+    return int(value or '0')
+
+def record(db, project, raw):
+    day, currency, kind, category, amount, note = (raw.get(key, '') for key in
+                                                   ('day', 'currency', 'kind', 'category', 'amount', 'note'))
+    if not all(isinstance(value, str) for value in (day, currency, kind, category, amount, note)):
+        raise ValueError('Некорректные поля операции.')
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
+        raise ValueError('Укажите дату операции.')
+    date.fromisoformat(day)
+    currency = currency.strip().upper()
+    if (not re.fullmatch(r'[A-Z]{3}', currency) or kind not in KINDS or category not in CATEGORIES
+            or len(note) > 500 or not re.fullmatch(r'[0-9]{1,9}(?:[.,][0-9]{1,2})?', amount)):
+        raise ValueError('Проверьте валюту (например, USD), тип, категорию и сумму.')
+    clicks, conversions = integer(raw.get('clicks', '')), integer(raw.get('conversions', ''))
+    if kind != 'revenue' and (clicks or conversions):
+        raise ValueError('Клики и конверсии указывайте в строках доходов.')
+    units = int(Decimal(amount.replace(',', '.')) * 100)
+    db.execute('INSERT INTO finance_entries VALUES (?,?,?,?,?,?,?,?,?,?)',
+               (uuid4().hex, project, day, currency, kind, category, units, clicks, conversions, note.strip()))
+
+def report(db, project, month, offset=0):
+    if not isinstance(month, str) or not re.fullmatch(r'\d{4}-(?:0[1-9]|1[0-2])', month):
+        raise ValueError('Выберите месяц.')
+    if type(offset) is not int or not 0 <= offset <= 1000000:
+        raise ValueError('Некорректная страница.')
+    where = 'project=? AND day LIKE ?'
+    params = (project, month + '-%')
+    total = db.execute('SELECT count(*) FROM finance_entries WHERE ' + where, params).fetchone()[0]
+    entries = db.execute('SELECT * FROM finance_entries WHERE ' + where +
+                         ' ORDER BY day DESC,rowid DESC LIMIT 40 OFFSET ?', (*params, offset))
+    totals = []
+    for row in db.execute('''SELECT currency,
+        sum(CASE WHEN kind='cost' THEN amount ELSE 0 END) AS cost,
+        sum(CASE WHEN kind='estimate' THEN amount ELSE 0 END) AS estimate,
+        sum(CASE WHEN kind='revenue' THEN amount ELSE 0 END) AS revenue,
+        sum(clicks) AS clicks,sum(conversions) AS conversions
+        FROM finance_entries WHERE ''' + where + ' GROUP BY currency ORDER BY currency', params):
+        item = dict(row)
+        item['profit'] = item['revenue'] - item['cost']
+        item['roi'] = round(100 * item['profit'] / item['cost'], 2) if item['cost'] else None
+        item['epc'] = round(item['revenue'] / item['clicks'] / 100, 4) if item['clicks'] else None
+        totals.append(item)
+    return dict(entries=[dict(row) for row in entries], totals=totals, total=total)
+
+def export(db, project):
+    handle = StringIO(newline='')
+    writer = csv.writer(handle)
+    keys = ('day', 'currency', 'kind', 'category', 'amount', 'clicks', 'conversions', 'note')
+    writer.writerow(keys)
+    for row in db.execute('SELECT * FROM finance_entries WHERE project=? ORDER BY day,rowid', (project,)):
+        values = dict(row)
+        values['amount'] = format(Decimal(row['amount']) / 100, '.2f')
+        if values['note'].lstrip().startswith(('=', '+', '-', '@')):
+            values['note'] = "'" + values['note']
+        writer.writerow([values[key] for key in keys])
+    return handle.getvalue().encode('utf-8-sig')

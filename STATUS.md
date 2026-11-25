@@ -69,7 +69,7 @@ node --check web/editor.js
 | 20 | Content Refresh | Не начато |
 | 21 | Link Manager | Не начато |
 | 22 | Analytics Studio | Частично — отчёты Google и Яндекс, локальное сохранение и CSV |
-| 23 | Finance Studio | Не начато |
+| 23 | Finance Studio | Частично — ручной журнал проекта, месячные итоги, ROI, EPC и CSV |
 | 24 | AI Agent | Не начато |
 | 25 | Compliance Monitor | Не начато |
 | 26 | Reference Analyzer | Частично — метаданные, заголовки, текстовые блоки, ссылки и изображения |

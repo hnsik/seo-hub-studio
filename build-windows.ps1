@@ -23,6 +23,7 @@ try {
     python -m unittest discover -s tests -p test_site_health.py -v
     python -m unittest discover -s tests -p test_indexing.py -v
     python -m unittest discover -s tests -p test_trends.py -v
+    python -m unittest discover -s tests -p test_finance.py -v
     python -m PyInstaller --noconfirm --clean --windowed --onedir --name SEOHubStudio --add-data "web:web" desktop.py
     python -m unittest discover -s tests -p test_mcp.py -v
     python -m PyInstaller --noconfirm --clean --console --onefile --name SEOHubStudio-MCP --add-data "web/assets:web/assets" mcp_server.py
