@@ -135,3 +135,17 @@ class GalleryImportTests(unittest.TestCase):
         self.assertEqual((last['title'], last['body']), ('Final heading', 'Final paragraph.'))
         with self.assertRaises(ValueError):
             from_html('<hr><hr>', 'https://example.org/')
+
+
+    def test_report_groups_unsupported_html_and_complex_tables(self):
+        markup = ('<link rel="stylesheet" href="/theme.css"><h1>Page</h1>'
+                  '<script>hidden()</script><iframe src="/widget"></iframe>'
+                  '<table><tr><td colspan="2">Merged cell</td></tr></table>')
+        report = {}
+        page = clean(from_html(markup, 'https://example.org/', report=report))
+        self.assertEqual(report['blocks'], len(page['blocks']))
+        self.assertEqual(len(report['warnings']), 3)
+        self.assertTrue(any('CSS' in warning for warning in report['warnings']))
+        self.assertTrue(any('Скрипты' in warning for warning in report['warnings']))
+        self.assertTrue(any('таблицы' in warning for warning in report['warnings']))
+        self.assertNotIn('/widget', str(report))

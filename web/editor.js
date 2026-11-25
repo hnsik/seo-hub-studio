@@ -585,7 +585,9 @@ async function create(endpoint, payload, raw = false) {
   await save();
   const project = await api(endpoint, payload, raw);
   catalog = await api('library');
-  open(project);
+  const {import_report: importReport, ...saved} = project;
+  open(saved);
+  return importReport;
 }
 
 $('search').oninput = displayProjects;
@@ -849,8 +851,14 @@ $('import').onclick = () => {
     button.disabled = fileButton.disabled = true;
     progress.textContent = raw ? 'Читаем HTML-файл…' : 'Загружаем страницу…';
     try {
-      await create(endpoint, payload, raw);
-      $('dialog').close();
+      const report = await create(endpoint, payload, raw);
+      if (!$('dialog').open || !button.isConnected) return;
+      const summary = element('p', `Блоков: ${report.blocks} · Ссылок: ${report.links} · Изображений: ${report.images}`);
+      const warnings = element('ul');
+      for (const warning of report.warnings) warnings.append(element('li', warning));
+      $('dialog-title').textContent = 'Результат импорта';
+      $('dialog-body').replaceChildren(summary, ...(report.warnings.length ? [warnings] : []));
+      $('close').focus();
     } catch (error) {
       progress.textContent = error.message;
     } finally {

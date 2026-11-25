@@ -79,6 +79,11 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(imported['name'], 'Local file')
         self.assertEqual(imported['blocks'][-1]['body'], 'Public link|https://example.org/docs')
         self.assertEqual(imported['blocks'][1]['image'], '')
+        self.assertEqual(imported['import_report']['images'], 0)
+        self.assertEqual(imported['import_report']['links'], 1)
+        self.assertTrue(any('Изображения' in warning for warning in imported['import_report']['warnings']))
+        _, saved = self.request('/api/project/' + imported['id'])
+        self.assertNotIn('import_report', saved)
         self.assertEqual(self.request('/api/import-file', b'\xff')[0], 400)
 
     def test_imported_project_can_be_edited_and_exported(self):

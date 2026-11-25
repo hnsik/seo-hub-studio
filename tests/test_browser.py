@@ -186,6 +186,9 @@ class BrowserTests(unittest.TestCase):
                 'buffer': b'<h1>Local import</h1><p>Offline content.</p>',
             })
             page.get_by_role('button', name='Импортировать файл').click()
+            result = page.get_by_role('dialog', name='Результат импорта')
+            expect(result).to_contain_text('Блоков: 3 · Ссылок: 0 · Изображений: 0')
+            result.get_by_role('button', name='Закрыть').click()
             expect(page.locator('#name')).to_have_text('Local import')
             expect(page.frame_locator('#preview').get_by_text('Offline content.')).to_be_visible()
             self.assertEqual(errors, [])

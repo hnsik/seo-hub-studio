@@ -124,6 +124,7 @@ class Document(HTMLParser):
         self.table_row = []
         self.table_cell = None
         self.table_complex = False
+        self.omitted = set()
 
     def start_table(self, tag, attrs):
         if tag == 'table':
@@ -133,6 +134,8 @@ class Document(HTMLParser):
                 self.table_row = []
                 self.table_cell = None
                 self.table_complex = False
+            if self.table_depth:
+                self.table_complex = True
             self.table_depth += 1
         if self.table_depth != 1:
             return
@@ -167,6 +170,8 @@ class Document(HTMLParser):
             has_header = all(tag == 'th' for tag, _ in self.table[0])
             self.rows.append(('data_table' if has_header else 'data_table_plain', body))
         else:
+            if any(any(row) for row in values):
+                self.omitted.add('tables')
             for row in values:
                 text = ' · '.join(value for value in row if value)[:6000]
                 if text:
@@ -175,6 +180,10 @@ class Document(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag in {'script', 'form', 'iframe', 'video', 'audio', 'object', 'embed', 'canvas'}:
+            self.omitted.add('interactive')
+        if tag == 'style' or attrs.get('style') or (tag == 'link' and 'stylesheet' in (attrs.get('rel') or '').lower().split()):
+            self.omitted.add('styles')
         if tag == 'html' and LANG.fullmatch(attrs.get('lang') or ''):
             self.lang = attrs['lang']
         if tag == 'body' and (not self.hidden or self.hidden == ['head']):
@@ -297,7 +306,7 @@ class Document(HTMLParser):
         self.current = None
         self.content.clear()
 
-def from_html(html, source, assets=None, include_gallery=False):
+def from_html(html, source, assets=None, include_gallery=False, report=None):
     doc = Document()
     doc.feed(html)
     doc.close()
@@ -314,23 +323,29 @@ def from_html(html, source, assets=None, include_gallery=False):
     heading, paragraphs, items = '', [], []
     list_type = ''
 
+    def block_text(value):
+        if len(value) > 12000:
+            doc.omitted.add('limits')
+        return value[:12000]
+
     def flush_text():
         nonlocal heading
         if heading or paragraphs:
-            blocks.append(block('text', heading, '\n\n'.join(paragraphs)[:12000]))
+            blocks.append(block('text', heading, block_text('\n\n'.join(paragraphs))))
         heading = ''
         paragraphs.clear()
 
     def flush_list():
         if items:
             kind = {'ol': 'steps', 'ul': 'checklist', 'accordion': 'accordion'}[list_type]
-            blocks.append(block(kind, '', '\n'.join(items)[:12000]))
+            blocks.append(block(kind, '', block_text('\n'.join(items))))
             items.clear()
 
     for index, (tag, value) in enumerate(doc.rows):
         if index == first_h1:
             continue
         if len(blocks) >= 94:
+            doc.omitted.add('limits')
             break
         if tag in {'ol', 'ul', 'accordion'}:
             flush_text()
@@ -373,15 +388,31 @@ def from_html(html, source, assets=None, include_gallery=False):
         blocks.append(block('links', 'Ссылки исходной страницы', '\n'.join(navigation)))
     if source:
         blocks.append(block('links', 'Источник', button='Открыть исходную страницу', url=source))
+    candidates = ([(doc.social_image, doc.social_alt)] if doc.social_image else []) + doc.images
+    images = []
     if assets is not None:
-        candidates = ([(doc.social_image, doc.social_alt)] if doc.social_image else []) + doc.images
-        images = collect_images(candidates, source, assets, include_gallery)
+        images, failed = collect_images(candidates, source, assets, include_gallery)
+        if failed or (candidates and not images):
+            doc.omitted.add('images_failed')
         if images:
             name, alt = images[0]
             blocks[1].update(image=name, alt=alt)
         if len(images) > 1:
             rows = [f'{name}|{alt}' for name, alt in images[1:]]
             blocks.append(block('gallery', 'Изображения исходной страницы', '\n'.join(rows)))
+    elif candidates:
+        doc.omitted.add('images_skipped')
+    if report is not None:
+        messages = {
+            'styles': 'Использованы стили редактора. Исходные CSS-стили перенесены только как поддерживаемые цвета.',
+            'interactive': 'Скрипты, формы и интерактивные вставки требуют ручной настройки.',
+            'tables': 'Сложные таблицы перенесены в виде текста.',
+            'limits': 'Часть контента пропущена из-за ограничения размера или числа блоков.',
+            'images_skipped': 'Изображения пропущены. Их можно добавить в редакторе.',
+            'images_failed': 'Некоторые изображения не удалось загрузить в поддерживаемом формате.',
+        }
+        report.update(blocks=len(blocks), images=len(images), links=len(navigation),
+                      warnings=[message for key, message in messages.items() if key in doc.omitted])
     data = project(headline[:140], doc.description, doc.background, doc.accent, blocks)
     return dict(data, title=title, lang=doc.lang, motion=False)
 
@@ -391,6 +422,7 @@ def collect_images(candidates, source, assets, include_gallery):
     per_request = 4 if include_gallery else 7
     deadline = monotonic() + (16 if include_gallery else 14)
     seen_urls, seen_files, result = set(), set(), []
+    failed = False
     for reference, alt in candidates:
         try:
             url = urljoin(source, reference)
@@ -406,8 +438,10 @@ def collect_images(candidates, source, assets, include_gallery):
             payload, _, _ = fetch_resource(url, IMAGE_TYPES, MAX_BYTES, time_limit=min(per_request, remaining))
             ext = media_type(payload)
         except ValueError:
+            failed = True
             continue
         if ext not in {'webp', 'png', 'jpg'}:
+            failed = True
             continue
         name = f'{sha256(payload).hexdigest()}.{ext}'
         if name in seen_files:
@@ -417,19 +451,19 @@ def collect_images(candidates, source, assets, include_gallery):
         result.append((name, ' '.join(alt.split())))
         if len(result) == limit:
             break
-    return result
+    return result, failed
 
 
-def import_file(raw):
+def import_file(raw, report=None):
     try:
         html = raw.decode('utf-8-sig')
     except UnicodeDecodeError as exc:
         raise ValueError('Сохраните HTML-файл в кодировке UTF-8.') from exc
-    return from_html(html, '')
+    return from_html(html, '', report=report)
 
 
-def import_url(url, assets=None, include_gallery=False):
+def import_url(url, assets=None, include_gallery=False, report=None):
     if not isinstance(url, str) or len(url) > 2000:
         raise ValueError('Введите корректный адрес страницы.')
     html, source = fetch_html(url.strip())
-    return from_html(html, source, assets, include_gallery)
+    return from_html(html, source, assets, include_gallery, report)

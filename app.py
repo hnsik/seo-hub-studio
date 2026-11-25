@@ -212,7 +212,9 @@ class Handler(BaseHTTPRequestHandler):
             write_asset(directory, name, raw)
             return self.json({'name': name, 'existed': existed})
         if path == '/api/import-file':
-            return self.json(store.create(import_file(self.read(IMPORT_LIMIT))))
+            report = {}
+            imported = store.create(import_file(self.read(IMPORT_LIMIT), report))
+            return self.json(dict(imported, import_report=report))
         data = json.loads(self.read(2 * 1024 * 1024))
         if not isinstance(data, dict):
             raise ValueError('Некорректный запрос.')
@@ -400,7 +402,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/import-url':
             include_gallery = data.get('include_gallery') is True
             image_assets = directory if data.get('include_image') is True or include_gallery else None
-            return self.json(store.create(import_url(data.get('url'), image_assets, include_gallery)))
+            report = {}
+            imported = store.create(import_url(data.get('url'), image_assets, include_gallery, report))
+            return self.json(dict(imported, import_report=report))
         if path == '/api/duplicate':
             project = store.get(data.get('id'))
             project['name'] = project['name'][:130] + ' — копия'
