@@ -122,3 +122,16 @@ class GalleryImportTests(unittest.TestCase):
             self.assertTrue(rows[0].endswith('|Second image'))
             self.assertEqual(len(list(assets.iterdir())), 3)
             self.assertEqual(request.call_count, 5)
+
+
+    def test_headings_captions_and_dividers_keep_document_order(self):
+        markup = ('<h1>Page</h1><h5>Small heading</h5><figure><img src="cover.webp">'
+                  '<figcaption>Visible <em>caption</em></figcaption></figure><hr />'
+                  '<h6>Final heading</h6><p>Final paragraph.</p>')
+        page = clean(from_html(markup, 'https://example.org/'))
+        first, divider, last = page['blocks'][2:5]
+        self.assertEqual((first['title'], first['body']), ('Small heading', 'Visible caption'))
+        self.assertEqual(divider['kind'], 'divider')
+        self.assertEqual((last['title'], last['body']), ('Final heading', 'Final paragraph.'))
+        with self.assertRaises(ValueError):
+            from_html('<hr><hr>', 'https://example.org/')

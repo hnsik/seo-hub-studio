@@ -18,7 +18,8 @@ MAX_BYTES = 1_500_000
 HTML_TYPES = {'text/html', 'application/xhtml+xml'}
 IMAGE_TYPES = {'image/webp', 'image/png', 'image/jpeg'}
 SKIP = {'script', 'style', 'template', 'noscript', 'svg', 'iframe', 'head'}
-BLOCKS = {'h1', 'h2', 'h3', 'h4', 'p', 'li', 'blockquote', 'summary'}
+HEADINGS = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
+BLOCKS = {*HEADINGS, 'p', 'li', 'blockquote', 'summary', 'figcaption'}
 
 def resolve_public(host, port):
     addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
@@ -227,6 +228,9 @@ class Document(HTMLParser):
             elif tag in {'p', 'br', 'li', 'div'}:
                 self.answer.append(' ')
         if not self.hidden:
+            if tag == 'hr' and not self.details_depth:
+                self.finish()
+                self.rows.append(('hr', ''))
             if tag in {'ol', 'ul'}:
                 self.lists.append(tag)
             if tag in BLOCKS and not self.details_depth:
@@ -300,7 +304,7 @@ def from_html(html, source, assets=None, include_gallery=False):
     doc.finish()
     if doc.table_depth:
         doc.finish_table()
-    if not doc.rows:
+    if not any(value for _, value in doc.rows):
         raise ValueError('В HTML не найден видимый текст для импорта.')
     first_h1 = next((i for i, row in enumerate(doc.rows) if row[0] == 'h1'), None)
     headline = (doc.rows[first_h1][1] if first_h1 is not None else doc.title.strip())[:240]
@@ -336,9 +340,12 @@ def from_html(html, source, assets=None, include_gallery=False):
             items.append(value)
             continue
         flush_list()
-        if tag.startswith('h'):
+        if tag in HEADINGS:
             flush_text()
             heading = value[:240]
+        elif tag == 'hr':
+            flush_text()
+            blocks.append(block('divider'))
         elif tag in {'blockquote', 'data_table', 'data_table_plain'}:
             flush_text()
             blocks.append(block('quote' if tag == 'blockquote' else tag, '', value))
