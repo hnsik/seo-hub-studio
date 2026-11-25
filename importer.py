@@ -1,5 +1,6 @@
 """Import a public HTML document as editable blocks."""
 from hashlib import sha256
+from html import escape
 from html.parser import HTMLParser
 from http.client import HTTPConnection, HTTPSConnection, HTTPException
 from ipaddress import ip_address
@@ -10,7 +11,7 @@ from time import monotonic
 from urllib.parse import quote, unquote, urldefrag, urljoin, urlsplit
 
 from backup import media_type, write_asset
-from block_markup import table_body, table_rows
+from block_markup import table_body, table_cell_attributes, table_rows
 from presets import block, project
 from render import HEX, LANG, external
 
@@ -155,7 +156,7 @@ class Document(HTMLParser):
         self.table = []
         self.table_row = []
         self.table_cell = None
-        self.table_complex = False
+        self.table_nested = False
         self.omitted = set()
 
     def start_table(self, tag, attrs):
@@ -165,17 +166,15 @@ class Document(HTMLParser):
                 self.table = []
                 self.table_row = []
                 self.table_cell = None
-                self.table_complex = False
+                self.table_nested = False
             if self.table_depth:
-                self.table_complex = True
+                self.table_nested = True
             self.table_depth += 1
         if self.table_depth != 1:
             return
         if tag in {'th', 'td'}:
             self.finish_cell()
-            self.table_cell = (tag, [])
-            if any(size not in ('', '1', None) for size in (attrs.get('colspan'), attrs.get('rowspan'))):
-                self.table_complex = True
+            self.table_cell = (tag, [], table_cell_attributes(tag, attrs))
         elif tag == 'tr':
             self.finish_row()
         elif tag in {'br', 'p', 'div'} and self.table_cell:
@@ -183,9 +182,9 @@ class Document(HTMLParser):
 
     def finish_cell(self):
         if self.table_cell:
-            tag, parts = self.table_cell
+            tag, parts, attributes = self.table_cell
             value = ' '.join(''.join(parts).split())[:6000]
-            self.table_row.append((tag, value))
+            self.table_row.append((tag, value, attributes))
             self.table_cell = None
 
     def finish_row(self):
@@ -196,18 +195,30 @@ class Document(HTMLParser):
 
     def finish_table(self):
         self.finish_row()
-        values = [[text for _, text in row] for row in self.table]
+        values = [[text for _, text, _ in row] for row in self.table]
         body = table_body(values)
-        if not self.table_complex and len(body) <= 12000 and table_rows(body):
-            has_header = all(tag == 'th' for tag, _ in self.table[0])
+        has_attributes = any(attributes for row in self.table for _, _, attributes in row)
+        has_header = bool(self.table) and all(tag == 'th' for tag, _, _ in self.table[0])
+        mixed_headers = any(tag == 'th' for row in self.table[int(has_header):] for tag, _, _ in row)
+        if not (self.table_nested or has_attributes or mixed_headers) and len(body) <= 12000 and table_rows(body):
             self.rows.append(('data_table' if has_header else 'data_table_plain', body))
-        else:
-            if any(any(row) for row in values):
-                self.omitted.add('tables')
-            for row in values:
-                text = ' · '.join(value for value in row if value)[:6000]
-                if text:
-                    self.rows.append(('p', text))
+            return
+        if not self.table_nested and any(any(row) for row in values):
+            markup = ['<table>']
+            for row in self.table:
+                cells = ''.join(f'<{tag}{attributes}>{escape(text)}</{tag}>' for tag, text, attributes in row)
+                markup.append(f'<tr>{cells}</tr>')
+            markup.append('</table>')
+            fragment = '\n'.join(markup)
+            if len(fragment) <= 12000:
+                self.rows.append(('custom_html', fragment))
+                return
+        if self.table:
+            self.omitted.add('tables')
+        for row in values:
+            text = ' · '.join(value for value in row if value)[:6000]
+            if text:
+                self.rows.append(('p', text))
 
 
     def handle_starttag(self, tag, attrs):
@@ -471,7 +482,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         elif tag == 'hr':
             flush_text()
             blocks.append(block('divider'))
-        elif tag in {'blockquote', 'data_table', 'data_table_plain'}:
+        elif tag in {'blockquote', 'data_table', 'data_table_plain', 'custom_html'}:
             flush_text()
             blocks.append(block('quote' if tag == 'blockquote' else tag, '', value))
         else:
@@ -571,7 +582,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         messages = {
             'styles': 'Использованы стили редактора. Исходные CSS-стили перенесены только как поддерживаемые цвета.',
             'interactive': 'Скрипты, формы и интерактивные вставки требуют ручной настройки.',
-            'tables': 'Сложные таблицы перенесены в виде текста.',
+            'tables': 'Вложенные или слишком большие таблицы упрощены до текста.',
             'limits': 'Часть контента пропущена из-за ограничения размера или числа блоков.',
             'actions': 'Некоторые кнопки пропущены: для переноса нужны подпись и поддерживаемая ссылка.',
             'anchors': 'Некоторые ссылки на разделы пропущены: их цели отсутствуют среди импортированных блоков.',

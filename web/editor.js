@@ -224,7 +224,7 @@ function responsiveFields(box, page) {
     ['text_size', 'Размер текста, px', 14, 40, true],
     ['heading_size', 'Размер заголовков, px', 18, 96, true],
     ['button_height', 'Минимальная высота кнопок, px', 44, 80, true],
-    ['columns', 'Количество колонок', 1, 4, ['features', 'article_grid', 'gallery'].includes(kind) && block.kind !== 'carousel'],
+    ['columns', 'Количество колонок', 1, 4, ['features', 'article_grid', 'gallery'].includes(kind) && !['carousel', 'image_comparison'].includes(block.kind)],
     ['bar_padding', 'Отступы закреплённой панели, px', 4, 20, sticky],
     ['bar_opacity', 'Непрозрачность закреплённой панели, %', 85, 100, sticky],
     ['bar_max_width', 'Показывать кнопку до ширины, px', 320, 599, sticky],
@@ -637,7 +637,7 @@ function fields() {
       tabs: 'Одна строка — Вкладка|Текст', pros_cons: 'Одна строка — Плюс или минус|Описание',
       date: 'Формат даты — ГГГГ-ММ-ДД',
       rich_text: 'Разделяйте абзацы пустой строкой. Выделите текст для оформления.',
-      custom_html: 'Поддерживаются текстовые теги, списки и таблицы. Атрибуты, скрипты и внешние ресурсы исключаются.',
+      custom_html: 'Поддерживаются текстовые теги, списки и таблицы. Для ячеек поддерживаются colspan, rowspan и scope у заголовков. Скрипты и внешние ресурсы исключаются.',
       data_table: 'Одна строка на ряд, столбцы через |. Значения с | заключайте в двойные кавычки.',
       comparison: 'Одна строка — Критерий|Вариант A|Вариант B', quote: 'Заголовок используется как подпись к цитате' }[kind];
     const body = field(kind === 'custom_html' ? 'HTML-фрагмент' : 'Текст', block, 'body', { multiline: true, limit: 12000 });
@@ -660,7 +660,9 @@ function fields() {
       box.append(formats);
     }
     box.append(body);
-    if (hint) box.append(element('small', hint));
+    if (hint) box.append(element('small', block.kind === 'image_comparison'
+      ? 'Две строки в порядке сравнения — имя файла|описание. Чтобы заменить файл, удалите его строку.'
+      : hint));
   }
   if (media) {
     const label = element('label', 'Загрузить медиа');
@@ -669,8 +671,10 @@ function fields() {
     input.accept = media === 'video' ? 'video/mp4' : 'image/webp,image/jpeg,image/png';
     input.onchange = action(async () => {
       if (!input.files.length) return;
+      if (comparisonFull(block)) throw Error('Удалите одну строку перед добавлением изображения.');
       const result = await api('media', input.files[0], true);
       if (state.project !== project || !page.blocks.includes(block)) return;
+      if (comparisonFull(block)) return;
       if ((media === 'video') !== result.name.endsWith('.mp4')) {
         throw Error(media === 'video' ? 'Выберите MP4.' : 'Выберите PNG, JPEG или WebP.');
       }
@@ -699,6 +703,11 @@ function fields() {
   }
   if (kind === 'mobile_cta') box.append(element('small', 'На смартфоне показывается первая видимая кнопка с заполненной ссылкой.'));
   box.append(controls);
+}
+
+function comparisonFull(block) {
+  return block?.kind === 'image_comparison' && block.body.split(/\r?\n/)
+    .filter((line) => /^(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg)\s*\|/.test(line.trim())).length >= 2;
 }
 
 function dialog(title, items) {

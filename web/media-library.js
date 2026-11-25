@@ -64,9 +64,10 @@ $('media-library').onclick = action(async () => {
     const assign = element('button', 'В выбранный блок');
     const media = selected && (catalog.variants[selected.kind]?.media ||
       ({hero: 'image', image: 'image', text: 'image', video: 'video'}[selected.kind]));
-    assign.disabled = item.size === null || !(item.kind === media || (item.kind === 'image' && media === 'gallery'));
+    assign.disabled = item.size === null || comparisonFull(selected) || !(item.kind === media || (item.kind === 'image' && media === 'gallery'));
     assign.onclick = () => {
       if (state.project !== project || !activePage().blocks.includes(selected)) return;
+      if (comparisonFull(selected)) return;
       if (media === 'gallery') {
         selected.body = [selected.body.trimEnd(), item.filename + '|'].filter(Boolean).join('\n');
       } else {

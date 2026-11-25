@@ -121,7 +121,7 @@ def styles(blocks):
                     rules.append(f'{selector} .cta{{--accent:{settings["button_color"]};'
                                  'background:color-mix(in srgb,var(--accent),#151025 60%)}')
             if 'columns' in settings:
-                rules.append(f'{selector} .cards,{selector}.gallery:not(.carousel) .image-strip'
+                rules.append(f'{selector} .cards,{selector}.gallery:not(.carousel,.image_comparison) .image-strip'
                              f'{{grid-template-columns:repeat({settings["columns"]},minmax(0,1fr))}}')
             if 'video_width' in settings:
                 rules.append(f'{selector} video{{width:{settings["video_width"]}%}}')

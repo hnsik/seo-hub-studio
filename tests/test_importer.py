@@ -99,6 +99,19 @@ class StructuredImportTests(unittest.TestCase):
         self.assertEqual(blocks[3]['body'], 'After table')
         self.assertEqual(blocks[4]['kind'], 'data_table_plain')
 
+    def test_merged_and_mixed_table_cells_import_as_static_markup(self):
+        markup = ('<h1>Page</h1><table><tr><th colspan="2" onclick="skip()">A &amp; B</th></tr>'
+                  '<tr><th scope="row" rowspan="2">C</th><td>D<script>skip()</script></td></tr>'
+                  '<tr><td colspan="-1">E</td></tr></table><p>After</p>')
+        blocks = clean(from_html(markup, 'https://example.org/'))['blocks']
+        self.assertEqual(blocks[2]['kind'], 'custom_html')
+        self.assertIn('<th colspan="2">A &amp; B</th>', blocks[2]['body'])
+        self.assertIn('<th rowspan="2" scope="row">C</th><td>D</td>', blocks[2]['body'])
+        self.assertIn('<td>E</td>', blocks[2]['body'])
+        self.assertNotIn('skip', blocks[2]['body'])
+        self.assertEqual(blocks[3]['body'], 'After')
+
+
 class GalleryImportTests(unittest.TestCase):
     def test_gallery_deduplicates_content_and_skips_failed_resources(self):
         html = ('<meta property="og:image" content="/first.webp"><h1>Gallery</h1>'
@@ -140,7 +153,7 @@ class GalleryImportTests(unittest.TestCase):
     def test_report_groups_unsupported_html_and_complex_tables(self):
         markup = ('<html lang="en"><link rel="stylesheet" href="/theme.css"><h1>Page</h1>'
                   '<script>hidden()</script><iframe src="/widget"></iframe>'
-                  '<table><tr><td colspan="2">Merged cell</td></tr></table>')
+                  '<table><tr><td>Outer<table><tr><td>Inner</td></tr></table></td></tr></table>')
         report = {}
         page = clean(from_html(markup, 'https://example.org/', report=report))
         self.assertEqual(report['blocks'], len(page['blocks']))

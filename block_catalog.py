@@ -31,6 +31,7 @@ VARIANTS = {
     'pros_cons': Variant('Плюсы и минусы', 'pros_cons'),
     'accordion': Variant('Аккордеон', 'faq'),
     'tabs': Variant('Вкладки', 'tabs'),
+    'image_comparison': Variant('Сравнение изображений', 'gallery', 'gallery'),
     'carousel': Variant('Карусель изображений', 'gallery', 'gallery'),
     'breadcrumbs': Variant('Хлебные крошки', 'navigation'),
     'contents': Variant('Оглавление', 'contents'),
@@ -51,6 +52,8 @@ VARIANTS = {
     'data_table_plain': Variant('Таблица без заголовка', 'data_table'),
     'developer_info': Variant('Информация о разработчике', 'card'),
 }
+
+IMAGE_LIST_TYPES = {key for key, value in VARIANTS.items() if value.media == 'gallery'}
 
 ADAPTIVE_IMAGE_TYPES = {'hero', 'image', 'text', *(key for key, value in VARIANTS.items() if value.media == 'image')}
 

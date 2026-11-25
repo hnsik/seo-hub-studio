@@ -2,7 +2,7 @@
 from collections import defaultdict
 import re
 
-from block_catalog import LINK_LIST_TYPES, PAIR_TYPES, VARIANTS
+from block_catalog import IMAGE_LIST_TYPES, LINK_LIST_TYPES, PAIR_TYPES, VARIANTS
 from block_markup import table_rows
 from keywords import tokens
 from render import ASSET, pairs
@@ -33,7 +33,7 @@ def review(project):
                 words += len(normalized)
                 if len(normalized) >= 12:
                     repetitions[(language, ' '.join(normalized))].append((slug, label, block['title']))
-            if kind in {'gallery', 'carousel'}:
+            if kind in IMAGE_LIST_TYPES:
                 invalid = [line for line in body.splitlines() if line.strip() and
                            (not pairs(line) or not ASSET.fullmatch(pairs(line)[0][0].strip())
                             or pairs(line)[0][0].strip().endswith('.mp4'))]

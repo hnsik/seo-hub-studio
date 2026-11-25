@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile, ZIP_DEFLATED
 from io import BytesIO
 
-from block_catalog import FIXED_ORDER_TYPES, HERO_TYPES, VARIANTS
+from block_catalog import IMAGE_LIST_TYPES, FIXED_ORDER_TYPES, HERO_TYPES, VARIANTS
 from block_markup import html_frame, rich_text, table_rows
 from responsive import DEVICES, QUERIES, styles, visible
 
@@ -72,9 +72,10 @@ def adaptive_images(block):
 
 
 def block_images(block):
-    if block['kind'] in {'gallery', 'carousel'}:
-        yield from ((name.strip(), alt.strip()) for name, alt in pairs(block['body'])
-                    if ASSET.fullmatch(name.strip()) and not name.strip().endswith('.mp4'))
+    if block['kind'] in IMAGE_LIST_TYPES:
+        images = [(name.strip(), alt.strip()) for name, alt in pairs(block['body'])
+                  if ASSET.fullmatch(name.strip()) and not name.strip().endswith('.mp4')]
+        yield from (images[:2] if block['kind'] == 'image_comparison' else images)
     else:
         if block['image']:
             yield block['image'], block['alt']
@@ -239,7 +240,9 @@ def render(project, directory, preview=False, slug=''):
                 if path := asset_path(name, directory):
                     assets.add(path)
                     source = ('/assets/' if preview else 'assets/') + path.name
-                    images.append(f'<figure><img src="{source}" alt="{escape(alt)}" loading="lazy" decoding="async"></figure>')
+                    caption = f'<figcaption>{escape(alt)}</figcaption>' if b['kind'] == 'image_comparison' and alt else ''
+                    images.append(f'<figure><img src="{source}" alt="{escape(alt)}" loading="lazy" decoding="async">'
+                                  f'{caption}</figure>')
             sections.append(f'{prefix}>{heading}<div class="image-strip" tabindex="0">{"".join(images)}</div></section>')
         elif kind == 'tabs':
             panels = []
@@ -408,7 +411,7 @@ def audit(project, directory, slug=''):
     ]
 
 def mobile_media(block):
-    if block['kind'] in {'gallery', 'carousel'}:
+    if block['kind'] in IMAGE_LIST_TYPES:
         yield from block_images(block)
         return
     alternatives = adaptive_images(block)

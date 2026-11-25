@@ -15,6 +15,18 @@ VOID = {'br', 'hr'}
 DISCARD = {'script', 'style', 'template', 'iframe', 'object', 'svg', 'math'}
 
 
+def table_cell_attributes(tag, attrs):
+    if tag not in {'td', 'th'}:
+        return ''
+    spans = ((name, attrs.get(name) or '') for name in ('colspan', 'rowspan'))
+    values = [f' {name}="{value}"' for name, value in spans
+              if re.fullmatch(r'[1-9][0-9]{0,2}', value)]
+    scope = attrs.get('scope')
+    if tag == 'th' and scope in {'col', 'row', 'colgroup', 'rowgroup'}:
+        values.append(f' scope="{scope}"')
+    return ''.join(values)
+
+
 def rich_text(value):
     def format_paragraph(text):
         output = []
@@ -41,7 +53,7 @@ class StaticFragment(HTMLParser):
         if tag in DISCARD:
             self.discard.append(tag)
         elif not self.discard and tag in FRAGMENT_TAGS:
-            self.output.append(f'<{tag}>')
+            self.output.append(f'<{tag}{table_cell_attributes(tag, dict(attrs))}>')
             if tag not in VOID:
                 self.open.append(tag)
 

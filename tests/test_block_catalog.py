@@ -58,6 +58,28 @@ class BlockCatalogTests(unittest.TestCase):
                 self.assertEqual((target.assets / name).read_bytes(), content)
 
 
+    def test_image_comparison_keeps_two_described_images_through_export(self):
+        with TemporaryDirectory() as folder:
+            store = Store(folder)
+            content = (WEB / 'assets' / 'avia.webp').read_bytes()
+            name = sha256(content).hexdigest() + '.webp'
+            (store.assets / name).write_bytes(content)
+            comparison = block('image_comparison', 'Compare',
+                               f'{name}|Before < edit\ncrash.webp|After\npickaxe.webp|Extra')
+            site = store.create(project('Site', 'Description', '#000000', '#ffffff', [comparison]))
+            with TemporaryDirectory() as destination:
+                target = Store(destination)
+                restored = restore_backup(make_backup(site, store.assets), target)
+                self.assertEqual(restored['blocks'][0], comparison)
+                with ZipFile(BytesIO(export(restored, target.assets))) as archive:
+                    html = archive.read('index.html').decode()
+                    self.assertIn('assets/' + name, archive.namelist())
+                    self.assertIn('assets/crash.webp', archive.namelist())
+                    self.assertNotIn('assets/pickaxe.webp', archive.namelist())
+                self.assertIn('alt="Before &lt; edit"', html)
+                self.assertIn('<figcaption>After</figcaption>', html)
+                self.assertNotIn('Extra', html)
+
     def test_page_copy_retargets_authored_section_links(self):
         with TemporaryDirectory() as folder:
             store = Store(folder)
@@ -89,6 +111,7 @@ class BlockCatalogTests(unittest.TestCase):
             store = Store(folder)
             site = store.create(project('Site', 'Description', '#000000', '#ffffff', [
                 block('custom_html', 'Fragment', '<p class="leave-out"><strong>Hello</strong></p>'
+                      '<table><tr><th colspan="2" scope="row" onclick="bad()">Label</th></tr></table>'
                       '<script>unwanted()</script><img src="https://example.org/image.png">'),
                 block('rich_text', 'Rich', '**bold** and *italic* and `<example>`'),
                 block('data_table', 'Table', 'Metric|Value\n"A | B"|<tag>'),
@@ -101,6 +124,8 @@ class BlockCatalogTests(unittest.TestCase):
             source = parser.frame['srcdoc']
             self.assertIn('<strong>Hello</strong>', source)
             self.assertIn("default-src 'none'", source)
+            self.assertIn('<th colspan="2" scope="row">Label</th>', source)
+            self.assertNotIn('onclick', source)
             self.assertNotIn('leave-out', source)
             self.assertNotIn('unwanted()', source)
             self.assertNotIn('example.org', source)

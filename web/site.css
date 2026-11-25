@@ -87,6 +87,8 @@ hr{border:0;border-top:1px solid #ffffff18}
 .pros_cons ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:16px;list-style:none;padding:0}
 .pros_cons li{border-inline-start:3px solid var(--accent);padding-inline-start:12px}
 .gallery .image-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:12px}
+.image_comparison .image-strip{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}
+.image_comparison figcaption{overflow-wrap:anywhere;margin-top:.4em}
 .gallery figure{margin:0}
 .gallery img{display:block;width:100%;border-radius:10px}
 .carousel .image-strip{display:grid;grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:min(85%,28rem);overflow:auto;scroll-snap-type:x mandatory}
