@@ -151,3 +151,34 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn('site-order.js', files)
         self.assertIn(b'data-show-after="180"', files['index.html'])
         self.assertIn(b'class="mobile_cta cta-await-scroll"', files['index.html'])
+
+    def test_mobile_performance_counts_each_asset_once_and_uses_mobile_variant(self):
+        from tempfile import TemporaryDirectory
+
+        from presets import block, project
+        from render import mobile_performance
+
+        with TemporaryDirectory() as directory:
+            assets = Path(directory)
+            mobile, desktop, photo, video, missing = ['a' * 64 + '.webp', 'b' * 64 + '.webp',
+                                                       'c' * 64 + '.jpg', 'd' * 64 + '.mp4', 'e' * 64 + '.jpg']
+            for name, length in ((mobile, 25), (desktop, 35), (photo, 50), (video, 75)):
+                (assets / name).write_bytes(b'x' * length)
+            hero = block('hero', 'Hero', image=desktop)
+            hero['layout'] = {'mobile': {'image': mobile}}
+            hidden = block('image', 'Hidden', image=desktop)
+            hidden['layout'] = {'mobile': {'hidden': True}}
+            site = project('Performance test', '', '#112233', '#6644aa', [
+                hero, block('image', 'Same image', image=mobile),
+                block('image', 'Lazy', image=photo), block('video', image=video),
+                block('image', image=missing), hidden,
+            ])
+            report = mobile_performance(clean(site), assets)
+            rows = {entry['name']: entry for entry in report['resources']}
+            self.assertEqual(report['missing'], [missing])
+            self.assertNotIn(desktop, rows)
+            self.assertEqual(rows[mobile], dict(name=mobile, bytes=25, group='initial',
+                                                blocks=['Hero', 'Same image']))
+            self.assertEqual(report['totals']['deferred'], 50)
+            self.assertEqual(report['totals']['video'], 75)
+            self.assertEqual(report['totals']['initial'], 25 + rows['index.html']['bytes'] + rows['site.css']['bytes'])

@@ -407,20 +407,22 @@ def audit(project, directory, slug=''):
         ('Язык документа указан', bool(LANG.fullmatch(page['lang']))),
     ]
 
+def mobile_media(block):
+    if block['kind'] in {'gallery', 'carousel'}:
+        yield from block_images(block)
+        return
+    alternatives = adaptive_images(block)
+    name = alternatives['mobile'] or block['image'] or next(
+        (name for name in reversed(alternatives.values()) if name), '')
+    if name:
+        yield name, block['alt']
+
+
 def mobile_audit(project, directory, slug=''):
     page = page_data(project, slug)
     blocks = [block for block in page['blocks'] if visible(block, 'mobile')]
     heroes = [block for block in blocks if block['kind'] in HERO_TYPES]
-    images = []
-    for block in blocks:
-        if block['kind'] in {'gallery', 'carousel'}:
-            images.extend(block_images(block))
-            continue
-        alternatives = adaptive_images(block)
-        name = alternatives['mobile'] or block['image'] or next(
-            (name for name in reversed(alternatives.values()) if name), '')
-        if name:
-            images.append((name, block['alt']))
+    images = [(name, alt) for block in blocks for name, alt in mobile_media(block)]
     media = {path for name, _ in images if (path := asset_path(name, directory))}
     missing = any(not asset_path(name, directory) for name, _ in images)
     report = [
@@ -431,6 +433,44 @@ def mobile_audit(project, directory, slug=''):
         ('Страница содержит видимые блоки', bool(blocks)),
     ]
     return report
+
+def mobile_performance(project, directory, slug=''):
+    page = page_data(project, slug)
+    html, _ = render(project, directory, slug=slug)
+    files = {'index.html' if not slug else slug + '.html': (len(html.encode()), 'initial'),
+             'site.css': ((WEB / 'site.css').stat().st_size, 'initial')}
+    if '<script defer src="site-order.js">' in html:
+        files['site-order.js'] = ((WEB / 'site-order.js').stat().st_size, 'initial')
+    selected = {}
+    usages = {}
+    first_hero = next((block for block in page['blocks'] if block['kind'] in HERO_TYPES), None)
+    if project.get('favicon'):
+        selected[project['favicon']] = 'initial'
+    for block in page['blocks']:
+        if not visible(block, 'mobile'):
+            continue
+        for name, _ in mobile_media(block):
+            caption = block['title'] or block['kind']
+            labels = usages.setdefault(name, [])
+            if caption not in labels and len(labels) < 3:
+                labels.append(caption)
+            group = 'video' if name.endswith('.mp4') else 'initial' if block is first_hero else 'deferred'
+            if group == 'initial' or name not in selected:
+                selected[name] = group
+    missing = []
+    for name, group in selected.items():
+        path = asset_path(name, directory)
+        if path:
+            files[name] = (path.stat().st_size, group)
+        else:
+            missing.append(name)
+    totals = {group: 0 for group in ('initial', 'deferred', 'video')}
+    for size, group in files.values():
+        totals[group] += size
+    resources = [dict(name=name, bytes=size, group=group, blocks=usages.get(name, [])) for name, (size, group) in files.items()]
+    resources.sort(key=lambda item: (-item['bytes'], item['name']))
+    return dict(totals=totals, resources=resources[:20], resource_count=len(resources), missing=missing)
+
 
 def site_files(project, directory):
     pages = [('', 'index.html')] + [(p['slug'], p['slug'] + '.html') for p in project.get('pages', [])]

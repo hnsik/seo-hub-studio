@@ -789,6 +789,24 @@ function localAudit(mobile) {
 }
 $('audit').onclick = localAudit(false);
 $('audit-mobile').onclick = localAudit(true);
+$('mobile-performance').onclick = action(async () => {
+  const report = await api('mobile-performance', { ...state.project, audit_page: state.slug });
+  const format = new Intl.NumberFormat('ru', {minimumFractionDigits: 1, maximumFractionDigits: 1});
+  const size = (bytes) => format.format(bytes / 1024) + ' КиБ';
+  const labels = {initial: 'Начальные ресурсы', deferred: 'Отложенные изображения', video: 'Видео'};
+  const totals = Object.entries(labels).map(([key, label]) => element('p', `${label}: ${size(report.totals[key])}`));
+  const files = element('ol');
+  for (const resource of report.resources) {
+    const description = resource.blocks.length ? resource.blocks.join(', ') + ' · ' : '';
+    files.append(element('li', `${size(resource.bytes)} · ${description}${resource.name} · ${labels[resource.group]}`));
+  }
+  const items = [...totals, element('small',
+    'Размер несжатых файлов для мобильного макета. Данные сети, кеша и скрытых ресурсов браузера не измеряются.'), files];
+  if (report.resource_count > report.resources.length) items.push(element('small', 'Показаны 20 самых тяжёлых файлов.'));
+  if (report.missing.length) items.push(element('p', `Отсутствуют файлы: ${report.missing.join(', ')}`, 'warn'));
+  dialog('Вес страницы на смартфоне', items);
+});
+
 $('audit-site').onclick = action(async () => {
   const report = await api('audit-site', state.project);
   const summary = element('p', `Страниц: ${report.pages}. Замечаний: ${report.total}.`);

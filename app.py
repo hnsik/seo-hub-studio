@@ -15,7 +15,7 @@ from importer import MAX_BYTES as IMPORT_LIMIT, import_file, import_url
 from pages import change_page
 from block_catalog import editor_catalog
 from presets import TYPES, block, default_body, presets
-from render import WEB, asset_path, audit, export, mobile_audit, render
+from render import WEB, asset_path, audit, export, mobile_audit, mobile_performance, render
 from site_audit import check_site
 from storage import Conflict, Store, clean
 import ai_content
@@ -429,6 +429,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(link_manager.update(store, data))
         if path == '/api/audit-site':
             return self.json(check_site(clean(data), directory))
+        if path == '/api/mobile-performance':
+            return self.json(mobile_performance(clean(data), directory, data.get('audit_page', '')))
         if path == '/api/audit-mobile':
             return self.json(mobile_audit(clean(data), directory, data.get('audit_page', '')))
         if path == '/api/audit':
