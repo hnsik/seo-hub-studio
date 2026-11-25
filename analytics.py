@@ -1,4 +1,5 @@
 """Read-only reports from site owners' search analytics accounts."""
+from collections import defaultdict
 import csv
 from datetime import UTC, date, datetime
 from http.client import HTTPException, HTTPSConnection
@@ -11,7 +12,7 @@ from urllib.parse import quote, urlencode
 from render import external
 
 PROVIDERS = {'google': 'www.googleapis.com', 'yandex': 'api.webmaster.yandex.net'}
-DIMENSIONS = {'query', 'page', 'date', 'country', 'device'}
+DIMENSIONS = {'query', 'page', 'date', 'country', 'device', 'query_page'}
 COLUMNS = ('key', 'clicks', 'impressions', 'ctr', 'position')
 LIMIT = 250
 
@@ -83,17 +84,20 @@ def google(property_id, token, start, end, dimension):
         raise ValueError('Укажите точный URL ресурса Search Console или sc-domain:example.com.')
     if dimension not in DIMENSIONS:
         raise ValueError('Выберите параметр разбивки отчёта.')
+    dimensions = ['query', 'page'] if dimension == 'query_page' else [dimension]
     response = request('google', '/webmasters/v3/sites/' + quote(property_id, safe='') + '/searchAnalytics/query',
-                       token, {'startDate': str(start), 'endDate': str(end), 'dimensions': [dimension],
+                       token, {'startDate': str(start), 'endDate': str(end), 'dimensions': dimensions,
                                'rowLimit': LIMIT, 'type': 'web', 'dataState': 'final'})
     rows = []
     for row in response.get('rows', [])[:LIMIT]:
         keys = row.get('keys')
-        if not isinstance(keys, list) or not keys or not isinstance(keys[0], str):
+        if not isinstance(keys, list) or len(keys) != len(dimensions) or not all(isinstance(key, str) for key in keys):
             continue
         ctr = number(row.get('ctr'))
         rows.append(dict(key=keys[0], clicks=number(row.get('clicks')), impressions=number(row.get('impressions')),
                          ctr=ctr * 100 if ctr is not None and ctr <= 1 else None, position=number(row.get('position'))))
+        if dimension == 'query_page':
+            rows[-1]['page'] = keys[1]
     return rows, str(start), str(end)
 
 def yandex(host_id, token, start, end, device):
@@ -135,17 +139,35 @@ def load(data):
         rows, first, last = google(target, token, start, end, dimension)
     else:
         rows, first, last = yandex(target, token, start, end, field(data, 'device') or 'ALL')
-    return dict(provider=provider, target=target, dimension=dimension, start=first, end=last,
-                fetched=datetime.now(UTC).isoformat(), limit=LIMIT, rows=rows)
+    report = dict(provider=provider, target=target, dimension=dimension, start=first, end=last,
+                  fetched=datetime.now(UTC).isoformat(), limit=LIMIT, rows=rows)
+    if dimension == 'query_page':
+        report['overlaps'] = overlapping_queries(rows)
+    return report
+
+def overlapping_queries(rows):
+    matches = defaultdict(dict)
+    for row in rows:
+        if row['impressions'] and row.get('page'):
+            matches[row['key']][row['page']] = row['impressions']
+    overlaps = [dict(query=query, pages=len(urls), impressions=sum(urls.values()))
+                for query, urls in matches.items() if len(urls) > 1]
+    return sorted(overlaps, key=lambda row: (-row['impressions'], row['query']))
 
 def export_csv(report):
     output = StringIO(newline='')
     writer = csv.writer(output)
-    writer.writerow(['provider', 'property', 'dimension', 'start', 'end', *COLUMNS])
+    with_pages = report['dimension'] == 'query_page'
+    headers = ['key', 'page', *COLUMNS[1:]] if with_pages else COLUMNS
+    writer.writerow(['provider', 'property', 'dimension', 'start', 'end', *headers])
     for row in report['rows']:
         key = row['key']
         if key.lstrip().startswith(('=', '+', '-', '@')):
             key = "'" + key
+        columns = [key]
+        if with_pages:
+            path = row['page']
+            columns.append("'" + path if path.lstrip().startswith(('=', '+', '-', '@')) else path)
         writer.writerow([report['provider'], report['target'], report['dimension'], report['start'],
-                         report['end'], key, *(row[name] for name in COLUMNS[1:])])
+                         report['end'], *columns, *(row[name] for name in COLUMNS[1:])])
     return output.getvalue().encode('utf-8-sig')

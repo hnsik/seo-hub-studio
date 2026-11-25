@@ -11,7 +11,7 @@ $('analytics').onclick = action(async () => {
   token.type = 'password';
   token.autocomplete = 'off';
   const dimension = element('select');
-  const labels = { query: 'Запрос', page: 'Страница', date: 'Дата', country: 'Страна', device: 'Устройство' };
+  const labels = { query: 'Запрос', query_page: 'Запрос и страница', page: 'Страница', date: 'Дата', country: 'Страна', device: 'Устройство' };
   for (const [value, name] of Object.entries(labels)) dimension.add(new Option(name, value));
   const device = element('select');
   for (const [value, name] of Object.entries({ ALL: 'Все', DESKTOP: 'Компьютеры', MOBILE: 'Телефоны', TABLET: 'Планшеты', MOBILE_AND_TABLET: 'Телефоны и планшеты' })) {
@@ -58,9 +58,21 @@ $('analytics').onclick = action(async () => {
       output.append(element('p', 'Источник вернул пустой результат.'));
       return;
     }
+    const withPages = report.dimension === 'query_page';
+    if (withPages) {
+      const overlap = element('details');
+      overlap.append(element('summary', 'Запросы с показами по нескольким страницам'));
+      const list = element('ul');
+      for (const entry of report.overlaps ?? []) {
+        list.append(element('li', `${entry.query} · страниц: ${entry.pages}, показов: ${entry.impressions}`));
+      }
+      if (!list.childElementCount) list.append(element('li', 'В полученной выборке совпадений нет.'));
+      overlap.append(list, element('small', 'Совпадение — повод проверить страницы, а не подтверждение каннибализации.'));
+      output.append(overlap);
+    }
     const table = element('table');
     const headers = table.createTHead().insertRow();
-    for (const title of [labels[report.dimension], 'Клики', 'Показы', 'CTR, %', 'Средняя позиция']) {
+    for (const title of [...(withPages ? ['Запрос', 'Страница'] : [labels[report.dimension]]), 'Клики', 'Показы', 'CTR, %', 'Средняя позиция']) {
       const th = element('th', title);
       th.scope = 'col';
       headers.append(th);
@@ -68,7 +80,7 @@ $('analytics').onclick = action(async () => {
     const body = table.createTBody();
     for (const row of report.rows) {
       const line = body.insertRow();
-      for (const value of [row.key, row.clicks, row.impressions, row.ctr, row.position]) {
+      for (const value of [row.key, ...(withPages ? [row.page] : []), row.clicks, row.impressions, row.ctr, row.position]) {
         line.insertCell().textContent = value === null ? '—' : typeof value === 'number'
           ? value.toLocaleString('ru', { maximumFractionDigits: 2 }) : value;
       }

@@ -37,3 +37,15 @@ class AnalyticsTests(TestCase):
         report = dict(provider='google', target='sc-domain:example.com', dimension='query', start='2026-01-01',
                       end='2026-01-02', rows=[dict(key='=1+1', clicks=0, impressions=0, ctr=None, position=None)])
         self.assertIn(b"'=1+1", export_csv(report))
+
+class OverlapTests(TestCase):
+    def test_groups_only_queries_with_multiple_pages_and_positive_impressions(self):
+        data = dict(provider='google', target='sc-domain:example.org', token='sample-token',
+                    start='2026-10-01', end='2026-10-03', dimension='query_page')
+        rows = [{'keys': [query, 'https://example.org/' + key], 'impressions': impressions}
+                for query, key, impressions in [('term', 'a', 9), ('term', 'b', 4), ('other', 'a', 7), ('other', 'c', 0)]]
+        with patch('analytics.request', return_value={'rows': rows}) as call:
+            report = load(data)
+        self.assertEqual(call.call_args.args[3]['dimensions'], ['query', 'page'])
+        self.assertEqual(report['overlaps'], [{'query': 'term', 'pages': 2, 'impressions': 13}])
+        self.assertIn(b'key,page,clicks', export_csv(report))

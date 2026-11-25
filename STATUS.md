@@ -130,7 +130,7 @@ node --check web/editor.js
 | 81 | SERP Screenshot | Не начато |
 | 82 | Search Intent Analyzer | Частично — классификация по словам в запросе с указанием основания |
 | 83 | SEO Forecast | Не начато |
-| 84 | Cannibalization Checker | Не начато |
+| 84 | Cannibalization Checker | Частично — группы общих запросов по данным Search Console |
 | 85 | Indexing Diagnostics | Частично — canonical, noindex, robots.txt и sitemap |
 | 86 | Multi-Page Builder | Проверено — страницы, меню, SEO-поля, аудит и экспорт |
 | 87 | AI Theme Generator | Не начато |
