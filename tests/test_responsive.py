@@ -128,3 +128,13 @@ class ResponsiveTests(unittest.TestCase):
         cta['layout']['mobile']['button_color'] = 'red;background:blue'
         with self.assertRaises(ValueError):
             clean(self.project)
+
+    def test_responsive_order_bundles_script_only_when_needed(self):
+        from render import site_files
+
+        self.assertNotIn('site-order.js', site_files(clean(self.project), self.assets))
+        self.project['blocks'][2]['layout'] = {'mobile': {'order': 1}}
+        files = site_files(clean(self.project), self.assets)
+        self.assertTrue(files['site-order.js'].is_file())
+        self.assertIn(b'<script defer src="site-order.js"></script>', files['index.html'])
+        self.assertIn(b'data-content-order="3" data-order-mobile="1"', files['index.html'])

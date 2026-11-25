@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile, ZIP_DEFLATED
 from io import BytesIO
 
-from block_catalog import HERO_TYPES, VARIANTS
+from block_catalog import FIXED_ORDER_TYPES, HERO_TYPES, VARIANTS
 from block_markup import html_frame, rich_text, table_rows
 from responsive import DEVICES, QUERIES, styles, visible
 
@@ -90,6 +90,12 @@ def media_names(project):
         names.add(project['favicon'])
     return names
 
+def uses_responsive_order(page):
+    return any(block['kind'] not in FIXED_ORDER_TYPES and
+               any('order' in entry for entry in block.get('layout', {}).values())
+               for block in page['blocks'])
+
+
 def render(project, directory, preview=False, slug=''):
     page = page_data(project, slug)
     extra = project.get('pages', [])
@@ -123,7 +129,8 @@ def render(project, directory, preview=False, slug=''):
         return '<nav class="language-links" aria-label="Languages">' + ''.join(links) + '</nav>' if links else ''
 
     sticky_button = False
-    for b in page['blocks']:
+    responsive_order = uses_responsive_order(page)
+    for index, b in enumerate(page['blocks'], start=1):
         variant = VARIANTS.get(b['kind'])
         kind = variant.renderer if variant else b['kind']
         variant_class = f' {b["kind"]}' if variant and kind != b['kind'] else ''
@@ -152,6 +159,12 @@ def render(project, directory, preview=False, slug=''):
         href = page_link(b['url'])
         button = f'<a class="cta" href="{escape(href)}">{escape(b["button"])}</a>' if href and b['button'] else ''
         block_attr = f' data-block="{b["id"]}"'
+        if responsive_order and b['kind'] not in FIXED_ORDER_TYPES:
+            block_attr += f' data-content-order="{index}"'
+            for device in DEVICES:
+                order = b.get('layout', {}).get(device, {}).get('order')
+                if order is not None:
+                    block_attr += f' data-order-{device}="{order}"'
         prefix = f'<section class="{kind}{variant_class} wrap"{block_attr}'
         if kind == 'text' and not anchor:
             prefix += ' id="about"'
@@ -330,6 +343,10 @@ def render(project, directory, preview=False, slug=''):
         favicon_tag = f'<link rel="icon" type="image/png" href="{icon_url}">'
     robots = '<meta name="robots" content="noindex">' if preview or not base else ''
     css_path = '/site.css' if preview else 'site.css'
+    order_script = ''
+    if responsive_order:
+        script_path = '/site-order.js' if preview else 'site-order.js'
+        order_script = f'<script defer src="{script_path}"></script>'
     rtl = page['lang'].lower().split('-')[0] in {'ar', 'fa', 'he', 'ur', 'ps', 'dv', 'yi', 'sd', 'ug'}
     direction = ' dir="rtl"' if rtl else ''
     motion = ' motion' if project['motion'] else ''
@@ -340,7 +357,7 @@ def render(project, directory, preview=False, slug=''):
 <meta name="description" content="{escape(page['description'])}">
 {social}{favicon_tag}
 {robots}{canonical_tag}{alternates}<link rel="stylesheet" href="{css_path}">
-<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{styles(page['blocks'])}</style>
+<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{styles(page['blocks'])}</style>{order_script}
 </head><body class="site{motion}{" has-mobile-cta" if sticky_button else ""}">{''.join(sections)}</body></html>"""
     return html, assets
 
@@ -400,6 +417,8 @@ def site_files(project, directory):
     files = {'site.css': WEB / 'site.css'}
     for slug, filename in pages:
         html, assets = render(project, directory, slug=slug)
+        if uses_responsive_order(page_data(project, slug)):
+            files['site-order.js'] = WEB / 'site-order.js'
         files[filename] = html.encode()
         for path in sorted(assets):
             files['assets/' + path.name] = path

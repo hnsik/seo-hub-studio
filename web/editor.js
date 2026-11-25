@@ -219,6 +219,7 @@ function responsiveFields(box, page) {
   const media = catalog.variants[block.kind]?.media ?? ({hero: 'image', image: 'image', text: 'image', video: 'video'}[kind]);
   const sticky = kind === 'mobile_cta' && responsiveDevice === 'mobile';
   const numbers = [
+    ['order', 'Позиция в порядке чтения', 1, 100, !['hero', 'header', 'footer', 'mobile_cta'].includes(kind)],
     ['padding', 'Вертикальный отступ, px', 0, 128, kind !== 'mobile_cta'],
     ['text_size', 'Размер текста, px', 14, 40, true],
     ['heading_size', 'Размер заголовков, px', 18, 96, true],
@@ -263,6 +264,9 @@ function responsiveFields(box, page) {
       else status(`Укажите целое число от ${min} до ${max}.`, true);
     };
     box.append(wrap(label, input));
+  }
+  if (!['hero', 'header', 'footer', 'mobile_cta'].includes(kind)) {
+    box.append(element('small', `Текущая позиция ${page.blocks.indexOf(block) + 1}. Блоки сортируются внутри группы между шапкой, баннером и подвалом. При равных позициях действует исходный порядок.`));
   }
   box.append(wrap('Выключить анимацию блока', calm));
   if (sticky || ['header', 'navigation', 'contents', 'language_selector'].includes(kind)) {

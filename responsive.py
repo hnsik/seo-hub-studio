@@ -19,6 +19,7 @@ NUMERIC = {
     'bar_padding': (4, 20),
     'bar_opacity': (85, 100),
     'bar_max_width': (320, 599),
+    'order': (1, 100),
 }
 
 

@@ -181,5 +181,32 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(errors, [])
             browser.close()
 
+    def test_responsive_order_updates_dom_and_keyboard_order(self):
+        from presets import block, project
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            first = block('button', 'First section', button='First action', url='https://example.org/first')
+            second = block('button', 'Second section', button='Second action', url='https://example.org/second')
+            second['layout'] = {'mobile': {'order': 1}}
+            site = project('Order test', '', '#112233', '#6644aa',
+                           [block('hero', 'Hero'), first, second, block('footer', 'Footer')])
+            saved = server.store.create(site)
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 390, 'height': 800})
+            origin = f'http://127.0.0.1:{server.server_port}'
+            page.goto(f'{origin}/preview/{saved["id"]}')
+            expect(page.locator('body > section h2')).to_have_text(['Second section', 'First section'])
+            page.keyboard.press('Tab')
+            expect(page.get_by_role('link', name='Second action')).to_be_focused()
+            page.keyboard.press('Tab')
+            expect(page.get_by_role('link', name='First action')).to_be_focused()
+            page.set_viewport_size({'width': 1366, 'height': 800})
+            expect(page.locator('body > section h2')).to_have_text(['First section', 'Second section'])
+            expect(page.get_by_role('link', name='First action')).to_be_focused()
+            expect(page.locator('body > :first-child')).to_have_class('hero')
+            expect(page.locator('body > :last-child')).to_have_text('Footer')
+            browser.close()
+
+
 if __name__ == '__main__':
     unittest.main()

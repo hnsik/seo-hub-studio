@@ -61,5 +61,7 @@ PAIR_TYPES = {'facts', 'faq', 'features', 'glossary', 'timeline', *LINK_LIST_TYP
               *(key for key, value in VARIANTS.items() if value.renderer in {'facts', 'features', 'faq', 'pros_cons', 'tabs'})}
 
 
+FIXED_ORDER_TYPES = {*HERO_TYPES, 'header', 'sticky_header', 'mobile_header', 'footer', 'mobile_cta'}
+
 def editor_catalog():
     return {kind: {'renderer': spec.renderer, 'media': spec.media} for kind, spec in VARIANTS.items()}
