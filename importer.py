@@ -27,7 +27,7 @@ def resolve_public(host, port):
             raise ValueError('Импорт поддерживает только публичные адреса.')
     return addresses[0][4][0]
 
-def fetch_resource(url, allowed_types, limit, time_limit=20):
+def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None):
     deadline = monotonic() + time_limit
     for _ in range(5):
         parts = urlsplit(url)
@@ -51,7 +51,12 @@ def fetch_resource(url, allowed_types, limit, time_limit=20):
                     path += '?' + quote(parts.query, safe="/?:@%+;,=&-._~!()*'")
                 connection.request('GET', path, headers={'Accept': ','.join(sorted(allowed_types)),
                                                          'User-Agent': 'SEOHubStudio/1'})
+                certificate = (connection.sock.getpeercert()
+                               if observation is not None and isinstance(connection.sock, ssl.SSLSocket) else {})
                 response = connection.getresponse()
+                if observation is not None:
+                    observation.update(url=url, status=response.status, headers_ms=round((time_limit - deadline + monotonic()) * 1000),
+                                       expires=certificate.get('notAfter'), robots=', '.join(response.headers.get_all('X-Robots-Tag') or [])[:500])
                 if response.status in {301, 302, 303, 307, 308}:
                     location = response.getheader('Location')
                     if not location:

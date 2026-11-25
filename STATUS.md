@@ -83,7 +83,7 @@ node --check web/editor.js
 | 34 | Content Quality Checker | Частично — локальные проверки пустых блоков и незаполненных строк |
 | 35 | Duplicate Content Checker | Частично — совпадающие тексты между страницами одного языка |
 | 36 | SERP History | Не начато |
-| 37 | Site Health Monitor | Не начато |
+| 37 | Site Health Monitor | Частично — ручные проверки URL и история |
 | 38 | Version Control | Частично — история SQLite и откат |
 | 39 | Global Update Manager | Не начато |
 | 40 | Site Export | Проверено — статический ZIP |
@@ -131,7 +131,7 @@ node --check web/editor.js
 | 82 | Search Intent Analyzer | Частично — классификация по словам в запросе с указанием основания |
 | 83 | SEO Forecast | Не начато |
 | 84 | Cannibalization Checker | Не начато |
-| 85 | Indexing Diagnostics | Не начато |
+| 85 | Indexing Diagnostics | Частично — canonical, noindex, robots.txt и sitemap |
 | 86 | Multi-Page Builder | Проверено — страницы, меню, SEO-поля, аудит и экспорт |
 | 87 | AI Theme Generator | Не начато |
 | 88 | Animation Studio | Частично — переключаемая анимация баннера |
@@ -144,11 +144,11 @@ node --check web/editor.js
 | 95 | Global Search & Replace | Проверено — предпросмотр, применение с проверкой ревизии и история |
 | 96 | DNS Manager | Не начато |
 | 97 | Domain Expiration Monitor | Не начато |
-| 98 | SSL Monitor | Не начато |
+| 98 | SSL Monitor | Частично — сертификат при ручной проверке URL |
 | 99 | Hosting Comparison | Не начато |
 | 100 | Deployment Preview | Частично — Vercel Preview, локальные тесты, без живого деплоя |
 | 101 | Scheduled Publishing | Не начато |
 | 102 | Site Migration | Не начато |
-| 103 | Automatic Diagnostics | Не начато |
+| 103 | Automatic Diagnostics | Частично — локальные проверки опубликованного URL, по запросу |
 | 104 | Telegram Notifications | Не начато |
 | 105 | A/B Testing | Не начато |
