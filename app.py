@@ -40,6 +40,7 @@ import trends
 import finance
 import activity
 import bulk_styles
+import bulk_updates
 import rank_tracker
 import serp_archive
 import backlinks
@@ -549,6 +550,12 @@ class Handler(BaseHTTPRequestHandler):
             project['name'] = project['name'][:130] + ' — копия'
             project['base'] = ''
             return self.json(store.create(project))
+        if path == '/api/bulk-updates/blocks':
+            return self.json(bulk_updates.compatible_blocks(store, data))
+        if path == '/api/bulk-updates/preview':
+            return self.json({'projects': bulk_updates.preview(store, data)})
+        if path == '/api/bulk-updates/apply':
+            return self.json({'backups': bulk_updates.apply(store, data)})
         if path in {'/api/bulk-styles/preview', '/api/bulk-styles/apply', '/api/bulk-styles/backups'}:
             if path.endswith('/preview'):
                 return self.json({'projects': bulk_styles.preview(store, data)})

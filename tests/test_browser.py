@@ -424,6 +424,49 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_label('Исключить эту страницу из индекса', exact=True)).to_be_checked()
             browser.close()
 
+    def test_bulk_repairs_and_component_replacement_apply_the_preview(self):
+        import components
+        from presets import block, project
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            draft = project('Repair case', '', '#123456', '#ffffff', [
+                block('hero', body='Summary for the guide.'), block('text', 'Old section', 'Old details'),
+                block('text', 'Reviewed section', 'Reviewed details'),
+            ])
+            draft['title'] = ''
+            site = server.store.create(draft)
+            with server.store.connect() as db:
+                components.save(db, site, {'name': 'Reviewed', 'block': site['blocks'][2]['id']})
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Repair case', exact=True).click()
+            page.get_by_role('button', name='Проверить весь сайт').click()
+            page.get_by_role('dialog', name='SEO-аудит всего сайта').get_by_role(
+                'button', name='Открыть безопасные исправления').click()
+            modal = page.get_by_role('dialog', name='Массовые исправления')
+            preview = modal.get_by_role('button', name='Предпросмотр обновления')
+            apply = modal.get_by_role('button', name='Создать копии и применить')
+            preview.click()
+            expect(modal.get_by_text('Заголовок H1', exact=False)).to_be_visible()
+            self.assertEqual(server.store.get(site['id'])['title'], '')
+            apply.click()
+            expect(modal.get_by_role('status')).to_have_text('Обновлено проектов: 1')
+            self.assertEqual(server.store.get(site['id'])['title'], 'Repair case')
+
+            modal.get_by_label('Действие', exact=True).select_option('component')
+            modal.get_by_role('button', name='Найти блоки для замены').click()
+            modal.get_by_label('Repair case · Repair case · Old section', exact=True).check()
+            preview.click()
+            expect(modal.get_by_text('Old details → Reviewed details', exact=False)).to_be_visible()
+            apply.click()
+            expect(modal.get_by_role('status')).to_have_text('Обновлено проектов: 1')
+            saved = server.store.get(site['id'])
+            self.assertEqual(saved['blocks'][1]['id'], site['blocks'][1]['id'])
+            self.assertEqual(saved['blocks'][1]['title'], 'Reviewed section')
+            self.assertEqual(saved['blocks'][2], site['blocks'][2])
+            browser.close()
+
     def test_revision_notes_and_bulk_styles_are_recoverable(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
@@ -577,6 +620,7 @@ class BrowserTests(unittest.TestCase):
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
             page = browser.new_page(viewport={'width': 1440, 'height': 920})
             page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
             page.get_by_role('button', name='Дублировать', exact=True).click()
             expect(page.locator('#name')).to_have_text('Aviamasters — копия')
             page.get_by_role('button', name='Дубли контента').click()

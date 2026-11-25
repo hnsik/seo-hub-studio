@@ -25,6 +25,15 @@ def listing(project, query='', offset=0):
     ]
     return dict(total=len(rows), items=rows[offset:offset + 40])
 
+def valid_destination(page, known_paths, url):
+    anchors = {'#top': HERO_TYPES, '#about': {'text'}}
+    return bool(external(url) or url in known_paths or any(
+        entry['kind'] in anchors.get(url, ())
+        or (has_block_anchor(entry) and url == '#block-' + entry['id'])
+        for entry in page['blocks']
+    ))
+
+
 def update(store, data):
     return update_many(store, dict(data, selected=[data]))
 
@@ -44,7 +53,6 @@ def update_many(store, data):
                  for page, block, index, _, old_url in locations(project)}
     pages = {'index.html', *(page['slug'] + '.html' for page in project.get('pages', []))}
     edits = {}
-    anchors = {'#top': HERO_TYPES, '#about': {'text'}}
     for item in selected:
         if not isinstance(item, dict) or not isinstance(item.get('slug', ''), str) or not isinstance(item.get('block'), str):
             raise ValueError('Некорректная ссылка.')
@@ -57,12 +65,7 @@ def update_many(store, data):
         if key in edits:
             raise ValueError('Ссылка выбрана несколько раз.')
         page, block, old_url = inventory[key]
-        valid_anchor = any(
-            entry['kind'] in anchors.get(url, ())
-            or (has_block_anchor(entry) and url == '#block-' + entry['id'])
-            for entry in page['blocks']
-        )
-        if not (external(url) or url in pages or valid_anchor):
+        if not valid_destination(page, pages, url):
             raise ValueError('Выберите HTTP(S), существующую страницу или доступный якорь на каждой странице.')
         if old_url != item.get('previous'):
             raise Conflict('Адрес ссылки изменился.')

@@ -120,6 +120,7 @@ function open(project, slug = '') {
   $('name').textContent = project.name;
   displayProjects();
   selectPage(slug);
+  $('duplicate').disabled = false;
   status('✓ Открыт');
 }
 
@@ -1057,7 +1058,12 @@ $('audit-site').onclick = action(async () => {
     ? (report.indexing.excluded.length ? 'Исключены из индекса: ' + report.indexing.excluded.join(', ')
       : 'Все страницы сайта разрешены к индексации.')
     : 'Индексация отключена до указания публичного адреса.');
-  dialog('SEO-аудит всего сайта', [summary, indexing, list]);
+  const fixes = element('button', 'Открыть безопасные исправления');
+  fixes.onclick = action(async () => {
+    $('dialog').close();
+    await openBulkUpdates(true);
+  });
+  dialog('SEO-аудит всего сайта', [summary, indexing, fixes, list]);
 });
 async function download(endpoint, suffix) {
   await save();

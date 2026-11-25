@@ -59,7 +59,8 @@ $('project-activity').onclick = action(async () => {
   const actionNames = {created: 'Создание проекта', saved: 'Сохранение версии', restored: 'Восстановление версии',
     page_changed: 'Изменение страниц', links_changed: 'Изменение ссылок', replaced: 'Поиск и замена',
     ai_applied: 'Применение черновика ИИ', mcp_applied: 'Применение предложения MCP',
-    styles_changed: 'Массовое обновление оформления'};
+    styles_changed: 'Массовое обновление оформления', components_changed: 'Замена компонентов',
+    technical_fixed: 'Технические исправления'};
   const output = element('div', undefined, 'deployments');
   const navigation = element('div', undefined, 'segments');
   const feedback = element('p');
