@@ -17,6 +17,7 @@ try {
     python -m unittest discover -s tests -p test_cloudflare.py -v
     python -m unittest discover -s tests -p test_games.py -v
     python -m unittest discover -s tests -p test_competitors.py -v
+    python -m unittest discover -s tests -p test_internal_links.py -v
     python -m PyInstaller --noconfirm --clean --windowed --onedir --name SEOHubStudio --add-data "web:web" desktop.py
     python -m unittest discover -s tests -p test_mcp.py -v
     python -m PyInstaller --noconfirm --clean --console --onefile --name SEOHubStudio-MCP --add-data "web/assets:web/assets" mcp_server.py

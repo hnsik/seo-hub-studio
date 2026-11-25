@@ -21,6 +21,7 @@ import ai_content
 import analytics
 import cloudflare_pages
 import competitors
+import internal_links
 import games
 import media_library
 import mcp_proposals
@@ -137,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/site.css'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/site.css'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -283,6 +284,14 @@ class Handler(BaseHTTPRequestHandler):
             project = store.get(data.get('id'))
             with store.connect() as db:
                 return self.json(competitors.search(db, project['id'], data.get('url', '')))
+        if path == '/api/internal-links':
+            project = store.get(data.get('id'))
+            slug = data.get('page', '')
+            if not isinstance(slug, str):
+                raise ValueError('Некорректная страница.')
+            return self.json(internal_links.suggestions(project, slug))
+        if path == '/api/internal-links/apply':
+            return self.json(internal_links.apply(store, data))
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):

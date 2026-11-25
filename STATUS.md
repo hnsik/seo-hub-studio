@@ -61,7 +61,7 @@ node --check web/editor.js
 | 12 | AI Content Studio | Частично — редактор черновиков OpenAI, Gemini и Anthropic |
 | 13 | AI Image Studio | Не начато |
 | 14 | Localization Studio | Частично — языковые версии, переключатель, hreflang, x-default и RTL |
-| 15 | Internal Linking | Не начато |
+| 15 | Internal Linking | Частично — локальные предложения по общим словам и добавление блока ссылок |
 | 16 | Technical SEO Audit | Частично — аудит страницы и всего сайта, внутренние ссылки и повторяющиеся метаданные |
 | 17 | Index Monitor | Не начато |
 | 18 | Rank Tracker | Не начато |
