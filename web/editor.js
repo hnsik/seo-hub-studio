@@ -384,7 +384,9 @@ function fields() {
   if (!['divider', 'header'].includes(kind)) {
     const hint = { facts: 'Одна строка — Параметр|Значение', faq: 'Одна строка — Вопрос|Ответ',
       features: 'Одна строка — Особенность|Описание', links: 'Одна строка — Название|URL',
-      steps: 'Каждый шаг с новой строки' }[kind];
+      steps: 'Каждый шаг с новой строки', checklist: 'Каждый пункт с новой строки',
+      glossary: 'Одна строка — Термин|Определение', timeline: 'Одна строка — Дата|Событие',
+      comparison: 'Одна строка — Критерий|Вариант A|Вариант B', quote: 'Заголовок используется как подпись к цитате' }[kind];
     box.append(field('Текст', block, 'body', { multiline: true, limit: 12000 }));
     if (hint) box.append(element('small', hint));
   }
@@ -410,7 +412,7 @@ function fields() {
       if (kind !== 'video') box.append(field('Альтернативный текст', block, 'alt', { limit: 240 }));
     }
   }
-  if (['header', 'hero', 'text', 'image', 'video', 'links', 'notice', 'footer'].includes(kind)) {
+  if (['header', 'hero', 'text', 'image', 'video', 'links', 'notice', 'footer', 'quote', 'contact'].includes(kind)) {
     box.append(field('Текст кнопки', block, 'button', { limit: 100 }),
       field('Ссылка кнопки', block, 'url', { placeholder: 'https://… или guide.html', limit: 2000 }));
   }

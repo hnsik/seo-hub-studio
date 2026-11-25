@@ -43,3 +43,10 @@ hr{border:0;border-top:1px solid #ffffff18}
 .language-links{padding-inline:6px}
 .language-links a[aria-current=page]{font-weight:700;text-decoration:none}
 [dir=rtl] .hero img{inset-inline-start:auto;inset-inline-end:0}
+.quote blockquote{margin:0;border-inline-start:3px solid var(--accent);padding:0.35rem 1rem}
+.quote figcaption{margin-block-start:.7rem}
+.glossary dt{font-weight:700;margin-block-start:.65rem}
+.glossary dd{margin-inline-start:0}
+.timeline ol{padding-inline-start:1.6rem}
+.timeline li{padding-inline-start:.35rem}
+.contact address{font-style:normal}

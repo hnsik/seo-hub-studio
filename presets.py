@@ -7,6 +7,8 @@ TYPES = {
     'steps': 'Как играть', 'facts': 'Характеристики', 'faq': 'FAQ',
     'links': 'Источники и ссылки', 'notice': 'Правовая информация',
     'footer': 'Подвал', 'divider': 'Разделитель',
+    'quote': 'Цитата', 'glossary': 'Глоссарий', 'checklist': 'Чек-лист',
+    'timeline': 'Хронология', 'comparison': 'Сравнение', 'contact': 'Контакты',
 }
 
 def block(kind, title='', body='', image='', button='', url=''):

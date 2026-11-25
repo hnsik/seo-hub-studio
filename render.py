@@ -149,6 +149,29 @@ def render(project, directory, preview=False, slug=''):
             links = ''.join(f'<li><a href="{escape(url)}">{escape(label)}</a></li>'
                             for label, value in pairs(b['body']) if (url := page_link(value)))
             sections.append(f'{prefix}>{heading}<ul>{links}</ul>{button}</section>')
+        elif kind == 'quote':
+            sections.append(f'{prefix}><figure><blockquote>{paragraph}</blockquote><figcaption>{title}</figcaption></figure>{button}</section>')
+        elif kind == 'glossary':
+            rows = ''.join(f'<dt>{term}</dt><dd>{definition}</dd>' for term, definition in terms)
+            sections.append(f'{prefix}>{heading}<dl>{rows}</dl></section>')
+        elif kind == 'checklist':
+            rows = ''.join(f'<li>{escape(item.strip())}</li>' for item in b['body'].splitlines() if item.strip())
+            sections.append(f'{prefix}>{heading}<ul>{rows}</ul></section>')
+        elif kind == 'timeline':
+            rows = ''.join(f'<li><strong>{date}</strong><p>{event}</p></li>' for date, event in terms)
+            sections.append(f'{prefix}>{heading}<ol>{rows}</ol></section>')
+        elif kind == 'comparison':
+            rows = []
+            for line in b['body'].splitlines():
+                cells = [escape(cell.strip()) for cell in line.split('|')]
+                if len(cells) == 3:
+                    label, left, right = cells
+                    rows.append(f'<tr><th scope="row">{label}</th><td>{left}</td><td>{right}</td></tr>')
+            sections.append(f'{prefix}>{heading}<table><thead><tr><th scope="col">Критерий</th>'
+                            f'<th scope="col">Вариант A</th><th scope="col">Вариант B</th></tr></thead>'
+                            f'<tbody>{"".join(rows)}</tbody></table></section>')
+        elif kind == 'contact':
+            sections.append(f'{prefix}>{heading}<address>{paragraph}{button}</address></section>')
         elif kind == 'footer':
             sections.append(f'<footer{block_attr}><div class="wrap"><strong>{title}</strong>{paragraph}{button}</div></footer>')
         elif kind == 'divider':
