@@ -121,6 +121,8 @@ class Document(HTMLParser):
         self.images = []
         self.links = []
         self.link_href = ''
+        self.link_kind = 'reference'
+        self.link_label = ''
         self.link_text = []
         self.lists = []
         self.details_depth = 0
@@ -188,7 +190,7 @@ class Document(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
-        if tag in {'script', 'form', 'iframe', 'video', 'audio', 'object', 'embed', 'canvas'}:
+        if tag in {'script', 'form', 'button', 'iframe', 'video', 'audio', 'object', 'embed', 'canvas'}:
             self.omitted.add('interactive')
         if tag == 'style' or attrs.get('style') or (tag == 'link' and 'stylesheet' in (attrs.get('rel') or '').lower().split()):
             self.omitted.add('styles')
@@ -231,6 +233,11 @@ class Document(HTMLParser):
             self.navigation_depth += 1
         if not self.hidden and tag == 'a' and len(self.links) < 40:
             self.link_href = (attrs.get('href') or '')[:2000]
+            self.link_label = (attrs.get('aria-label') or '')[:180]
+            classes = (attrs.get('class') or '').lower().split()
+            action = (attrs.get('role') or '').lower() == 'button' or any(
+                name in {'btn', 'button', 'cta', 'wp-block-button__link', 'elementor-button'} for name in classes)
+            self.link_kind = 'action' if action else 'navigation' if self.navigation_depth else 'reference'
             self.link_text = []
         if not self.hidden and (self.table_depth or tag == 'table' and not self.details_depth):
             self.start_table(tag, attrs)
@@ -270,10 +277,13 @@ class Document(HTMLParser):
         if self.hidden and self.hidden[-1] == tag:
             self.hidden.pop()
         if not self.hidden and tag == 'a':
-            caption = ' '.join(''.join(self.link_text).split())[:180]
+            caption = ' '.join((''.join(self.link_text).strip() or self.link_label).split())[:180]
             if caption and self.link_href and len(self.links) < 40:
-                self.links.append((caption, self.link_href, bool(self.navigation_depth)))
-            self.link_href = ''
+                self.links.append((caption, self.link_href, self.link_kind))
+            elif self.link_kind == 'action':
+                self.omitted.add('actions')
+            self.link_href = self.link_label = ''
+            self.link_kind = 'reference'
             self.link_text = []
         if not self.hidden and tag == 'nav' and self.navigation_depth:
             self.navigation_depth -= 1
@@ -323,7 +333,7 @@ class Document(HTMLParser):
                     self.table_cell[1].append(data)
             elif self.details_depth:
                 (self.summary if self.in_summary else self.answer).append(data)
-            elif self.current:
+            elif self.current and not (self.current == 'p' and self.link_href and self.link_kind == 'action'):
                 self.content.append(data)
         if self.link_href and not self.hidden:
             self.link_text.append(data)
@@ -400,7 +410,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
     for index, (tag, value) in enumerate(doc.rows):
         if index == first_h1:
             continue
-        if len(blocks) >= 94:
+        if len(blocks) >= 93:
             doc.omitted.add('limits')
             break
         if tag in {'ol', 'ul', 'accordion'}:
@@ -430,15 +440,17 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
     flush_list()
     flush_text()
     anchors = {**fallback_anchors, **anchors}
-    navigation, references = [], []
+    link_rows = {'navigation': [], 'action': [], 'reference': []}
     source_page = urldefrag(source).url
     destinations = set()
-    for caption, reference, in_navigation in sorted(doc.links, key=lambda item: not item[2]):
+    for caption, reference, kind in sorted(doc.links, key=lambda item: item[2] == 'reference'):
         reference = reference.strip()
         try:
             url = urljoin(source, reference)
             target, fragment = urldefrag(url)
         except ValueError:
+            if kind == 'action':
+                doc.omitted.add('actions')
             continue
         if fragment and (reference.startswith('#') or target == source_page):
             url = anchors.get(unquote(fragment), '')
@@ -446,19 +458,33 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
                 doc.omitted.add('anchors')
                 continue
         elif not external(url):
+            if kind == 'action':
+                doc.omitted.add('actions')
             continue
         caption = caption.replace('|', ' ').strip()
-        if not caption or len(url) > 1800 or '|' in url or url in destinations:
+        if not caption or len(url) > 1800 or '|' in url:
+            if kind == 'action':
+                doc.omitted.add('actions')
+            continue
+        destination = (kind == 'action', url)
+        if destination in destinations:
             continue
         line = caption + '|' + url
-        rows = navigation if in_navigation else references
+        rows = link_rows[kind]
         if sum(len(entry) + 1 for entry in rows) + len(line) > 12000:
             doc.omitted.add('limits')
             continue
-        destinations.add(url)
+        destinations.add(destination)
         rows.append(line)
+    navigation, actions, references = (link_rows[kind] for kind in ('navigation', 'action', 'reference'))
     if navigation:
         blocks.insert(1, block('navigation', 'Навигация исходной страницы', '\n'.join(navigation)))
+    if actions:
+        if len(actions) == 1 and len(actions[0].partition('|')[0]) <= 100:
+            caption, _, url = actions[0].partition('|')
+            blocks.append(block('button', button=caption, url=url))
+        else:
+            blocks.append(block('button_group', 'Кнопки исходной страницы', '\n'.join(actions)))
     if references:
         blocks.append(block('links', 'Ссылки исходной страницы', '\n'.join(references)))
     if source:
@@ -483,11 +509,12 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
             'interactive': 'Скрипты, формы и интерактивные вставки требуют ручной настройки.',
             'tables': 'Сложные таблицы перенесены в виде текста.',
             'limits': 'Часть контента пропущена из-за ограничения размера или числа блоков.',
+            'actions': 'Некоторые кнопки пропущены: для переноса нужны подпись и поддерживаемая ссылка.',
             'anchors': 'Некоторые ссылки на разделы пропущены: их цели отсутствуют среди импортированных блоков.',
             'images_skipped': 'Изображения пропущены. Их можно добавить в редакторе.',
             'images_failed': 'Некоторые изображения не удалось загрузить в поддерживаемом формате.',
         }
-        report.update(blocks=len(blocks), images=len(images), links=len(navigation) + len(references),
+        report.update(blocks=len(blocks), images=len(images), links=len(navigation) + len(actions) + len(references),
                       warnings=[message for key, message in messages.items() if key in doc.omitted])
     data = project(headline[:140], doc.description, doc.background, doc.accent, blocks)
     return dict(data, title=title, lang=doc.lang, motion=False)

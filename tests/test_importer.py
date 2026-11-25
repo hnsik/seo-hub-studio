@@ -207,3 +207,31 @@ class GalleryImportTests(unittest.TestCase):
             label, href = row.split('|')
             self.assertEqual(html.count(f'id="{href[1:]}"'), 1)
             self.assertIn(f'href="{href}">{label}</a>', html)
+
+    def test_action_links_become_editable_buttons(self):
+        from render import render
+
+        markup = ('<h1>Page</h1><nav><a href="#target">Menu</a></nav>'
+                  '<h2 id="target">Target</h2><p>Information.</p>'
+                  '<p><a class="btn btn-primary" href="#target">Jump</a></p>'
+                  '<a role="button" href="/join" aria-label="Join"><span></span></a>'
+                  '<a class="cta" href="javascript:void(0)">Unsupported</a>'
+                  '<button type="submit">Submit</button>')
+        report = {}
+        page = clean(from_html(markup, 'https://example.org/page', report=report))
+        group = next(item for item in page['blocks'] if item['kind'] == 'button_group')
+        text = next(item for item in page['blocks'] if item['kind'] == 'text')
+        self.assertEqual(text['body'], 'Information.')
+        target = '#block-' + text['id']
+        self.assertEqual(group['body'], f'Jump|{target}\nJoin|https://example.org/join')
+        self.assertEqual(report['links'], 3)
+        self.assertTrue(any('кнопки пропущены' in warning for warning in report['warnings']))
+        html, _ = render(page, Path('web/assets'))
+        self.assertIn(f'class="cta" href="{target}">Jump</a>', html)
+        self.assertNotIn('Unsupported', html)
+
+    def test_one_action_uses_single_button_block(self):
+        markup = '<h1>Page</h1><a class="button" href="https://example.org/start">Start</a>'
+        page = clean(from_html(markup, ''))
+        button = next(item for item in page['blocks'] if item['kind'] == 'button')
+        self.assertEqual((button['button'], button['url']), ('Start', 'https://example.org/start'))
