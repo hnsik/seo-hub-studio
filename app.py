@@ -53,7 +53,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Security-Policy',
                          f"default-src 'none'; script-src http://127.0.0.1:{self.server.server_port}/site-order.js; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
                          if preview else
-                         "default-src 'self'; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+                         "default-src 'self'; img-src 'self' blob:; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         if download:
             self.send_header('Content-Disposition', f'attachment; filename="{download}"')
         try:

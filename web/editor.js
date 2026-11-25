@@ -304,50 +304,8 @@ function responsiveFields(box, page) {
       selection('crop', 'Фокус кадрирования', {center:'По центру', top:'Сверху', bottom:'Снизу', left:'Слева', right:'Справа'}));
     if (device === 'mobile' && (layout.image || block.image)) {
       const optimize = element('button', 'Создать облегчённую WebP-копию');
-      optimize.onclick = action(async () => {
-        optimize.disabled = true;
-        const original = block.image;
-        const mobile = block.layout?.mobile?.image;
-        const matches = () => state.project === project && page.blocks.includes(block) &&
-          block.image === original && block.layout?.mobile?.image === mobile;
-        try {
-          const response = await fetch('/assets/' + (mobile || original));
-          if (!response.ok) throw Error('Исходное изображение недоступно.');
-          const source = await response.blob();
-          const bitmap = await createImageBitmap(source);
-          let optimized;
-          try {
-            const scale = Math.min(1, 960 / Math.max(bitmap.width, bitmap.height));
-            const canvas = element('canvas');
-            canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-            canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-            canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-            optimized = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.78));
-          } finally {
-            bitmap.close();
-          }
-          if (!optimized || optimized.type !== 'image/webp') throw Error('WebP-копию создать не удалось.');
-          if (!matches()) return;
-          if (optimized.size >= source.size) {
-            status('Исходное изображение уже легче WebP-копии.');
-            return;
-          }
-          const uploaded = await api('media', optimized, true);
-          if (!matches()) return;
-          block.layout ??= {};
-          block.layout.mobile ??= {};
-          block.layout.mobile.image = uploaded.name;
-          changed();
-          if (device === responsiveDevice && block.id === state.selected && state.tab === 'responsive') fields();
-          await save();
-          if (state.project === project) {
-            status(`✓ Мобильная копия сохранена: ${Math.round(source.size / 1024)} → ${Math.round(optimized.size / 1024)} КиБ`);
-          }
-        } finally {
-          optimize.disabled = false;
-        }
-      });
-      box.append(optimize, element('small', 'Создаёт статическую копию до 960 px по длинной стороне.'));
+      optimize.onclick = () => mobileImageDialog(block, page, project);
+      box.append(optimize);
     }
     if (layout.image) {
       const remove = element('button', 'Убрать изображение устройства');
@@ -357,6 +315,127 @@ function responsiveFields(box, page) {
   }
   box.append(element('small', 'Смартфон до 599 px, планшет 600–1023 px, десктоп от 1024 px.'));
 
+}
+
+function mobileImageDialog(block, page, project) {
+  const original = block.image;
+  const mobile = block.layout?.mobile?.image;
+  const matches = () => state.project === project && page.blocks.includes(block) &&
+    block.image === original && block.layout?.mobile?.image === mobile;
+  const panel = $('dialog');
+  const sourceUrl = '/assets/' + (mobile || original);
+
+  function numberField(label, min, max, value) {
+    const wrapper = element('label', label);
+    const input = element('input');
+    Object.assign(input, {type: 'number', min, max, value, required: true});
+    wrapper.append(input);
+    return [wrapper, input];
+  }
+
+  const [widthField, width] = numberField('Длинная сторона, px', 320, 1600, 960);
+  const [qualityField, quality] = numberField('Качество WebP, %', 40, 95, 78);
+  const generate = element('button', 'Сравнить изображения');
+  const apply = element('button', 'Применить WebP для смартфона', 'primary');
+  apply.disabled = true;
+  const feedback = element('p');
+  feedback.setAttribute('role', 'status');
+  const originals = element('img');
+  originals.src = sourceUrl;
+  originals.alt = 'Исходное изображение';
+  const copy = element('img');
+  copy.alt = 'Мобильная WebP-копия';
+  const sizes = element('p');
+  const comparison = element('div', undefined, 'webp-comparison');
+  comparison.append(originals, copy);
+  comparison.hidden = true;
+
+  let previewUrl = '';
+  let candidate;
+  let source;
+  let closed = false;
+  function clearPreview() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = '';
+    candidate = undefined;
+    comparison.hidden = true;
+    copy.removeAttribute('src');
+    sizes.textContent = '';
+    apply.disabled = true;
+  }
+  panel.addEventListener('close', () => { closed = true; clearPreview(); }, {once: true});
+  width.oninput = quality.oninput = clearPreview;
+  generate.onclick = async () => {
+    if (!width.reportValidity() || !quality.reportValidity()) return;
+    clearPreview();
+    generate.disabled = width.disabled = quality.disabled = true;
+    feedback.textContent = 'Создаём копию…';
+    try {
+      if (!source) {
+        const response = await fetch(sourceUrl);
+        if (!response.ok) throw Error('Исходное изображение недоступно.');
+        source = await response.blob();
+      }
+      const bitmap = await createImageBitmap(source);
+      const canvas = element('canvas');
+      const originalDimensions = `${bitmap.width} × ${bitmap.height} px`;
+      let optimized;
+      try {
+        const scale = Math.min(1, width.valueAsNumber / Math.max(bitmap.width, bitmap.height));
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+        optimized = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', quality.valueAsNumber / 100));
+      } finally {
+        bitmap.close();
+      }
+      if (closed) return;
+      if (!optimized || optimized.type !== 'image/webp') throw Error('WebP-копию создать не удалось.');
+      const format = bytes => new Intl.NumberFormat('ru', {maximumFractionDigits: 1}).format(bytes / 1024);
+      sizes.textContent = `${format(source.size)} → ${format(optimized.size)} КиБ · ${originalDimensions} → ${canvas.width} × ${canvas.height} px`;
+      previewUrl = URL.createObjectURL(optimized);
+      copy.src = previewUrl;
+      comparison.hidden = false;
+      if (optimized.size < source.size) {
+        candidate = optimized;
+        apply.disabled = false;
+        feedback.textContent = '';
+      } else feedback.textContent = 'Копия не меньше исходника. Попробуйте уменьшить размер или качество.';
+    } catch (error) {
+      feedback.textContent = error.message;
+    } finally {
+      generate.disabled = width.disabled = quality.disabled = false;
+    }
+  };
+  apply.onclick = async () => {
+    if (!candidate || !matches()) {
+      clearPreview();
+      feedback.textContent = 'Исходное изображение изменилось. Откройте настройки блока заново.';
+      return;
+    }
+    apply.disabled = generate.disabled = width.disabled = quality.disabled = true;
+    try {
+      const uploaded = await api('media', candidate, true);
+      if (closed) return;
+      if (!matches()) throw Error('Исходное изображение изменилось. Откройте настройки блока заново.');
+      block.layout ??= {};
+      block.layout.mobile ??= {};
+      block.layout.mobile.image = uploaded.name;
+      changed();
+      panel.close();
+      if (block.id === state.selected && state.tab === 'responsive') fields();
+      await save();
+      if (state.project === project) status('✓ Мобильная копия сохранена.');
+    } catch (error) {
+      if (closed) status(error.message, true);
+      else feedback.textContent = error.message;
+    } finally {
+      apply.disabled = !candidate;
+      generate.disabled = width.disabled = quality.disabled = false;
+    }
+  };
+  dialog('Мобильная WebP-копия', [widthField, qualityField, generate, comparison, sizes,
+    element('small', 'Копия статическая. Исходник сохраняется в проекте.'), apply, feedback]);
 }
 
 function socialSettings(page, project) {
