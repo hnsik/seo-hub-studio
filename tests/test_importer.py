@@ -80,3 +80,12 @@ class StructuredImportTests(unittest.TestCase):
         self.assertEqual(blocks[2]['kind'], 'accordion')
         self.assertEqual(blocks[2]['body'], 'Rules FAQ|Read the rules. Play safely.\nAnother question|Another answer')
         self.assertEqual(blocks[3]['body'], 'End.')
+
+
+    def test_ignores_stray_head_inside_body(self):
+        markup = ('<html><head><title>Original</title></head><body><head><title>Duplicate</title>'
+                  '<script>discard()</script><h1>Heading</h1><p>Visible text.</p></body></html>')
+        result = clean(from_html(markup, 'https://example.org/'))
+        self.assertEqual(result['title'], 'Original')
+        self.assertEqual(result['blocks'][1]['title'], 'Heading')
+        self.assertEqual(result['blocks'][2]['body'], 'Visible text.')

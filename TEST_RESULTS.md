@@ -8,3 +8,29 @@
 
 - Основа сессии — коммит `4bf1f45d8ce7788e5ec91d0026cacd00d84cf149` ветки `windows-release-validation`. Проверены [Windows tests](https://github.com/hnsik/seo-hub-studio/actions/runs/45641731360) и [Windows x64](https://github.com/hnsik/seo-hub-studio/actions/runs/45641731367) базового коммита.
 - На Linux с Python 3.12 и системным Chromium прошёл 91 тест. Покрыты экспорт каталога, восстановление галереи из ZIP, импорт HTML-аккордеона, взаимодействие с вкладками и повторное открытие галереи в редакторе. Три стартовых лендинга проверены на отсутствие горизонтальной прокрутки при ширинах 320–1366 px в заданной матрице. Синтаксис всех `web/*.js` проверен Node.js.
+
+### 17 референсов из §15
+
+Проверка от 25 ноября 2026 года. HTML получен по HTTPS через сетевой клиент среды и передан парсеру. Каждый из 17 документов преобразован в проект, сохранён в SQLite, повторно открыт и экспортирован в ZIP с `index.html`. Изображения при этом не загружались. Встроенный импорт по URL из облачной среды завершился отказом прямого соединения для 16 адресов и тайм-аутом для `wheel-out.ru`. Сквозную загрузку из приложения на Windows и визуальное соответствие референсам ещё предстоит проверить.
+
+| Референс | Язык | Блоков |
+| --- | --- | ---: |
+| aviamastersfaq.co.uk | en | 52 |
+| avia-masters2.uk | en | 38 |
+| towerrushonlinegame.org | en-IN | 20 |
+| tower-rush-play.ca | en-CA | 54 |
+| fallingpickaxe.cc | ru | 38 |
+| lightningstormgame.ru | ru | 15 |
+| mainkr.vercel.app | ru | 15 |
+| falling-pickaxe.vip/en | en | 30 |
+| towerush.mobi | ru | 54 |
+| viper-royale.live/ru/ | ru | 21 |
+| viperroyale.io | en | 27 |
+| wheel-out.ru | ru | 22 |
+| wheelout.best | ru | 29 |
+| wheelout.org | en | 24 |
+| tappybird.ing | en | 42 |
+| tappybirds.com | en | 8 |
+| tappy-bird-game.ru | ru-RU | 16 |
+
+Для `wheel-out.ru` начальный прогон выявил повторный открывающий `head` внутри `body`: парсер пропускал основной текст. После исправления этот документ прошёл весь сценарий от разбора до ZIP. Добавлены регрессии для такого HTML и сохранения ссылок на разделы при копировании страницы.

@@ -7,6 +7,7 @@ import unittest
 from backup import make_backup, restore_backup
 from block_catalog import VARIANTS
 from link_manager import listing
+from pages import change_page
 from presets import TYPES, block, project
 from render import WEB, audit, export, render
 from site_audit import check_site
@@ -55,3 +56,23 @@ class BlockCatalogTests(unittest.TestCase):
                 restored = restore_backup(data, target)
                 self.assertEqual(restored['blocks'][1]['body'], name + '|A < B')
                 self.assertEqual((target.assets / name).read_bytes(), content)
+
+
+    def test_page_copy_retargets_authored_section_links(self):
+        with TemporaryDirectory() as folder:
+            store = Store(folder)
+            heading = block('rich_text', 'Chapter', 'Text')
+            target = '#block-' + heading['id']
+            site = store.create(project('Site', 'Description', '#000000', '#ffffff', [
+                heading, block('button_group', 'Links', 'Jump| ' + target + '\n'),
+                block('button', button='Jump', url=target),
+            ]))
+            copied = change_page(store, {'id': site['id'], 'revision': site['revision'],
+                                        'action': 'duplicate', 'slug': 'copy', 'name': 'Copy'})
+            original, new = copied['blocks'], copied['pages'][0]['blocks']
+            new_target = '#block-' + new[0]['id']
+            self.assertEqual(original[2]['url'], target)
+            self.assertEqual(new[1]['body'], 'Jump| ' + new_target + '\n')
+            self.assertEqual(new[2]['url'], new_target)
+            html, _ = render(copied, store.assets, slug='copy')
+            self.assertEqual(html.count('href="' + new_target + '"'), 2)

@@ -101,6 +101,7 @@ class Document(HTMLParser):
         self.accent = '#8b5cf6'
         self.background = '#101827'
         self.in_title = False
+        self.in_body = False
         self.hidden = []
         self.current = None
         self.content = []
@@ -121,7 +122,10 @@ class Document(HTMLParser):
         attrs = dict(attrs)
         if tag == 'html' and LANG.fullmatch(attrs.get('lang') or ''):
             self.lang = attrs['lang']
-        if tag == 'body':
+        if tag == 'body' and (not self.hidden or self.hidden == ['head']):
+            self.in_body = True
+            self.hidden.clear()
+            self.in_title = False
             # Extract a single literal color without importing or evaluating CSS.
             declarations = (attrs.get('style') or '').split(';')
             for declaration in declarations:
@@ -143,9 +147,9 @@ class Document(HTMLParser):
                 self.description = content[:700]
             elif name == 'theme-color' and HEX.fullmatch(content):
                 self.accent = content
-        if tag == 'title':
+        if tag == 'title' and not self.in_body and not self.title:
             self.in_title = True
-        if tag in SKIP:
+        if tag in SKIP and (tag != 'head' or not self.in_body):
             self.hidden.append(tag)
         if not self.hidden and tag == 'img' and len(self.images) < 8:
             address = attrs.get('src') or attrs.get('data-src') or ''

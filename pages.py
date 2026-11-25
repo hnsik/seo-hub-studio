@@ -1,6 +1,7 @@
 from copy import deepcopy
 from uuid import uuid4
 
+from block_catalog import LINK_LIST_TYPES
 from presets import block
 from render import page_data
 
@@ -33,8 +34,23 @@ def change_page(store, data):
             if action == 'localize':
                 entry['lang'] = data.get('language')
                 entry['translation_of'] = source.get('translation_of') or source_slug or 'index'
+            anchors = {}
             for content in entry['blocks']:
+                original = content['id']
                 content['id'] = uuid4().hex
+                if content['kind'] in {'text', 'rich_text'} and content['title']:
+                    anchors[f'#block-{original}'] = f'#block-{content["id"]}'
+            for content in entry['blocks']:
+                content['url'] = anchors.get(content['url'], content['url'])
+                if content['kind'] in LINK_LIST_TYPES:
+                    rows = []
+                    for row in content['body'].splitlines(keepends=True):
+                        caption, separator, destination = row.partition('|')
+                        target = destination.strip()
+                        if separator and target in anchors:
+                            destination = destination.replace(target, anchors[target], 1)
+                        rows.append(caption + separator + destination)
+                    content['body'] = ''.join(rows)
         else:
             entry = dict(title=name, description='', lang=project['lang'],
                          blocks=[block('header', project['name']), block('hero', name)])
