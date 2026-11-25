@@ -31,8 +31,9 @@ def save_report(db, ident, report):
                (ident, report['provider'], json.dumps(report, ensure_ascii=False)))
     return report
 
-def request(provider, path, token, data=None):
-    connection = HTTPSConnection(PROVIDERS[provider], timeout=20)
+def request(provider, path, token, data=None, *, inspection=False):
+    host = 'searchconsole.googleapis.com' if inspection and provider == 'google' else PROVIDERS[provider]
+    connection = HTTPSConnection(host, timeout=20)
     try:
         body = json.dumps(data).encode() if data is not None else None
         authorization = ('Bearer ' if provider == 'google' else 'OAuth ') + token

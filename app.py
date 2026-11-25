@@ -22,6 +22,7 @@ import analytics
 import cloudflare_pages
 import competitors
 import site_health
+import indexing
 import editorial
 import internal_links
 import games
@@ -101,6 +102,11 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path.startswith('/api/indexing/'):
+                ident = path.removeprefix('/api/indexing/')
+                store.get(ident)
+                with store.connect() as db:
+                    return self.json(indexing.history(db, ident))
             if path.startswith('/api/site-health/'):
                 ident = path.removeprefix('/api/site-health/')
                 store.get(ident)
@@ -145,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/site.css'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/site.css'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -304,6 +310,11 @@ class Handler(BaseHTTPRequestHandler):
             report = site_health.capture(data.get('url'))
             with store.connect() as db:
                 return self.json(site_health.save(db, project['id'], report))
+        if path == '/api/indexing/inspect':
+            project = store.get(data.get('id'))
+            report = indexing.inspect(data)
+            with store.connect() as db:
+                return self.json(indexing.save(db, project['id'], report))
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -356,6 +367,7 @@ def make_server(root, port=0):
         games.create_tables(db)
         competitors.create_tables(db)
         site_health.create_tables(db)
+        indexing.create_tables(db)
     server.catalog = presets()
     return server
 

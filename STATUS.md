@@ -63,7 +63,7 @@ node --check web/editor.js
 | 14 | Localization Studio | Частично — языковые версии, переключатель, hreflang, x-default и RTL |
 | 15 | Internal Linking | Частично — локальные предложения по общим словам и добавление блока ссылок |
 | 16 | Technical SEO Audit | Частично — аудит страницы и всего сайта, внутренние ссылки и повторяющиеся метаданные |
-| 17 | Index Monitor | Не начато |
+| 17 | Index Monitor | Частично — Google URL Inspection по запросу и история |
 | 18 | Rank Tracker | Не начато |
 | 19 | Backlink Monitor | Не начато |
 | 20 | Content Refresh | Не начато |
