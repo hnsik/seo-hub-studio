@@ -180,6 +180,14 @@ class BrowserTests(unittest.TestCase):
             expect(game_dialog.get_by_role('button', name='Создать проект по карточке')).to_be_enabled()
             game_dialog.get_by_role('button', name='Создать проект по карточке').click()
             expect(page.frame_locator('#preview').locator('h1')).to_have_text('Test Game')
+            page.get_by_role('button', name='Импорт HTML').click()
+            page.get_by_label('Локальный HTML-файл').set_input_files({
+                'name': 'local.html', 'mimeType': 'text/html',
+                'buffer': b'<h1>Local import</h1><p>Offline content.</p>',
+            })
+            page.get_by_role('button', name='Импортировать файл').click()
+            expect(page.locator('#name')).to_have_text('Local import')
+            expect(page.frame_locator('#preview').get_by_text('Offline content.')).to_be_visible()
             self.assertEqual(errors, [])
             browser.close()
 

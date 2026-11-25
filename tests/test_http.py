@@ -68,6 +68,19 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(restored['blocks'], saved['blocks'])
         self.assertEqual(restored['base'], '')
 
+    def test_local_html_import_never_downloads_images(self):
+        html = ('<html lang="en"><h1>Local file</h1><p>Editable text.</p>'
+                '<img src="https://example.org/banner.png"><a href="/relative">Relative</a>'
+                '<a href="https://example.org/docs">Public link</a></html>')
+        with patch('importer.fetch_resource') as fetch:
+            status, imported = self.request('/api/import-file', html.encode('utf-8-sig'))
+            fetch.assert_not_called()
+        self.assertEqual(status, 200)
+        self.assertEqual(imported['name'], 'Local file')
+        self.assertEqual(imported['blocks'][-1]['body'], 'Public link|https://example.org/docs')
+        self.assertEqual(imported['blocks'][1]['image'], '')
+        self.assertEqual(self.request('/api/import-file', b'\xff')[0], 400)
+
     def test_imported_project_can_be_edited_and_exported(self):
         html = '<html lang="en"><title>Import</title><h1>My page</h1><h2>Section</h2><p>Example text.</p></html>'
         with patch('importer.fetch_html', return_value=(html, 'https://example.org/')):

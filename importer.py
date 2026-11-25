@@ -293,7 +293,7 @@ class Document(HTMLParser):
         self.current = None
         self.content.clear()
 
-def from_html(html, source, assets=None):
+def from_html(html, source, assets=None, include_gallery=False):
     doc = Document()
     doc.feed(html)
     doc.close()
@@ -364,36 +364,65 @@ def from_html(html, source, assets=None):
         navigation.append(line)
     if navigation:
         blocks.append(block('links', 'Ссылки исходной страницы', '\n'.join(navigation)))
-    blocks.append(block('links', 'Источник', button='Открыть исходную страницу', url=source))
+    if source:
+        blocks.append(block('links', 'Источник', button='Открыть исходную страницу', url=source))
     if assets is not None:
         candidates = ([(doc.social_image, doc.social_alt)] if doc.social_image else []) + doc.images
-        seen = set()
-        for reference, alt in candidates:
-            try:
-                url = urljoin(source, reference)
-            except ValueError:
-                continue
-            if url in seen or not external(url):
-                continue
-            seen.add(url)
-            try:
-                payload, _, _ = fetch_resource(url, IMAGE_TYPES, 1_500_000, time_limit=7)
-                ext = media_type(payload)
-                if ext not in {'webp', 'png', 'jpg'}:
-                    continue
-            except ValueError:
-                if len(seen) >= 2:
-                    break
-                continue
-            name = f'{sha256(payload).hexdigest()}.{ext}'
-            write_asset(assets, name, payload)
+        images = collect_images(candidates, source, assets, include_gallery)
+        if images:
+            name, alt = images[0]
             blocks[1].update(image=name, alt=alt)
-            break
+        if len(images) > 1:
+            rows = [f'{name}|{alt}' for name, alt in images[1:]]
+            blocks.append(block('gallery', 'Изображения исходной страницы', '\n'.join(rows)))
     data = project(headline[:140], doc.description, doc.background, doc.accent, blocks)
     return dict(data, title=title, lang=doc.lang, motion=False)
 
-def import_url(url, assets=None):
+def collect_images(candidates, source, assets, include_gallery):
+    limit = 4 if include_gallery else 1
+    attempts = 6 if include_gallery else 2
+    per_request = 4 if include_gallery else 7
+    deadline = monotonic() + (16 if include_gallery else 14)
+    seen_urls, seen_files, result = set(), set(), []
+    for reference, alt in candidates:
+        try:
+            url = urljoin(source, reference)
+        except ValueError:
+            continue
+        if url in seen_urls or not external(url):
+            continue
+        remaining = deadline - monotonic()
+        if len(seen_urls) >= attempts or remaining <= 0:
+            break
+        seen_urls.add(url)
+        try:
+            payload, _, _ = fetch_resource(url, IMAGE_TYPES, MAX_BYTES, time_limit=min(per_request, remaining))
+            ext = media_type(payload)
+        except ValueError:
+            continue
+        if ext not in {'webp', 'png', 'jpg'}:
+            continue
+        name = f'{sha256(payload).hexdigest()}.{ext}'
+        if name in seen_files:
+            continue
+        write_asset(assets, name, payload)
+        seen_files.add(name)
+        result.append((name, ' '.join(alt.split())))
+        if len(result) == limit:
+            break
+    return result
+
+
+def import_file(raw):
+    try:
+        html = raw.decode('utf-8-sig')
+    except UnicodeDecodeError as exc:
+        raise ValueError('Сохраните HTML-файл в кодировке UTF-8.') from exc
+    return from_html(html, '')
+
+
+def import_url(url, assets=None, include_gallery=False):
     if not isinstance(url, str) or len(url) > 2000:
         raise ValueError('Введите корректный адрес страницы.')
     html, source = fetch_html(url.strip())
-    return from_html(html, source, assets)
+    return from_html(html, source, assets, include_gallery)

@@ -581,9 +581,9 @@ function dialog(title, items) {
   $('dialog').showModal();
 }
 
-async function create(endpoint, payload) {
+async function create(endpoint, payload, raw = false) {
   await save();
-  const project = await api(endpoint, payload);
+  const project = await api(endpoint, payload, raw);
   catalog = await api('library');
   open(project);
 }
@@ -828,27 +828,50 @@ $('import').onclick = () => {
   const label = element('label', 'Адрес публичной страницы');
   label.append(input);
   const note = element('small', 'Заголовки, текст и метаданные станут редактируемыми блоками. Используются стили редактора.');
-  const mediaOption = element('label', 'Скопировать главное изображение, если у меня есть право его использовать');
-  const includeImage = element('input');
-  includeImage.type = 'checkbox';
-  mediaOption.append(includeImage);
+  const mediaOption = element('label', 'Изображения с разрешением на использование');
+  const media = element('select');
+  media.add(new Option('Пропустить изображения', 'none'));
+  media.add(new Option('Только главное изображение', 'hero'));
+  media.add(new Option('Главное изображение и до трёх в галерею', 'gallery'));
+  mediaOption.append(media);
+
+  const fileLabel = element('label', 'Локальный HTML-файл');
+  const file = element('input');
+  file.type = 'file';
+  file.accept = '.html,.htm,text/html';
+  fileLabel.append(file);
+
   const progress = element('p', '');
   progress.setAttribute('role', 'status');
-  const button = element('button', 'Импортировать');
-  button.onclick = async () => {
-    button.disabled = true;
-    progress.textContent = 'Загружаем страницу…';
+  const button = element('button', 'Импортировать URL');
+  const fileButton = element('button', 'Импортировать файл');
+  const submit = async (endpoint, payload, raw = false) => {
+    button.disabled = fileButton.disabled = true;
+    progress.textContent = raw ? 'Читаем HTML-файл…' : 'Загружаем страницу…';
     try {
-      await create('import-url', { url: input.value, include_image: includeImage.checked });
+      await create(endpoint, payload, raw);
       $('dialog').close();
     } catch (error) {
       progress.textContent = error.message;
     } finally {
-      button.disabled = false;
+      button.disabled = fileButton.disabled = false;
     }
   };
+  button.onclick = () => {
+    if (!input.value || !input.reportValidity()) return;
+    submit('import-url', {
+      url: input.value, include_image: media.value === 'hero', include_gallery: media.value === 'gallery'
+    });
+  };
+  fileButton.onclick = () => {
+    if (!file.files.length) {
+      progress.textContent = 'Выберите HTML-файл.';
+      return;
+    }
+    submit('import-file', file.files[0], true);
+  };
   input.onkeydown = (event) => { if (event.key === 'Enter') button.click(); };
-  dialog('Импорт по URL', [label, note, mediaOption, button, progress]);
+  dialog('Импорт HTML', [label, mediaOption, button, fileLabel, fileButton, note, progress]);
   input.focus();
 };
 $('history').onclick = action(async () => {

@@ -98,3 +98,27 @@ class StructuredImportTests(unittest.TestCase):
         self.assertEqual(blocks[2]['body'], 'Item|Value\n"A | B"|4')
         self.assertEqual(blocks[3]['body'], 'After table')
         self.assertEqual(blocks[4]['kind'], 'data_table_plain')
+
+class GalleryImportTests(unittest.TestCase):
+    def test_gallery_deduplicates_content_and_skips_failed_resources(self):
+        html = ('<meta property="og:image" content="/first.webp"><h1>Gallery</h1>'
+                '<img src="/copy.webp"><img src="/missing.webp">'
+                '<img src="/second.webp" alt="Second&#10; image"><img src="/third.webp">')
+        fixtures = Path(__file__).resolve().parents[1] / 'web/assets'
+
+        def fetch(url, *_args, **_kwargs):
+            filename = {'first': 'avia', 'copy': 'avia', 'second': 'crash', 'third': 'pickaxe'}.get(
+                url.rsplit('/', 1)[-1].removesuffix('.webp'))
+            if not filename:
+                raise ValueError('Unavailable image.')
+            return (fixtures / (filename + '.webp')).read_bytes(), url, 'utf-8'
+
+        with TemporaryDirectory() as directory, patch('importer.fetch_resource', side_effect=fetch) as request:
+            assets = Path(directory)
+            page = clean(from_html(html, 'https://example.org/', assets, include_gallery=True))
+            gallery = next(block for block in page['blocks'] if block['kind'] == 'gallery')
+            rows = gallery['body'].splitlines()
+            self.assertEqual(len(rows), 2)
+            self.assertTrue(rows[0].endswith('|Second image'))
+            self.assertEqual(len(list(assets.iterdir())), 3)
+            self.assertEqual(request.call_count, 5)
