@@ -210,7 +210,68 @@ $('research').onclick = action(async () => {
     pages.append(saveClusters);
   }
   clusterButton.onclick = () => showClusters(true).catch(showError);
-  controls.append(apply, clusterButton, exportButton);
+  const trendButton = element('button', 'Динамика спроса');
+  let trendOffset = 0;
+  async function showTrends() {
+    const report = await api('research/trends', { ...payload(), offset: trendOffset });
+    results.replaceChildren();
+    pages.replaceChildren();
+    const summary = 'Сравниваются две последние даты по одному запросу, GEO, устройству и источнику.';
+    if (!report.items.length) {
+      reportStatus('Нет сопоставимых дат. ' + summary);
+      return;
+    }
+    reportStatus(`Ряды ${trendOffset + 1}–${trendOffset + report.items.length} из ${report.total}. ${summary}`);
+    for (const entry of report.items) {
+      const row = element('details');
+      row.append(element('summary', [entry.query, entry.country, entry.language, entry.engine,
+        entry.region, entry.city, entry.device, entry.source].filter(Boolean).join(' · ')));
+      row.append(element('p', `${entry.previous}: ${entry.before} → ${entry.latest}: ${entry.after}`));
+      row.append(element('p', `Изменение: ${entry.delta}${entry.percent === null ? '' : ' (' + entry.percent + '%)'}`));
+      results.append(row);
+    }
+    for (const [title, delta, disabled] of [['Назад', -30, !trendOffset], ['Далее', 30, trendOffset + 30 >= report.total]]) {
+      const button = element('button', title);
+      button.disabled = disabled;
+      button.onclick = () => { trendOffset += delta; showTrends().catch(showError); };
+      pages.append(button);
+    }
+  }
+  function reportStatus(message) { report.textContent = message; }
+  trendButton.onclick = () => { trendOffset = 0; showTrends().catch(showError); };
+
+  const forecastButton = element('button', 'Сценарии трафика');
+  forecastButton.onclick = () => {
+    const box = element('div');
+    const volume = element('input');
+    volume.type = 'number';
+    volume.min = 0;
+    const labels = ['Консервативный', 'Базовый', 'Оптимистичный'];
+    const rates = labels.map(() => {
+      const input = element('input');
+      input.type = 'number';
+      input.min = 0;
+      input.max = 100;
+      input.step = 'any';
+      return input;
+    });
+    const calculate = element('button', 'Рассчитать');
+    const output = element('p');
+    box.append(element('small', 'Введите частотность и предполагаемые CTR. Оценка кликов = частотность × CTR. Сценарий предполагает показ при каждом поиске.'), label('Частотность за период', volume));
+    rates.forEach((input, index) => box.append(label(labels[index] + ' CTR, %', input)));
+    calculate.onclick = async () => {
+      try {
+        if ([volume, ...rates].some(input => input.value === '' || !input.validity.valid)) throw Error('Заполните все поля допустимыми числами.');
+        const clicks = await api('research/forecast', { volume: Number(volume.value), ctrs: rates.map(input => Number(input.value)) });
+        output.textContent = clicks.map((value, index) => labels[index] + ' · ' + value).join(' | ') + ' расчётных кликов за период';
+      } catch (error) { output.textContent = error.message; }
+    };
+    box.append(calculate, output);
+    results.replaceChildren(box);
+    pages.replaceChildren();
+    report.textContent = 'Сценарный расчёт по заданным допущениям';
+  };
+  controls.append(apply, clusterButton, trendButton, forecastButton, exportButton);
   dialog('GEO Research', [uploadFields, csvHint, label('Сохранённые исследования', picker),
     filterFields, weightsBox, controls, report, results, pages]);
   $('dialog').classList.add('geo-dialog');

@@ -31,6 +31,7 @@ import mcp_proposals
 import keywords
 import publishing
 import research
+import trends
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -315,6 +316,16 @@ class Handler(BaseHTTPRequestHandler):
             report = indexing.inspect(data)
             with store.connect() as db:
                 return self.json(indexing.save(db, project['id'], report))
+        if path == '/api/research/trends':
+            with store.connect() as db:
+                dataset = research.get_dataset(db, data.get('id'))
+            offset = data.get('offset', 0)
+            if type(offset) is not int or offset < 0:
+                raise ValueError('Некорректная страница результатов.')
+            rows = research.select_rows(dataset['rows'], data.get('filters', {}), dict.fromkeys(research.FACTORS, 1))
+            return self.json(trends.compare(rows, offset))
+        if path == '/api/research/forecast':
+            return self.json(trends.scenarios(data.get('volume'), data.get('ctrs')))
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):

@@ -48,7 +48,7 @@ node --check web/editor.js
 | № | Функция | Статус |
 | ---: | --- | --- |
 | 1 | GEO Research | Частично — импорт CSV, сравнение GEO, Opportunity Score и экспорт |
-| 2 | Trend Finder | Не начато |
+| 2 | Trend Finder | Частично — сравнение частотности по датам в импортированных данных |
 | 3 | Keyword Research | Не начато |
 | 4 | Keyword Clustering | Частично — локальная группировка данных GEO, удаление дублей и экспорт кластеров |
 | 5 | Competitor Scanner | Частично — сравнение статического HTML публичной страницы и локального проекта |
@@ -129,7 +129,7 @@ node --check web/editor.js
 | 80 | Competitor Change Monitor | Частично — сравнение сохранённых снимков после ручного запуска |
 | 81 | SERP Screenshot | Не начато |
 | 82 | Search Intent Analyzer | Частично — классификация по словам в запросе с указанием основания |
-| 83 | SEO Forecast | Не начато |
+| 83 | SEO Forecast | Частично — расчёт трёх сценариев по заданной частотности и CTR |
 | 84 | Cannibalization Checker | Частично — группы общих запросов по данным Search Console |
 | 85 | Indexing Diagnostics | Частично — canonical, noindex, robots.txt и sitemap |
 | 86 | Multi-Page Builder | Проверено — страницы, меню, SEO-поля, аудит и экспорт |
