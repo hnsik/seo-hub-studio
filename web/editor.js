@@ -329,6 +329,46 @@ function socialSettings(page, project) {
   return group;
 }
 
+async function editPalettes(project) {
+  const picker = element('select');
+  picker.setAttribute('aria-label', 'Палитра');
+  const name = element('input');
+  name.maxLength = 120;
+  const label = element('label', 'Название новой палитры');
+  label.append(name);
+  const feedback = element('p');
+  feedback.setAttribute('role', 'status');
+  const apply = element('button', 'Применить палитру', 'primary');
+  const keep = element('button', 'Сохранить текущие цвета');
+  const palettes = await api('palettes');
+  if (state.project !== project) return;
+  function append(palette) {
+    picker.add(new Option(palette.name, palette.id));
+  }
+  palettes.forEach(append);
+  keep.onclick = async () => {
+    keep.disabled = true;
+    try {
+      const palette = await api('palettes/save', { name: name.value, background: project.background, accent: project.accent });
+      palettes.push(palette);
+      append(palette);
+      picker.value = palette.id;
+      feedback.textContent = 'Палитра сохранена.';
+    } catch (error) { feedback.textContent = error.message; }
+    finally { keep.disabled = false; }
+  };
+  apply.onclick = () => {
+    const palette = palettes.find(item => item.id === picker.value);
+    if (!palette || state.project !== project) return;
+    project.background = palette.background;
+    project.accent = palette.accent;
+    $('dialog').close();
+    fields();
+    changed();
+  };
+  dialog('Палитры сайта', [picker, apply, label, keep, feedback]);
+}
+
 function fields() {
   const project = state.project;
   const box = $('fields');
@@ -337,7 +377,9 @@ function fields() {
   const page = activePage();
   if (state.tab === 'responsive') { responsiveFields(box, page); return; }
   if (state.tab === 'design') {
-    box.append(field('Цвет фона', project, 'background', { type: 'color' }),
+    const palettes = element('button', 'Палитры сайта');
+    palettes.onclick = action(() => editPalettes(project));
+    box.append(palettes,field('Цвет фона', project, 'background', { type: 'color' }),
       field('Цвет акцента', project, 'accent', { type: 'color' }),
       field('Анимация баннера', project, 'motion', { type: 'checkbox' }));
     return;

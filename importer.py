@@ -99,6 +99,7 @@ class Document(HTMLParser):
         self.title = ''
         self.description = ''
         self.accent = '#8b5cf6'
+        self.background = '#101827'
         self.in_title = False
         self.hidden = []
         self.current = None
@@ -112,6 +113,17 @@ class Document(HTMLParser):
         attrs = dict(attrs)
         if tag == 'html' and LANG.fullmatch(attrs.get('lang') or ''):
             self.lang = attrs['lang']
+        if tag == 'body':
+            # Extract a single literal color without importing or evaluating CSS.
+            declarations = (attrs.get('style') or '').split(';')
+            for declaration in declarations:
+                key, separator, value = declaration.partition(':')
+                color = value.strip()
+                if separator and key.strip().lower() in {'background', 'background-color'} and HEX.fullmatch(color):
+                    channels = [int(color[index:index + 2], 16) for index in (1, 3, 5)]
+                    # Keep the imported background compatible with the fixed light text theme.
+                    if sum(channel * weight for channel, weight in zip(channels, (0.213, 0.715, 0.072))) <= 75:
+                        self.background = color.lower()
         if tag == 'meta':
             name, content = (attrs.get('name') or '').lower(), attrs.get('content') or ''
             property_name = (attrs.get('property') or '').lower()
@@ -207,7 +219,7 @@ def from_html(html, source, assets=None):
             write_asset(assets, name, payload)
             blocks[1].update(image=name, alt=alt)
             break
-    data = project(headline[:140], doc.description, '#101827', doc.accent, blocks)
+    data = project(headline[:140], doc.description, doc.background, doc.accent, blocks)
     return dict(data, title=title, lang=doc.lang, motion=False)
 
 def import_url(url, assets=None):

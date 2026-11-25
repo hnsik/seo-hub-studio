@@ -49,3 +49,12 @@ class ImportTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class ColorImportTests(unittest.TestCase):
+    def test_imports_literal_dark_body_colors_only(self):
+        for style, expected in [('background-color: #223344', '#223344'),
+                                ('background: url(https://example.org/abc)', '#101827'),
+                                ('background: #ffffff', '#101827')]:
+            html = f'<html><body style="{style}"><h1>Import</h1></body></html>'
+            result = from_html(html, 'https://example.org')
+            self.assertEqual(result['background'], expected)

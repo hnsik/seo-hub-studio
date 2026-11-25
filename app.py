@@ -34,6 +34,7 @@ import research
 import trends
 import finance
 import components
+import themes
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -105,6 +106,9 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path == '/api/palettes':
+                with store.connect() as db:
+                    return self.json(themes.list_palettes(db))
             if path == '/api/components':
                 with store.connect() as db:
                     return self.json(components.listing(db))
@@ -356,6 +360,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/components/block':
             with store.connect() as db:
                 return self.json(components.instantiate(db, data.get('component')))
+        if path == '/api/palettes/save':
+            with store.connect() as db:
+                palette = themes.save_palette(db, data)
+            return self.json(palette)
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -411,6 +419,7 @@ def make_server(root, port=0):
         indexing.create_tables(db)
         finance.create_tables(db)
         components.create_tables(db)
+        themes.create_tables(db)
     server.catalog = presets()
     return server
 
