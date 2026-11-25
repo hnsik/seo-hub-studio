@@ -15,6 +15,15 @@ class ResearchTests(unittest.TestCase):
         self.assertIsNone(selected[0]['score'])
         self.assertEqual(selected[0]['coverage'], 0)
 
+    def test_location_filters_match_imported_region_and_city(self):
+        rows = read_csv((HEADER + ',region,city\n' +
+                         ROW + ',São Paulo,Campinas\n' +
+                         ROW + ',Minas Gerais,Belo Horizonte').encode())
+        weights = weights_from(dict.fromkeys(FACTORS, 1))
+        self.assertEqual(select_rows(rows, {'region': 'são paulo', 'city': 'campinas'}, weights)[0]['city'],
+                         'Campinas')
+        self.assertEqual(select_rows(rows, {'region': 'São Paulo', 'city': 'Belo Horizonte'}, weights), [])
+
     def test_score_and_european_csv_separator(self):
         header = HEADER + ',volume,trend,competition,content,gap,difficulty'
         row = ROW + ',99999,100,0,100,100,0'

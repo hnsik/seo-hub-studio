@@ -32,6 +32,7 @@ import games
 import media_library
 import mcp_proposals
 import keywords
+import keyword_research
 import publishing
 import research
 import trends
@@ -258,6 +259,22 @@ class Handler(BaseHTTPRequestHandler):
         data = json.loads(self.read(2 * 1024 * 1024))
         if not isinstance(data, dict):
             raise ValueError('Некорректный запрос.')
+        if path in {'/api/research/keywords', '/api/research/keywords/export',
+                    '/api/research/competition', '/api/research/competition/export'}:
+            with store.connect() as db:
+                dataset = research.get_dataset(db, data.get('id'))
+            rows = research.filtered_rows(dataset['rows'], data.get('filters', {}))
+            competition = '/competition' in path
+            result = (keyword_research.competition if competition else keyword_research.lookup)(rows, data)
+            if path.endswith('/export'):
+                filename = 'low-competition.csv' if competition else 'keyword-research.csv'
+                return self.reply(keyword_research.export_csv(result['rows'], competition),
+                                  'text/csv; charset=utf-8', download=filename)
+            offset = data.get('offset', 0)
+            if type(offset) is not int or not 0 <= offset <= research.MAX_ROWS:
+                raise ValueError('Некорректная страница результатов.')
+            result['rows'] = result['rows'][offset:offset + keyword_research.PAGE_SIZE]
+            return self.json(result)
         if path in {'/api/research/query', '/api/research/export'}:
             with store.connect() as db:
                 dataset = research.get_dataset(db, data.get('id'))

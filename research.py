@@ -11,8 +11,9 @@ from render import LANG
 
 REQUIRED = ('country', 'language', 'engine', 'query', 'source', 'date')
 FACTORS = ('demand', 'trend', 'competition', 'content', 'gap', 'difficulty')
+SERP_FACTORS = ('serp_quality', 'serp_intent', 'serp_strength', 'serp_links', 'serp_coverage', 'serp_technical')
 OPTIONAL = ('region', 'city', 'device', 'volume', 'trend', 'competition', 'content',
-            'gap', 'difficulty', 'competitors', 'legal')
+            'gap', 'difficulty', 'competitors', 'legal', 'seed_query', 'relation') + SERP_FACTORS
 FIELDS = REQUIRED + OPTIONAL
 MAX_ROWS = 2000
 LIMIT = 2 * 1024 * 1024
@@ -89,7 +90,12 @@ def validate_row(raw):
         date.fromisoformat(row['date'])
     except ValueError as exc:
         raise ValueError('указана несуществующая дата') from exc
-    for field in ('volume', 'competitors', 'trend', 'competition', 'content', 'gap', 'difficulty'):
+    row['relation'] = row['relation'].lower()
+    if row['relation'] not in {'', 'direct', 'suggestion', 'related'}:
+        raise ValueError('relation: direct, suggestion или related')
+    if row['relation'] in {'suggestion', 'related'} and not row['seed_query']:
+        raise ValueError('для подсказок и связанных запросов укажите исходную фразу в seed_query')
+    for field in ('volume', 'competitors', 'trend', 'competition', 'content', 'gap', 'difficulty', *SERP_FACTORS):
         value = row[field]
         if not value:
             row[field] = None
@@ -133,17 +139,27 @@ def scored(row, weights):
              if coverage == total else None)
     return dict(row, score=value, coverage=round(100 * coverage / total))
 
-def select_rows(rows, filters, weights):
+def filtered_rows(rows, filters):
     if not isinstance(filters, dict) or any(not isinstance(v, str) or len(v) > 500 for v in filters.values()):
         raise ValueError('Некорректный фильтр.')
-    exact = ('engine', 'language', 'device')
+    exact = ('engine', 'language', 'device', 'region', 'city')
     countries = {item.strip().upper() for item in filters.get('country', '').split(',') if item.strip()}
-    return [scored(row, weights) for row in rows
+    return [row for row in rows
             if (not countries or row['country'] in countries)
             and all(not filters.get(k) or row[k].casefold() == filters[k].casefold() for k in exact)
             and filters.get('query', '').casefold() in row['query'].casefold()
             and (not filters.get('after') or row['date'] >= filters['after'])
             and (not filters.get('before') or row['date'] <= filters['before'])]
+
+def select_rows(rows, filters, weights):
+    return [scored(row, weights) for row in filtered_rows(rows, filters)]
+
+
+def spreadsheet_cell(value):
+    if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
+        return "'" + value
+    return value
+
 
 def export_csv(rows):
     output = StringIO(newline='')
@@ -151,11 +167,5 @@ def export_csv(rows):
     columns = FIELDS + ('score', 'coverage')
     writer.writerow(columns)
     for row in rows:
-        cells = []
-        for key in columns:
-            value = row[key]
-            if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
-                value = "'" + value
-            cells.append(value)
-        writer.writerow(cells)
+        writer.writerow(spreadsheet_cell(row.get(key)) for key in columns)
     return output.getvalue().encode('utf-8-sig')

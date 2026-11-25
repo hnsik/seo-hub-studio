@@ -293,6 +293,37 @@ class BrowserTests(unittest.TestCase):
             expect(project_buttons).to_have_count(4)
             browser.close()
 
+    def test_keyword_research_and_competition_share_imported_evidence(self):
+        from test_keyword_research import SAMPLE
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='GEO Research').click()
+            report = page.get_by_role('dialog', name='GEO Research')
+            report.get_by_label('CSV-файл', exact=True).set_input_files({
+                'name': 'keywords.csv', 'mimeType': 'text/csv', 'buffer': SAMPLE,
+            })
+            report.get_by_role('button', name='Загрузить CSV').click()
+            expect(report.get_by_role('status')).to_have_text('Строки 1–4 из 4')
+            report.get_by_role('button', name='Исследование запросов').click()
+            report.get_by_label('Тип запроса', exact=True).select_option('question')
+            report.get_by_role('button', name='Показать результаты').click()
+            expect(report.get_by_role('status')).to_have_text('Результатов: 1')
+            expect(report.get_by_text('How to create a site?', exact=True)).to_be_visible()
+
+            report.get_by_role('button', name='Низкая конкуренция').click()
+            expect(report.get_by_role('status')).to_contain_text('Результатов: 1 · неполных наблюдений: 1')
+            expect(report.get_by_text('How to create a site? · 20/100', exact=True)).to_be_visible()
+            with page.expect_download() as downloaded:
+                report.get_by_role('button', name='Скачать результаты CSV').click()
+            csv = Path(downloaded.value.path()).read_text(encoding='utf-8-sig')
+            self.assertIn('organic_score,serp_quality', csv)
+            self.assertIn('How to create a site?', csv)
+            self.assertNotIn('Best site editing tool', csv)
+            browser.close()
+
     def test_excluding_page_from_index_changes_export(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

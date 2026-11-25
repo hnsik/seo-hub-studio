@@ -125,6 +125,7 @@ $('research').onclick = action(async () => {
   for (const [key, text, type, placeholder] of [
     ['country', 'GEO', 'text', 'BR, MX, ID'], ['language', 'Язык', 'text', 'pt-BR'],
     ['engine', 'Поиск', 'text', 'google / yandex'], ['query', 'Запрос содержит', 'search', 'Ключевое слово'],
+    ['region', 'Регион', 'text', ''], ['city', 'Город', 'text', ''],
     ['device', 'Устройство', 'text', 'mobile'], ['after', 'Дата от', 'date'], ['before', 'Дата до', 'date']
   ]) {
     const input = element('input');
@@ -172,7 +173,9 @@ $('research').onclick = action(async () => {
   async function showClusters(reset = false) {
     if (reset) clusterPage = 0;
     const request = { ...payload(), offset: clusterPage };
+    const sequence = ++generation;
     const clusterResult = await api('research/clusters', request);
+    if (sequence !== generation) return;
     results.replaceChildren();
     pages.replaceChildren();
     report.textContent = `Кластеры: ${clusterResult.total}. Сравниваются слова на одном языке. Намерение определяется по признакам запроса.`;
@@ -213,7 +216,9 @@ $('research').onclick = action(async () => {
   const trendButton = element('button', 'Динамика спроса');
   let trendOffset = 0;
   async function showTrends() {
+    const sequence = ++generation;
     const report = await api('research/trends', { ...payload(), offset: trendOffset });
+    if (sequence !== generation) return;
     results.replaceChildren();
     pages.replaceChildren();
     const summary = 'Сравниваются две последние даты по одному запросу, GEO, устройству и источнику.';
@@ -240,8 +245,126 @@ $('research').onclick = action(async () => {
   function reportStatus(message) { report.textContent = message; }
   trendButton.onclick = () => { trendOffset = 0; showTrends().catch(showError); };
 
+  const keywordButton = element('button', 'Исследование запросов');
+  const competitionButton = element('button', 'Низкая конкуренция');
+  const competitionFactors = {
+    serp_quality: 'Качество страниц', serp_intent: 'Соответствие намерению', serp_strength: 'Сила состава выдачи',
+    serp_links: 'Данные о ссылках', serp_coverage: 'Полнота контента', serp_technical: 'Техническое состояние'
+  };
+  const relationships = {direct: 'Исходный запрос', suggestion: 'Подсказка', related: 'Связанный запрос'};
+
+  function openKeywordResearch(forCompetition) {
+    const view = ++generation;
+    const controlsBox = element('div', undefined, 'geo-fields');
+    const fields = {};
+    const content = element('div', undefined, 'deployments');
+    const navigation = element('div', undefined, 'segments');
+    const run = element('button', 'Показать результаты', 'primary');
+    const endpoint = forCompetition ? 'research/competition' : 'research/keywords';
+    let applied;
+    let requestNumber = 0;
+    if (forCompetition) {
+      for (const [key, title, value, maximum, step] of [
+        ['max_competition', 'Конкуренция до', 35, 100, 'any'],
+        ['min_volume', 'Частотность от', 0, 999999999999, 1]
+      ]) {
+        const input = element('input');
+        Object.assign(input, {type: 'number', min: 0, max: maximum, step, value, required: true});
+        fields[key] = input;
+        controlsBox.append(label(title, input));
+      }
+    } else {
+      const type = element('select');
+      type.setAttribute('aria-label', 'Тип запроса');
+      for (const [value, title] of Object.entries({
+        all: 'Все запросы', suggestion: 'Подсказки', related: 'Связанные', long_tail: 'Длинные фразы', question: 'Вопросы'
+      })) type.add(new Option(title, value));
+      const seed = element('input');
+      seed.maxLength = 500;
+      fields.keyword_type = type;
+      fields.seed = seed;
+      controlsBox.append(label('Тип запроса', type), label('Исходная фраза из CSV', seed));
+    }
+    controlsBox.append(run);
+
+    async function refreshResults(position = 0) {
+      const sequence = ++requestNumber;
+      const data = {...applied, offset: position};
+      const result = await api(endpoint, data);
+      if (sequence !== requestNumber || view !== generation || !controlsBox.isConnected) return;
+      content.replaceChildren();
+      navigation.replaceChildren();
+      let summary = `Результатов: ${result.total}`;
+      if (forCompetition) summary += ` · неполных наблюдений: ${result.incomplete} · противоречивых: ${result.ambiguous}`;
+      report.textContent = summary;
+      for (const row of result.rows) {
+        const entry = element('details');
+        const context = [row.country, row.region, row.city, row.language, row.engine, row.device].filter(Boolean).join(' · ');
+        entry.append(element('summary', forCompetition ? `${row.query} · ${row.organic_score}/100` : row.query),
+          element('p', `${context} · ${row.date} · ${row.source}`),
+          element('p', `Частотность: ${row.volume ?? '—'} · ${kinds[row.kind]}${row.evidence.length ? ' · ' + row.evidence.join(', ') : ''}`));
+        if (forCompetition) {
+          for (const [key, title] of Object.entries(competitionFactors)) {
+            entry.append(element('p', `${title}: ${row.factors[key]}`));
+          }
+        } else {
+          const tags = [relationships[row.relation], row.long_tail ? 'длинная фраза' : '', row.question ? 'вопрос' : ''];
+          entry.append(element('p', tags.filter(Boolean).join(' · ') + (row.seed_query ? ' · ' + row.seed_query : '')));
+          if (row.ambiguous) entry.append(element('p', 'В источнике несколько значений за эту дату.'));
+        }
+        content.append(entry);
+      }
+      if (!result.rows.length) content.append(element('p', 'По выбранным фильтрам строк нет.'));
+      if (result.total > 30) {
+        for (const [title, delta, disabled] of [['Назад', -30, !position], ['Далее', 30, position + 30 >= result.total]]) {
+          const button = element('button', title);
+          button.disabled = disabled;
+          button.onclick = () => refreshResults(position + delta).catch(showError);
+          navigation.append(button);
+        }
+      }
+      if (result.total) {
+        const save = element('button', 'Скачать результаты CSV');
+        save.onclick = async () => {
+          try {
+            const blob = await api(endpoint + '/export', data);
+            const link = element('a');
+            const url = URL.createObjectURL(blob);
+            link.href = url;
+            link.download = forCompetition ? 'low-competition.csv' : 'keyword-research.csv';
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
+          } catch (error) { showError(error); }
+        };
+        navigation.append(save);
+      }
+    }
+
+    run.onclick = async () => {
+      if (!Object.values(fields).every((input) => input.reportValidity())) return;
+      run.disabled = true;
+      try {
+        applied = {...payload(), ...Object.fromEntries(Object.entries(fields).map(
+          ([key, input]) => [key, forCompetition ? Number(input.value) : input.value.trim()]))};
+        await refreshResults();
+      } catch (error) { showError(error); }
+      finally { run.disabled = false; }
+    };
+
+    pages.replaceChildren();
+    report.textContent = '';
+    results.replaceChildren(controlsBox, element('small', forCompetition
+      ? 'Оценка — среднее шести оценок из CSV. Чем выше балл, тем сильнее органическая конкуренция в наблюдении.'
+      : 'Четыре слова и более считаются длинной фразой. Поисковые подсказки и связи берутся из импортированного CSV.'),
+      content, navigation);
+    run.click();
+  }
+  keywordButton.onclick = () => openKeywordResearch(false);
+  competitionButton.onclick = () => openKeywordResearch(true);
+
   const forecastButton = element('button', 'Сценарии трафика');
   forecastButton.onclick = () => {
+    generation++;
     const box = element('div');
     const volume = element('input');
     volume.type = 'number';
@@ -271,7 +394,7 @@ $('research').onclick = action(async () => {
     pages.replaceChildren();
     report.textContent = 'Сценарный расчёт по заданным допущениям';
   };
-  controls.append(apply, clusterButton, trendButton, forecastButton, exportButton);
+  controls.append(apply, keywordButton, competitionButton, clusterButton, trendButton, forecastButton, exportButton);
   dialog('GEO Research', [uploadFields, csvHint, label('Сохранённые исследования', picker),
     filterFields, weightsBox, controls, report, results, pages]);
   $('dialog').classList.add('geo-dialog');
