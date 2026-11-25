@@ -255,6 +255,44 @@ class BrowserTests(unittest.TestCase):
                 self.assertIn('<h1>Edited title</h1>', archive.read('index.html').decode())
             browser.close()
 
+    def test_template_library_edit_preview_and_exchange(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            project_buttons = page.locator('#projects button')
+            expect(project_buttons).to_have_count(3)
+            page.get_by_role('button', name='Предпросмотр шаблона').click()
+            expect(page.frame_locator('.template-preview').locator('h1')).to_have_text('Crash Miner')
+            page.get_by_role('button', name='Закрыть', exact=True).click()
+
+            page.get_by_role('button', name='Мои шаблоны').click()
+            dialog = page.get_by_role('dialog', name='Мои шаблоны')
+            dialog.get_by_label('Название шаблона', exact=True).fill('Landing preset')
+            dialog.get_by_label('Категория', exact=True).fill('SEO')
+            dialog.get_by_label('Теги через запятую', exact=True).fill('Guide, Mobile')
+            dialog.get_by_label('Избранное', exact=True).check()
+            dialog.get_by_role('button', name='Сохранить текущий проект как шаблон').click()
+            expect(dialog.get_by_role('status')).to_have_text('Шаблон сохранён.')
+            dialog.get_by_label('Только избранное', exact=True).check()
+            dialog.get_by_label('Поиск по названию, категории и тегам').fill('guide')
+            dialog.get_by_role('button', name='Открыть предпросмотр').click()
+            expect(dialog.frame_locator('iframe').locator('h1')).to_have_text('Aviamasters')
+            expect(project_buttons).to_have_count(3)
+            with page.expect_download() as download:
+                dialog.get_by_role('link', name='Скачать ZIP библиотеки').click()
+            dialog.get_by_label('Импортировать ZIP библиотеки').set_input_files({
+                'name': 'library.zip', 'mimeType': 'application/zip',
+                'buffer': Path(download.value.path()).read_bytes(),
+            })
+            expect(dialog.get_by_role('status')).to_have_text('Импортировано шаблонов: 1')
+            expect(dialog.get_by_label('Сохранённый шаблон', exact=True).locator('option')).to_have_count(2)
+            dialog.get_by_label('Название нового проекта').fill('Created from library')
+            dialog.get_by_role('button', name='Создать проект', exact=True).click()
+            expect(page.locator('#name')).to_have_text('Created from library')
+            expect(project_buttons).to_have_count(4)
+            browser.close()
+
     def test_screenshots_compare_without_network_upload(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

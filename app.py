@@ -122,6 +122,22 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/user-templates':
                 with store.connect() as db:
                     return self.json(user_templates.listing(db))
+            if path == '/api/user-templates/export':
+                with store.connect() as db:
+                    payload = user_templates.export_library(db, directory)
+                return self.reply(payload, 'application/zip', download='studio-template-library.zip')
+            if path.startswith('/preset-preview/'):
+                index = int(path.removeprefix('/preset-preview/'))
+                if not 0 <= index < len(catalog):
+                    raise KeyError('Шаблон не найден.')
+                html, _ = render(catalog[index], directory, preview=True, slug=query.get('page', [''])[0])
+                return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)
+            if path.startswith('/template-preview/'):
+                ident = path.removeprefix('/template-preview/')
+                with store.connect() as db:
+                    snapshot = user_templates.snapshot(db, ident)
+                html, _ = render(snapshot, directory, preview=True, slug=query.get('page', [''])[0])
+                return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)
             if path == '/api/palettes':
                 with store.connect() as db:
                     return self.json(themes.list_palettes(db))
@@ -217,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({'imported': count})
         if path == '/api/restore-backup':
             return self.json(restore_backup(self.read(LIMIT), store))
+        if path == '/api/user-templates/import':
+            return self.json({'imported': user_templates.import_library(self.read(LIMIT), store)})
         if path == '/api/media':
             raw = self.read(MEDIA_LIMIT)
             name = f'{sha256(raw).hexdigest()}.{media_type(raw)}'
@@ -395,7 +413,15 @@ class Handler(BaseHTTPRequestHandler):
             if project['revision'] != data.get('revision'):
                 raise Conflict('Проект изменился. Откройте актуальную версию.')
             with store.connect() as db:
-                result = user_templates.save(db, project, data.get('name'))
+                result = user_templates.save(db, project, data.get('name'), data)
+            return self.json(result)
+        if path in {'/api/user-templates/update', '/api/user-templates/duplicate'}:
+            ident = data.get('template')
+            if not isinstance(ident, str):
+                raise ValueError('Выберите сохранённый шаблон.')
+            with store.connect() as db:
+                result = (user_templates.update(db, ident, data) if path.endswith('/update')
+                          else user_templates.duplicate(db, ident, data.get('name')))
             return self.json(result)
         if path == '/api/user-templates/create':
             with store.connect() as db:

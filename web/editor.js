@@ -727,58 +727,159 @@ async function create(endpoint, payload, raw = false) {
 
 $('search').oninput = displayProjects;
 $('new').onclick = action(() => create('new', { index: Number($('templates').value) }));
+function templatePreview(path, title) {
+  const frame = element('iframe', undefined, 'template-preview');
+  frame.title = title;
+  frame.setAttribute('sandbox', 'allow-scripts');
+  frame.src = path;
+  return frame;
+}
+
+$('preset-preview').onclick = () => {
+  const selected = $('templates').selectedOptions[0];
+  if (selected) dialog(selected.text, [templatePreview('/preset-preview/' + selected.value, selected.text)]);
+};
+
 $('user-templates').onclick = action(async () => {
   await save();
   const project = state.project;
   const name = element('input');
   name.maxLength = 120;
   name.value = (project?.name || '').slice(0, 120);
+  const category = element('input');
+  category.maxLength = 60;
+  const tags = element('input');
+  tags.maxLength = 400;
+  const favorite = element('input');
+  favorite.type = 'checkbox';
   const projectName = element('input');
   projectName.maxLength = 140;
   const picker = element('select');
+  const search = element('input');
+  search.type = 'search';
+  const onlyFavorites = element('input');
+  onlyFavorites.type = 'checkbox';
   const storeTemplate = element('button', 'Сохранить текущий проект как шаблон');
+  const update = element('button', 'Сохранить свойства шаблона');
+  const duplicate = element('button', 'Дублировать шаблон');
+  const previewTemplate = element('button', 'Открыть предпросмотр');
+  const previewPanel = element('div');
   const createProject = element('button', 'Создать проект', 'primary');
+  const exportLibrary = element('a', 'Скачать ZIP библиотеки');
+  exportLibrary.href = '/api/user-templates/export';
+  exportLibrary.download = 'studio-template-library.zip';
+  const upload = element('input');
+  upload.type = 'file';
+  upload.accept = '.zip,application/zip';
   const message = element('p');
   message.setAttribute('role', 'status');
+  let rows = [];
+  let busy = false;
+  picker.setAttribute('aria-label', 'Сохранённый шаблон');
 
   function label(title, control) {
     const node = element('label', title);
     node.append(control);
     return node;
   }
-  async function refresh() {
-    const rows = await api('user-templates');
-    picker.replaceChildren(...rows.map(row => new Option(row.name, row.id)));
-    createProject.disabled = !rows.length;
-    if (!rows.length) picker.add(new Option('Шаблонов пока нет', ''));
-    picker.onchange();
+  function displayRows(selected = picker.value) {
+    const query = search.value.trim().toLocaleLowerCase();
+    const visible = rows.filter((row) => (!onlyFavorites.checked || row.favorite) &&
+      [row.name, row.category, ...row.tags].join(' ').toLocaleLowerCase().includes(query));
+    picker.replaceChildren(...visible.map((row) => new Option(
+      [row.favorite ? '★ ' : '', row.name, row.category ? ' · ' + row.category : ''].join(''), row.id)));
+    if (!visible.length) picker.add(new Option('Шаблоны не найдены', ''));
+    if (visible.some((row) => row.id === selected)) picker.value = selected;
+    const row = visible.find((item) => item.id === picker.value);
+    disableActions();
+    name.value = row?.name || (project?.name || '').slice(0, 120);
+    projectName.value = row?.name || '';
+    category.value = row?.category || '';
+    tags.value = row?.tags.join(', ') || '';
+    favorite.checked = Boolean(row?.favorite);
+    previewPanel.replaceChildren();
+    exportLibrary.hidden = !rows.length;
   }
-  picker.onchange = () => {
-    projectName.value = picker.value ? picker.selectedOptions[0].text : '';
-  };
+  function disableActions() {
+    for (const button of [update, duplicate, previewTemplate, createProject]) button.disabled = busy || !picker.value;
+    storeTemplate.disabled = busy || !project;
+    upload.disabled = busy;
+    picker.disabled = busy;
+    search.disabled = busy;
+    onlyFavorites.disabled = busy;
+  }
+  async function run(operation) {
+    if (busy) return;
+    busy = true;
+    disableActions();
+    try { await operation(); }
+    catch (error) { message.textContent = error.message; }
+    finally { busy = false; disableActions(); }
+  }
+  async function refresh(selected) {
+    rows = await api('user-templates');
+    displayRows(selected);
+  }
+  function properties() {
+    return {name: name.value, category: category.value, favorite: favorite.checked,
+      tags: tags.value.split(',').map((tag) => tag.trim()).filter(Boolean)};
+  }
+  function submit(button, operation) {
+    button.onclick = () => run(operation);
+  }
+  search.oninput = onlyFavorites.onchange = () => displayRows();
+  picker.onchange = () => displayRows();
   storeTemplate.disabled = !project;
-  storeTemplate.onclick = async () => {
-    storeTemplate.disabled = true;
-    try {
-      const template = await api('user-templates/save', { id: project.id, revision: project.revision, name: name.value });
+  submit(storeTemplate, async () => {
+    const saved = await api('user-templates/save',
+      {id: project.id, revision: project.revision, ...properties()});
+    search.value = '';
+    onlyFavorites.checked = false;
+    await refresh(saved.id);
+    message.textContent = 'Шаблон сохранён.';
+  });
+  submit(update, async () => {
+    const updated = await api('user-templates/update', {template: picker.value, ...properties()});
+    search.value = '';
+    onlyFavorites.checked = false;
+    await refresh(updated.id);
+    message.textContent = 'Свойства сохранены.';
+  });
+  submit(duplicate, async () => {
+    const copied = await api('user-templates/duplicate',
+      {template: picker.value, name: name.value.slice(0, 112) + ' — копия'});
+    search.value = '';
+    onlyFavorites.checked = false;
+    await refresh(copied.id);
+    message.textContent = 'Создана копия шаблона.';
+  });
+  previewTemplate.onclick = () => {
+    const row = rows.find((item) => item.id === picker.value);
+    if (row) previewPanel.replaceChildren(templatePreview('/template-preview/' + row.id, row.name));
+  };
+  submit(createProject, async () => {
+    await create('user-templates/create', {template: picker.value, name: projectName.value});
+    $('dialog').close();
+  });
+  upload.onchange = async () => {
+    const file = upload.files[0];
+    upload.value = '';
+    if (!file) return;
+    await run(async () => {
+      const result = await api('user-templates/import', file, true);
+      search.value = '';
+      onlyFavorites.checked = false;
       await refresh();
-      picker.value = template.id;
-      picker.onchange();
-      message.textContent = 'Шаблон сохранён.';
-    } catch (error) { message.textContent = error.message; }
-    finally { storeTemplate.disabled = false; }
+      message.textContent = 'Импортировано шаблонов: ' + result.imported;
+    });
   };
-  createProject.onclick = async () => {
-    createProject.disabled = true;
-    try {
-      await create('user-templates/create', { template: picker.value, name: projectName.value });
-      $('dialog').close();
-    } catch (error) { message.textContent = error.message; }
-    finally { createProject.disabled = !picker.value; }
-  };
-  dialog('Мои шаблоны', [label('Название шаблона', name), storeTemplate,
-    label('Сохранённый шаблон', picker), label('Название нового проекта', projectName), createProject, message]);
   await refresh();
+  dialog('Мои шаблоны', [label('Поиск по названию, категории и тегам', search),
+    label('Только избранное', onlyFavorites), label('Сохранённый шаблон', picker),
+    label('Название шаблона', name), label('Категория', category), label('Теги через запятую', tags),
+    label('Избранное', favorite), storeTemplate, update, duplicate, previewTemplate, previewPanel,
+    label('Название нового проекта', projectName), createProject, exportLibrary,
+    label('Импортировать ZIP библиотеки', upload), message]);
 });
 
 $('duplicate').onclick = action(() => create('duplicate', { id: state.project.id }));

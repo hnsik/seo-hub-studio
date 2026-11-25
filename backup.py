@@ -33,13 +33,13 @@ def make_backup(project, directory):
             archive.write(path, 'assets/' + name)
     return result.getvalue()
 
-def restore_backup(raw, store):
+def read_backup(raw, limit=LIMIT):
     media = {}
     try:
         with ZipFile(BytesIO(raw)) as archive:
             entries = archive.infolist()
             names = [entry.filename for entry in entries]
-            if len(entries) > MAX_ARCHIVE_ENTRIES or len(names) != len(set(names)) or sum(e.file_size for e in entries) > LIMIT:
+            if len(entries) > MAX_ARCHIVE_ENTRIES or len(names) != len(set(names)) or sum(e.file_size for e in entries) > limit:
                 raise ValueError('В архиве слишком много данных или повторяются имена файлов.')
             if 'project.json' not in names or archive.getinfo('project.json').file_size > 2 * 1024 * 1024:
                 raise ValueError('В архиве отсутствует корректный project.json.')
@@ -61,6 +61,11 @@ def restore_backup(raw, store):
                 media[name] = payload
     except (BadZipFile, UnicodeDecodeError, RuntimeError, NotImplementedError) as exc:
         raise ValueError('Невозможно прочитать ZIP резервной копии.') from exc
+    return project, media, sum(entry.file_size for entry in entries)
+
+
+def restore_backup(raw, store):
+    project, media, _ = read_backup(raw)
     for name, payload in media.items():
         write_asset(store.assets, name, payload)
     project['name'] = project['name'][:120] + ' — восстановлен'
