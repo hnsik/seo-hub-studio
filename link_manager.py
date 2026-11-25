@@ -75,4 +75,4 @@ def update_many(store, data):
             line = lines[index].rstrip('\r\n')
             lines[index] = line.partition('|')[0] + '|' + url + lines[index][len(line):]
             block['body'] = ''.join(lines)
-    return store.save(project['id'], project, revision)
+    return store.save(project['id'], project, revision, 'links_changed')

@@ -1173,10 +1173,10 @@ $('history').onclick = action(async () => {
       open(restored);
     });
     row.append(element('span', `Версия ${entry.revision} · ${new Date(entry.updated).toLocaleString('ru')}`),
-      compare, restore);
+      compare, restore, revisionNotes(project.id, entry.revision));
     return row;
   });
-  dialog('История сохранений', rows.length ? rows : [element('p', 'Пока нет предыдущих версий.')]);
+  dialog('История сохранений', [revisionNotes(project.id, project.revision), ...rows]);
 });
 $('close').onclick = () => $('dialog').close();
 document.querySelectorAll('[data-tab]').forEach((button) => { button.onclick = () => setTab(button.dataset.tab); });

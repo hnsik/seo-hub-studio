@@ -57,4 +57,4 @@ def change_page(store, data):
         pages.append(dict(entry, slug=slug, name=name))
     else:
         raise ValueError('Неизвестное действие со страницей.')
-    return store.save(project['id'], project, data.get('revision'))
+    return store.save(project['id'], project, data.get('revision'), 'page_changed')

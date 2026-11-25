@@ -72,7 +72,7 @@ def review(store, project_id, ident, decision, revision):
             if container[key] != proposal['original']:
                 raise Conflict('Поле уже изменилось. Отклоните предложение или попросите обновить его.')
             container[key] = proposal['candidate']
-            saved = store.save_in_transaction(db, project_id, project, revision)
+            saved = store.save_in_transaction(db, project_id, project, revision, 'mcp_applied')
         status = 'applied' if decision == 'apply' else 'rejected'
         db.execute('UPDATE mcp_proposals SET status=? WHERE id=?', (status, ident))
         return dict(proposal=dict(proposal, status=status), project=saved)

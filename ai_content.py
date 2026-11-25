@@ -187,4 +187,4 @@ def apply_draft(store, project, draft, revision):
     if container[key] != draft['original']:
         raise Conflict('Целевое поле изменилось после генерации. Создайте новый черновик.')
     container[key] = draft['candidate']
-    return store.save(project['id'], project, revision)
+    return store.save(project['id'], project, revision, 'ai_applied')

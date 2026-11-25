@@ -424,6 +424,41 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_label('Исключить эту страницу из индекса', exact=True)).to_be_checked()
             browser.close()
 
+    def test_revision_notes_and_bulk_styles_are_recoverable(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            before = {row['name']: server.store.get(row['id']) for row in server.store.list()}
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='История', exact=True).click()
+            notes = page.get_by_role('dialog', name='История сохранений')
+            notes.get_by_text('Комментарии к версии 1', exact=True).click()
+            notes.get_by_label('Комментарий к версии 1', exact=True).fill('Before redesign')
+            notes.get_by_role('button', name='Добавить комментарий').click()
+            expect(notes.get_by_text('Before redesign', exact=True)).to_be_visible()
+            notes.get_by_role('button', name='Закрыть', exact=True).click()
+
+            page.get_by_role('button', name='Массовое оформление', exact=True).click()
+            bulk = page.get_by_role('dialog', name='Массовое оформление')
+            bulk.get_by_label('Crash Miner', exact=True).check()
+            bulk.get_by_label('Обновить: Цвет акцента', exact=True).check()
+            bulk.get_by_label('Цвет акцента', exact=True).fill('#112233')
+            bulk.get_by_role('button', name='Предпросмотр обновления').click()
+            expect(bulk.get_by_role('status')).to_have_text('Проектов с изменениями: 2')
+            self.assertEqual(server.store.get(before['Crash Miner']['id']), before['Crash Miner'])
+            bulk.get_by_role('button', name='Создать копии и применить').click()
+            expect(bulk.get_by_role('status')).to_have_text('Обновлено проектов: 2')
+            self.assertEqual(server.store.get(before['Falling Pickaxe']['id']), before['Falling Pickaxe'])
+            with page.expect_download() as downloaded:
+                bulk.get_by_role('link', name='Crash Miner', exact=False).click()
+            with ZipFile(downloaded.value.path()) as archive:
+                self.assertIn(before['Crash Miner']['accent'].encode(), archive.read('project.json'))
+            bulk.get_by_role('button', name='Закрыть', exact=True).click()
+            page.get_by_role('button', name='Журнал изменений', exact=True).click()
+            journal = page.get_by_role('dialog', name='Журнал изменений')
+            expect(journal.get_by_text('Массовое обновление оформления', exact=False)).to_be_visible()
+            browser.close()
+
     def test_backlink_reports_show_new_and_unconfirmed_rows(self):
         from test_backlinks import FIRST, SECOND
 

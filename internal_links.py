@@ -51,4 +51,4 @@ def apply(store, raw):
         caption = ' '.join(item['name'].replace('|', ' ').split())
         lines.append(caption + '|' + item['url'])
     page_data(project, slug)['blocks'].append(block('links', 'Читайте также', '\n'.join(lines)))
-    return store.save(project['id'], project, revision)
+    return store.save(project['id'], project, revision, 'links_changed')

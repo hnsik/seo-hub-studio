@@ -6,6 +6,7 @@ import re
 import sqlite3
 from uuid import uuid4
 
+import activity
 from block_catalog import ADAPTIVE_IMAGE_TYPES
 from responsive import clean_layout
 from presets import TYPES, presets
@@ -137,10 +138,13 @@ class Store:
                 CREATE TABLE IF NOT EXISTS initialized (flag INTEGER PRIMARY KEY);
             """)
             db.execute('BEGIN IMMEDIATE')
-            if not db.execute('SELECT 1 FROM initialized').fetchone():
+            activity.create_tables(db)
+            if not db.execute('SELECT 1 FROM initialized WHERE flag=1').fetchone():
                 for project in presets()[:3]:
                     self.insert(db, project)
                 db.execute('INSERT INTO initialized VALUES (1)')
+            if db.execute('INSERT OR IGNORE INTO initialized VALUES (2)').rowcount:
+                activity.backfill(db)
 
     @contextmanager
     def connect(self):
@@ -149,11 +153,12 @@ class Store:
             yield db
 
     @staticmethod
-    def insert(db, project):
+    def insert(db, project, action='created'):
         project = clean(project)
         ident = uuid4().hex
-        db.execute('INSERT INTO projects VALUES (?,?,?,?,1)',
-                   (ident, project['name'], json.dumps(project), datetime.now(UTC).isoformat()))
+        occurred = datetime.now(UTC).isoformat()
+        db.execute('INSERT INTO projects VALUES (?,?,?,?,1)', (ident, project['name'], json.dumps(project), occurred))
+        activity.record(db, ident, 1, action, occurred)
         return ident
 
     def list(self):
@@ -167,18 +172,18 @@ class Store:
             raise KeyError('Проект не найден.')
         return dict(id=ident, revision=row['revision'], **json.loads(row['body']))
 
-    def create(self, project):
+    def create(self, project, action='created'):
         with self.connect() as db:
-            ident = self.insert(db, project)
+            ident = self.insert(db, project, action)
         return self.get(ident)
 
-    def save(self, ident, data, expected):
+    def save(self, ident, data, expected, action='saved'):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            return self.save_in_transaction(db, ident, data, expected)
+            return self.save_in_transaction(db, ident, data, expected, action)
 
     @staticmethod
-    def save_in_transaction(db, ident, data, expected):
+    def save_in_transaction(db, ident, data, expected, action='saved'):
         project = clean(data)
         body = json.dumps(project)
         row = db.execute('SELECT * FROM projects WHERE id=?', (ident,)).fetchone()
@@ -189,8 +194,10 @@ class Store:
         if row['body'] != body:
             db.execute('INSERT INTO history VALUES (?,?,?,?)',
                        (ident, row['revision'], row['body'], row['updated']))
+            occurred = datetime.now(UTC).isoformat()
             db.execute('UPDATE projects SET name=?,body=?,updated=?,revision=revision+1 WHERE id=?',
-                       (project['name'], body, datetime.now(UTC).isoformat(), ident))
+                       (project['name'], body, occurred, ident))
+            activity.record(db, ident, expected + 1, action, occurred)
             db.execute('DELETE FROM history WHERE project=? AND revision<=?', (ident, expected - 50))
         return dict(id=ident, revision=expected + (row['body'] != body), **project)
 
@@ -211,4 +218,4 @@ class Store:
         return dict(id=ident, revision=row['revision'], **json.loads(row['body']))
 
     def restore(self, ident, revision, expected):
-        return self.save(ident, self.snapshot(ident, revision), expected)
+        return self.save(ident, self.snapshot(ident, revision), expected, 'restored')

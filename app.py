@@ -38,6 +38,8 @@ import publishing
 import research
 import trends
 import finance
+import activity
+import bulk_styles
 import rank_tracker
 import serp_archive
 import backlinks
@@ -129,6 +131,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/user-templates':
                 with store.connect() as db:
                     return self.json(user_templates.listing(db))
+            if path.startswith('/api/style-backup/'):
+                with store.connect() as db:
+                    payload = bulk_styles.read_backup(db, path.removeprefix('/api/style-backup/'))
+                return self.reply(payload, 'application/zip', download='style-update-backup.zip')
             if path == '/api/user-templates/export':
                 with store.connect() as db:
                     payload = user_templates.export_library(db, directory)
@@ -206,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -543,6 +549,24 @@ class Handler(BaseHTTPRequestHandler):
             project['name'] = project['name'][:130] + ' — копия'
             project['base'] = ''
             return self.json(store.create(project))
+        if path in {'/api/bulk-styles/preview', '/api/bulk-styles/apply', '/api/bulk-styles/backups'}:
+            if path.endswith('/preview'):
+                return self.json({'projects': bulk_styles.preview(store, data)})
+            if path.endswith('/apply'):
+                return self.json({'backups': bulk_styles.apply(store, data)})
+            with store.connect() as db:
+                return self.json(bulk_styles.backups(db, data.get('offset', 0)))
+        if path == '/api/activity':
+            with store.connect() as db:
+                return self.json(activity.listing(db, data.get('id', ''), data.get('offset', 0)))
+        if path in {'/api/history/comments', '/api/history/comment'}:
+            with store.connect() as db:
+                if path.endswith('/comment'):
+                    db.execute('BEGIN IMMEDIATE')
+                    comments = activity.comment(db, data.get('id'), data.get('revision'), data.get('text'))
+                else:
+                    comments = activity.revision_info(db, data.get('id'), data.get('revision'))
+            return self.json(comments)
         if path == '/api/save':
             return self.json(store.save(data.get('id'), data, data.get('revision')))
         if path == '/api/restore':
@@ -601,6 +625,7 @@ def make_server(root, port=0):
         rank_tracker.create_tables(db)
         serp_archive.create_tables(db)
         backlinks.create_tables(db)
+        bulk_styles.create_tables(db)
         components.create_tables(db)
         themes.create_tables(db)
         user_templates.create_tables(db)

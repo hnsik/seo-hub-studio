@@ -122,3 +122,7 @@ dialog::backdrop{background:#05070bbb}
 
 .link-selection{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.6rem;align-items:start}
 .link-selection>input{margin-top:.65rem}
+
+.revision-notes{flex:1 0 100%}
+.revision-comment{padding-block:.4rem}
+.revision-comment span{display:block;white-space:pre-wrap;overflow-wrap:anywhere}

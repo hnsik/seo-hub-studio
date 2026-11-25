@@ -119,5 +119,5 @@ def edit(store, options):
         raise Conflict('Проект изменился. Откройте поиск заново.')
     report = replace_text(project, options)
     if options.get('apply') is True and report['total']:
-        report['project'] = store.save(project['id'], project, revision)
+        report['project'] = store.save(project['id'], project, revision, 'replaced')
     return report
