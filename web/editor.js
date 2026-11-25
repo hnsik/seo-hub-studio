@@ -4,6 +4,8 @@ const $ = (id) => document.getElementById(id);
 const state = { project: null, selected: null, slug: '', tab: 'content', dirty: false, saveTask: null, timer: null };
 const edits = { current: null, undo: [], redo: [], group: null, recordedAt: 0 };
 const preview = $('preview');
+const previewMode = $('preview-edit-mode');
+let previewSession = null;
 let draggedBlock = null;
 let blockClipboard = null;
 let targetWidth = 1366;
@@ -45,9 +47,80 @@ function updatePreview() {
   const query = new URLSearchParams({ page: state.slug });
   $('preview-link').href = url + '?' + query;
   query.set('v', state.project.revision);
-  const next = url + '?' + query;
-  if (preview.getAttribute('src') !== next) preview.src = next;
+  const source = url + '?' + query;
+  if (previewMode.getAttribute('aria-pressed') === 'false') {
+    previewSession = null;
+    if (preview.getAttribute('src') !== source) preview.src = source;
+    return;
+  }
+  const samePage = previewSession?.project === state.project && previewSession.slug === state.slug;
+  if (samePage && (previewSession.source === source || previewSession.draft)) return;
+  const channel = crypto.randomUUID().replaceAll('-', '');
+  previewSession = {
+    source, channel, project: state.project, slug: state.slug,
+    scroll: samePage ? previewSession.scroll : 0, ready: false, draft: false
+  };
+  query.set('edit', channel);
+  preview.src = url + '?' + query;
 }
+
+function syncPreviewSelection(restoreScroll = false) {
+  const session = previewSession;
+  if (!session?.ready) return;
+  preview.contentWindow.postMessage({
+    channel: session.channel, selected: state.selected, scroll: restoreScroll ? session.scroll : undefined
+  }, '*');
+}
+
+previewMode.onclick = () => {
+  const editing = previewMode.getAttribute('aria-pressed') === 'false';
+  previewMode.setAttribute('aria-pressed', String(editing));
+  $('preview-edit-help').hidden = !editing;
+  updatePreview();
+};
+
+window.addEventListener('message', ({source, origin, data}) => {
+  const session = previewSession;
+  if (!session || source !== preview.contentWindow || origin !== 'null' || data?.channel !== session.channel
+      || session.project !== state.project || session.slug !== state.slug) return;
+  if (data.type === 'ready') {
+    session.ready = true;
+    syncPreviewSelection(true);
+    return;
+  }
+  if (data.type === 'scroll' && Number.isFinite(data.scroll)) {
+    session.scroll = data.scroll;
+    return;
+  }
+  if (data.type === 'draft' && typeof data.active === 'boolean') {
+    session.draft = data.active;
+    if (!session.draft) updatePreview();
+    return;
+  }
+  const block = activePage().blocks.find((item) => item.id === data.block);
+  if (!block) return;
+  if (data.type === 'select') {
+    if (state.selected === block.id && state.tab === 'content') return;
+    state.selected = block.id;
+    setTab('content');
+    displayBlocks();
+    rememberContext();
+    return;
+  }
+  const limit = {title: 240, body: 12000}[data.field];
+  if (data.type !== 'apply' || !['title', 'body'].includes(data.field)
+      || typeof data.value !== 'string' || data.value.length > limit) return;
+  if (block[data.field].replace(/\r\n?/g, '\n') !== data.before) {
+    session.source = '';
+    status('Поле изменилось в панели настроек. Повторите правку в предпросмотре.', true);
+    return;
+  }
+  block[data.field] = data.value;
+  state.selected = block.id;
+  setTab('content');
+  displayBlocks();
+  changed();
+});
 
 function snapshot() {
   const {id, revision, ...content} = state.project;
@@ -198,7 +271,7 @@ function open(project, slug = '', record = false) {
     edits.current = current;
   }
   rememberContext();
-  for (const id of ['duplicate', 'rank-tracker', 'analytics', 'site-health']) $(id).disabled = false;
+  for (const id of ['duplicate', 'rank-tracker', 'analytics', 'site-health', 'preview-edit-mode']) $(id).disabled = false;
   status('✓ Открыт');
 }
 
@@ -252,6 +325,7 @@ function displayBlocks() {
     return row;
   });
   $('blocks').replaceChildren(...rows);
+  syncPreviewSelection();
 }
 
 function insertBlockCopy(source, page, after) {
@@ -1363,7 +1437,9 @@ setViewport(1366);
 window.addEventListener('beforeunload', (event) => { if (state.dirty || state.saveTask) event.preventDefault(); });
 document.addEventListener('keydown', (event) => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-  const key = event.key.toLowerCase();
+  const shortcuts = ['s', 'z', 'y', 'c', 'v'];
+  const logicalKey = event.key.toLowerCase();
+  const key = shortcuts.includes(logicalKey) ? logicalKey : event.code.replace(/^Key/, '').toLowerCase();
   if (key === 's') {
     event.preventDefault();
     action(save)();

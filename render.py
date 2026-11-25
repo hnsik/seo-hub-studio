@@ -129,7 +129,7 @@ def has_block_anchor(block):
     return block['kind'] in {'text', 'rich_text'} and bool(block['title'] or block['body'])
 
 
-def render(project, directory, preview=False, slug='', version=None):
+def render(project, directory, preview=False, slug='', version=None, edit_channel=''):
     page = page_data(project, slug)
     extra = project.get('pages', [])
     locales = translations(project, slug)
@@ -138,6 +138,9 @@ def render(project, directory, preview=False, slug='', version=None):
     file_prefix = '/' if is_error_page else ''
     resource_prefix = '/' if preview or is_error_page else ''
     asset_prefix = resource_prefix + 'assets/'
+    editable = preview and bool(edit_channel)
+    title_field = ' data-preview-field="title" tabindex="0"' if editable else ''
+    body_field = ' data-preview-field="body" tabindex="0"' if editable else ''
     home = '/' if is_error_page else 'index.html'
     page_links = {'index.html': '?page=' + version_query if preview else home}
     for item in extra:
@@ -202,6 +205,8 @@ def render(project, directory, preview=False, slug='', version=None):
         href = page_link(b['url'])
         button = f'<a class="cta" href="{escape(href)}">{escape(b["button"])}</a>' if href and b['button'] else ''
         block_attr = f' data-block="{b["id"]}"'
+        if editable and kind != 'spacer':
+            block_attr += ' tabindex="0"'
         if responsive_order and b['kind'] not in FIXED_ORDER_TYPES:
             block_attr += f' data-content-order="{index}"'
             for device in DEVICES:
@@ -218,8 +223,9 @@ def render(project, directory, preview=False, slug='', version=None):
                 paragraph_id = block_id
         elif not title:
             prefix += block_id
-        heading = f'<h2{block_id}>{title}</h2>' if title else ''
-        paragraph = f'<p{paragraph_id}>{body}</p>' if body else ''
+        heading = f'<h2{block_id}{title_field}>{title}</h2>' if title else ''
+        paragraph_field = '' if kind == 'date' else body_field
+        paragraph = f'<p{paragraph_id}{paragraph_field}>{body}</p>' if body else ''
         terms = [(escape(a), escape(v)) for a, v in pairs(b['body'])]
         if kind == 'header':
             nav = ''.join(f'<a href="{href}">{label}</a>' for href, label in
@@ -228,12 +234,13 @@ def render(project, directory, preview=False, slug='', version=None):
                 entries = [('index.html', 'Главная')] + [(item['slug'] + '.html', item['name']) for item in extra if not item.get('translation_of')]
                 nav = ''.join(f'<a href="{escape(page_links[ref])}">{escape(name)}</a>' for ref, name in entries)
             header_class = f' class="{b["kind"]}"' if variant else ''
-            sections.append(f'<header{header_class}{block_attr}><div class="wrap"><strong>{title}</strong>'
+            sections.append(f'<header{header_class}{block_attr}><div class="wrap"><strong{title_field}>{title}</strong>'
                             f'<nav>{nav}</nav>{language_menu()}{button}</div></header>')
         elif kind == 'hero':
             hero_id = '' if top_anchor else ' id="top"'
             top_anchor = True
-            sections.append(f'<section class="hero{variant_class}"{hero_id}{block_attr}>{media}<div class="wrap"><h1>{title}</h1>{paragraph}{button}</div></section>')
+            sections.append(f'<section class="hero{variant_class}"{hero_id}{block_attr}>{media}'
+                            f'<div class="wrap"><h1{title_field}>{title}</h1>{paragraph}{button}</div></section>')
         elif kind == 'background_video':
             video_class = ' class="background-video-stage"' if media else ''
             sections.append(f'{prefix}><div{video_class}>{media}'
@@ -330,7 +337,8 @@ def render(project, directory, preview=False, slug='', version=None):
                                 f'<a class="cta" href="{escape(href)}"><span>{escape(b["button"])}</span></a></aside>')
                 sticky_button = True
         elif kind == 'quote':
-            sections.append(f'{prefix}><figure><blockquote>{paragraph}</blockquote><figcaption>{title}</figcaption></figure>{button}</section>')
+            sections.append(f'{prefix}><figure><blockquote>{paragraph}</blockquote>'
+                            f'<figcaption{title_field}>{title}</figcaption></figure>{button}</section>')
         elif kind == 'glossary':
             rows = ''.join(f'<dt>{term}</dt><dd>{definition}</dd>' for term, definition in terms)
             sections.append(f'{prefix}>{heading}<dl>{rows}</dl></section>')
@@ -353,7 +361,8 @@ def render(project, directory, preview=False, slug='', version=None):
         elif kind == 'contact':
             sections.append(f'{prefix}>{heading}<address>{paragraph}{button}</address></section>')
         elif kind == 'footer':
-            sections.append(f'<footer{block_attr}><div class="wrap"><strong>{title}</strong>{paragraph}{button}</div></footer>')
+            sections.append(f'<footer{block_attr}><div class="wrap"><strong{title_field}>{title}</strong>'
+                            f'{paragraph}{button}</div></footer>')
         elif kind == 'divider':
             sections.append(f'<hr class="wrap"{block_attr}>')
         elif kind in {'image', 'video'}:
@@ -406,6 +415,10 @@ def render(project, directory, preview=False, slug='', version=None):
     if responsive_order or sticky_scroll:
         script_path = resource_prefix + 'site-order.js'
         behavior_script = f'<script defer src="{script_path}"></script>'
+    edit_resources = ''
+    if editable:
+        edit_resources = ('<link rel="stylesheet" href="/preview-edit.css">'
+                          f'<script defer src="/preview-edit.js" data-channel="{escape(edit_channel)}"></script>')
     language, *subtags = page['lang'].lower().split('-')
     script = next((part for part in subtags if len(part) == 4 and part.isalpha()), '')
     rtl = (script in {'arab', 'hebr', 'thaa', 'nkoo', 'adlm', 'syrc'} if script else
@@ -419,7 +432,7 @@ def render(project, directory, preview=False, slug='', version=None):
 <meta name="description" content="{escape(page['description'])}">
 {social}{favicon_tag}
 {robots}{canonical_tag}{alternates}{structured}<link rel="stylesheet" href="{css_path}">
-<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{styles(page['blocks'])}</style>{behavior_script}
+<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{styles(page['blocks'])}</style>{behavior_script}{edit_resources}
 </head><body class="site{motion}{" has-mobile-cta" if sticky_button else ""}">{''.join(sections)}</body></html>"""
     return html, assets
 

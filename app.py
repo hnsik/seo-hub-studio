@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import threading
 from urllib.parse import parse_qs
 from urllib.parse import urlsplit
@@ -69,7 +70,8 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, payload, content_type, status=200, download=None, preview=False, code_lab=False):
+    def reply(self, payload, content_type, status=200, download=None, preview=False, code_lab=False,
+              edit_preview=False):
         self.send_response(status)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(payload)))
@@ -81,8 +83,13 @@ class Handler(BaseHTTPRequestHandler):
             policy = (f"default-src 'none'; script-src {origin}/code-lab.js 'unsafe-eval'; "
                       "style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts")
         elif preview:
-            policy = (f"default-src 'none'; script-src {origin}/site-order.js; style-src 'self' 'unsafe-inline'; "
+            script_sources = f'{origin}/site-order.js'
+            if edit_preview:
+                script_sources += f' {origin}/preview-edit.js'
+            policy = (f"default-src 'none'; script-src {script_sources}; style-src 'self' 'unsafe-inline'; "
                       "img-src 'self'; media-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
+            if edit_preview:
+                policy += '; sandbox allow-scripts'
         else:
             policy = ("default-src 'self'; img-src 'self' blob:; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
                       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -237,6 +244,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(research.list_datasets(db))
             if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
+            if path in {'/preview-edit.js', '/preview-edit.css'}:
+                return self.file(WEB / path[1:])
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
             if path == '/api/library':
@@ -247,8 +256,11 @@ class Handler(BaseHTTPRequestHandler):
                 ident = path.removeprefix('/preview/')
                 version = preview_version(query['version'][0]) if 'version' in query else None
                 project = store.get(ident) if version is None else store.snapshot(ident, version, include_current=True)
-                html, _ = render(project, directory, preview=True, slug=query.get('page', [''])[0], version=version)
-                return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)
+                channel = query.get('edit', [''])[0]
+                channel = channel if version is None and re.fullmatch(r'[a-f0-9]{32}', channel) else ''
+                html, _ = render(project, directory, preview=True, slug=query.get('page', [''])[0],
+                                 version=version, edit_channel=channel)
+                return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True, edit_preview=bool(channel))
             if path.startswith('/api/project/'):
                 ident = path.removeprefix('/api/project/')
                 return self.json(store.get(ident))
