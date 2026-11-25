@@ -58,3 +58,16 @@ class ColorImportTests(unittest.TestCase):
             html = f'<html><body style="{style}"><h1>Import</h1></body></html>'
             result = from_html(html, 'https://example.org')
             self.assertEqual(result['background'], expected)
+
+class StructuredImportTests(unittest.TestCase):
+    def test_lists_quotes_and_public_links_remain_editable(self):
+        markup = """<h1>Guide</h1><ol><li>First</li><li>Next</li></ol>
+        <ul><li>Option</li></ul><blockquote>Original quote</blockquote>
+        <p><a href="/rules">Official <b>rules</b></a>
+        <a href="javascript:alert(1)">Discard</a><a href="#local">Local only</a></p>"""
+        page = clean(from_html(markup, 'https://example.org/guide'))
+        contents = {entry['kind']: entry['body'] for entry in page['blocks'] if entry['title'] != 'Источник'}
+        self.assertEqual(contents['steps'], 'First\nNext')
+        self.assertEqual(contents['checklist'], 'Option')
+        self.assertEqual(contents['quote'], 'Original quote')
+        self.assertEqual(contents['links'], 'Official rules|https://example.org/rules')

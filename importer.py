@@ -108,6 +108,10 @@ class Document(HTMLParser):
         self.social_image = ''
         self.social_alt = ''
         self.images = []
+        self.links = []
+        self.link_href = ''
+        self.link_text = []
+        self.lists = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -143,23 +147,39 @@ class Document(HTMLParser):
             address = attrs.get('src') or attrs.get('data-src') or ''
             if address:
                 self.images.append((address[:2000], (attrs.get('alt') or '')[:240]))
-        if not self.hidden and tag in BLOCKS:
-            self.finish()
-            self.current = tag
+        if not self.hidden:
+            if tag in {'ol', 'ul'}:
+                self.lists.append(tag)
+            if tag == 'a' and len(self.links) < 40:
+                self.link_href = (attrs.get('href') or '')[:2000]
+                self.link_text = []
+            if tag in BLOCKS:
+                self.finish()
+                self.current = self.lists[-1] if tag == 'li' and self.lists else tag
 
     def handle_endtag(self, tag):
         if tag == 'title':
             self.in_title = False
         if self.hidden and self.hidden[-1] == tag:
             self.hidden.pop()
-        if self.current == tag:
+        if not self.hidden and tag == 'a':
+            caption = ' '.join(''.join(self.link_text).split())[:180]
+            if caption and self.link_href and len(self.links) < 40:
+                self.links.append((caption, self.link_href))
+            self.link_href = ''
+            self.link_text = []
+        if self.current == tag or tag == 'li' and self.current in {'ol', 'ul'}:
             self.finish()
+        if not self.hidden and self.lists and self.lists[-1] == tag:
+            self.lists.pop()
 
     def handle_data(self, data):
         if self.in_title and len(self.title) < 240:
             self.title += data[:240]
         if self.current and not self.hidden:
             self.content.append(data)
+        if self.link_href and not self.hidden:
+            self.link_text.append(data)
 
     def finish(self):
         value = re.sub(r'\s+', ' ', ''.join(self.content)).strip()
@@ -180,20 +200,62 @@ def from_html(html, source, assets=None):
     headline = headline or urlsplit(source).hostname or 'Импорт'
     title = doc.title.strip()[:240] or headline
     blocks = [block('header', headline), block('hero', headline, doc.description)]
-    heading, paragraphs = '', []
+    heading, paragraphs, items = '', [], []
+    list_type = ''
+
+    def flush_text():
+        nonlocal heading
+        if heading or paragraphs:
+            blocks.append(block('text', heading, '\n\n'.join(paragraphs)[:12000]))
+        heading = ''
+        paragraphs.clear()
+
+    def flush_list():
+        if items:
+            blocks.append(block('steps' if list_type == 'ol' else 'checklist', '', '\n'.join(items)[:12000]))
+            items.clear()
+
     for index, (tag, value) in enumerate(doc.rows):
         if index == first_h1:
             continue
+        if len(blocks) >= 94:
+            break
+        if tag in {'ol', 'ul'}:
+            flush_text()
+            if list_type != tag:
+                flush_list()
+                list_type = tag
+            items.append(value)
+            continue
+        flush_list()
         if tag.startswith('h'):
-            if heading or paragraphs:
-                blocks.append(block('text', heading, '\n\n'.join(paragraphs)[:12000]))
-            heading, paragraphs = value[:240], []
+            flush_text()
+            heading = value[:240]
+        elif tag == 'blockquote':
+            flush_text()
+            blocks.append(block('quote', '', value))
         else:
             paragraphs.append(value)
-        if len(blocks) >= 95:
+    flush_list()
+    flush_text()
+    navigation = []
+    destinations = set()
+    for caption, reference in doc.links:
+        try:
+            url = urljoin(source, reference.strip())
+        except ValueError:
+            continue
+        caption = caption.replace('|', ' ').strip()
+        if (not caption or reference.strip().startswith('#') or not external(url) or
+                len(url) > 1800 or '|' in url or url in destinations):
+            continue
+        line = caption + '|' + url
+        if sum(len(entry) + 1 for entry in navigation) + len(line) > 12000:
             break
-    if heading or paragraphs:
-        blocks.append(block('text', heading, '\n\n'.join(paragraphs)[:12000]))
+        destinations.add(url)
+        navigation.append(line)
+    if navigation:
+        blocks.append(block('links', 'Ссылки исходной страницы', '\n'.join(navigation)))
     blocks.append(block('links', 'Источник', button='Открыть исходную страницу', url=source))
     if assets is not None:
         candidates = ([(doc.social_image, doc.social_alt)] if doc.social_image else []) + doc.images
