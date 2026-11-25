@@ -43,6 +43,9 @@ def rich_text(value):
 
 
 class StaticFragment(HTMLParser):
+    tags = FRAGMENT_TAGS
+    void = VOID
+
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.output = []
@@ -52,10 +55,13 @@ class StaticFragment(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag in DISCARD:
             self.discard.append(tag)
-        elif not self.discard and tag in FRAGMENT_TAGS:
-            self.output.append(f'<{tag}{table_cell_attributes(tag, dict(attrs))}>')
-            if tag not in VOID:
+        elif not self.discard and tag in self.tags:
+            self.output.append(f'<{tag}{self.attributes(tag, dict(attrs))}>')
+            if tag not in self.void:
                 self.open.append(tag)
+
+    def attributes(self, tag, attrs):
+        return table_cell_attributes(tag, attrs)
 
     def handle_endtag(self, tag):
         if self.discard:
@@ -76,16 +82,70 @@ class StaticFragment(HTMLParser):
         return ''.join(self.output) + ''.join(f'</{tag}>' for tag in reversed(self.open))
 
 
-def html_frame(value, title, lang):
-    parser = StaticFragment()
+class CodeFragment(StaticFragment):
+    tags = FRAGMENT_TAGS | {'button', 'input', 'label', 'output'}
+    void = VOID | {'input'}
+
+    def __init__(self):
+        super().__init__()
+        self.errors = []
+        self.warnings = []
+
+    def handle_starttag(self, tag, attrs):
+        if not self.discard and tag not in self.tags:
+            self.warnings.append(f'Тег <{tag}> исключается из фрагмента.')
+        super().handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if not self.discard and tag in self.tags - self.void and (not self.open or self.open[-1] != tag):
+            self.errors.append(f'Проверьте закрывающий тег </{tag}> в строке {self.getpos()[0]}.')
+        super().handle_endtag(tag)
+
+    def attributes(self, tag, attrs):
+        result = super().attributes(tag, attrs)
+        for key, value in attrs.items():
+            if value is None:
+                continue
+            if key in {'id', 'class', 'title', 'aria-label'} or re.fullmatch(r'data-[a-z0-9_-]{1,64}', key):
+                result += f' {key}="{escape(value)}"'
+        if tag == 'button':
+            result += ' type="button"'
+        if tag == 'input':
+            kind = attrs.get('type')
+            result += f' type="{kind if kind in ("text", "number", "range", "checkbox") else "text"}"'
+            for key in ('value', 'min', 'max', 'step', 'placeholder'):
+                if attrs.get(key) is not None:
+                    result += f' {key}="{escape(attrs[key])}"'
+            if 'checked' in attrs:
+                result += ' checked'
+        if tag in {'label', 'output'} and attrs.get('for'):
+            result += f' for="{escape(attrs["for"])}"'
+        return result
+
+    def fragment(self):
+        result = super().fragment()
+        if self.open or self.discard:
+            self.errors.append('Закройте теги ' + ', '.join((self.open + self.discard)[:10]) + '.')
+        return result
+
+
+def code_fragment(value):
+    parser = CodeFragment()
     parser.feed(value)
+    return dict(html=parser.fragment(), errors=parser.errors[:20], warnings=list(dict.fromkeys(parser.warnings))[:20])
+
+
+def html_frame(value, title, lang, css=None):
+    parser = CodeFragment() if css is not None else StaticFragment()
+    parser.feed(value)
+    user_styles = '' if css is None else '<style>' + re.sub(r'</style', lambda _: r'\3c /style', css, flags=re.I) + '</style>'
     document = (
         f'<!doctype html><html lang="{escape(lang)}"><meta charset="utf-8">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; '
         'base-uri \'none\'; form-action \'none\'">'
         '<style>html{color-scheme:dark}body{font:16px/1.55 system-ui,sans-serif;margin:1em;'
         'overflow-wrap:anywhere}pre{white-space:pre-wrap}table{width:100%}'
-        'th,td{border:1px solid #888;padding:.4em}</style><body>'
+        'th,td{border:1px solid #888;padding:.4em}</style>' + user_styles + '<body>'
         + parser.fragment() + '</body></html>'
     )
     return (f'<iframe sandbox="" loading="lazy" title="{escape(title or "HTML")}"'

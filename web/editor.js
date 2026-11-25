@@ -663,6 +663,11 @@ function fields() {
       box.append(formats);
     }
     box.append(body);
+    if (kind === 'custom_html') {
+      const code = element('button', 'Редактор HTML, CSS и JS');
+      code.onclick = action(() => openCodeEditor(project, page, block));
+      box.append(code);
+    }
     if (hint) box.append(element('small', block.kind === 'image_comparison'
       ? 'Две строки в порядке сравнения — имя файла|описание. Чтобы заменить файл, удалите его строку.'
       : hint));

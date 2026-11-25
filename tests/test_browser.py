@@ -615,8 +615,11 @@ class BrowserTests(unittest.TestCase):
             page = browser.new_page(viewport={'width': 1440, 'height': 920})
             page.goto(f'http://127.0.0.1:{server.server_port}')
             expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.route('**/api/site-center/list', lambda response: response.fulfill(status=503), times=1)
             page.get_by_role('button', name='Центр сайтов', exact=True).click()
             center = page.get_by_role('dialog', name='Центр сайтов')
+            expect(center.get_by_role('status')).to_have_text('Ошибка 503')
+            center.get_by_role('button', name='Показать сайты').click()
             center.get_by_label('Выбрать сайт Aviamasters', exact=True).check()
             check = center.get_by_role('button', name='Проверить ссылки выбранных сайтов')
             with patch('link_checks.public_status', return_value={'status': 'broken', 'chain': [302, 404]}) as network:
@@ -799,6 +802,52 @@ class BrowserTests(unittest.TestCase):
             modal.get_by_role('button', name='Сохранить расписание').click()
             expect(modal.get_by_text('Расписание приостановлено.')).to_be_visible()
             network.assert_called_once_with(URL)
+            browser.close()
+
+    def test_code_editor_runs_js_only_in_sandbox_and_exports_static_fragment(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_label('Тип блока').select_option('custom_html')
+            page.locator('#add').click()
+            page.get_by_role('button', name='Редактор HTML, CSS и JS').click()
+            lab = page.get_by_role('dialog', name='Редактор кода фрагмента')
+            lab.get_by_label('HTML фрагмента').fill('<p id="sample">Static</p>')
+            lab.get_by_role('button', name='CSS', exact=True).click()
+            lab.get_by_label('CSS фрагмента').fill('#sample{color:rgb(115, 90, 45)}')
+            lab.get_by_role('button', name='JavaScript', exact=True).click()
+            js = lab.get_by_label('JavaScript фрагмента')
+            js.fill('const broken =')
+            lab.get_by_role('button', name='Проверить код').click()
+            expect(lab.get_by_role('status')).to_have_text('Исправьте ошибки кода.')
+            js.fill("""const node = document.getElementById('sample');
+                try { parent.document.querySelector('title'); }
+                catch { node.textContent = 'Editor protected'; }
+                fetch('/api/library').then(() => { node.textContent = 'Network accessible'; })
+                  .catch(() => { node.textContent += ' / network blocked'; });""")
+            lab.get_by_role('button', name='Запустить предпросмотр').click()
+            sandbox = lab.frame_locator('iframe')
+            expect(sandbox.locator('#sample')).to_have_text('Editor protected / network blocked')
+            expect(sandbox.locator('#sample')).to_have_css('color', 'rgb(115, 90, 45)')
+            lab.get_by_role('button', name='Сохранить код').click()
+            expect(lab.get_by_role('status')).to_have_text('Код сохранён в истории проекта.')
+            lab.get_by_role('button', name='Закрыть', exact=True).click()
+            fragment = page.frame_locator('#preview').frame_locator('.custom_html iframe')
+            expect(fragment.locator('#sample')).to_have_text('Static')
+            with page.expect_download() as downloaded:
+                page.get_by_role('button', name='Экспорт ZIP', exact=True).click()
+            with ZipFile(downloaded.value.path()) as archive:
+                html = archive.read('index.html')
+                self.assertIn(b'color:rgb(115, 90, 45)', html)
+                self.assertNotIn(b'Network accessible', html)
+            page.reload()
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.locator('#blocks').get_by_role('button', name='HTML-фрагмент', exact=False).click()
+            page.get_by_role('button', name='Редактор HTML, CSS и JS').click()
+            lab.get_by_role('button', name='JavaScript', exact=True).click()
+            self.assertIn('network blocked', lab.get_by_label('JavaScript фрагмента').input_value())
             browser.close()
 
     def test_revision_notes_and_bulk_styles_are_recoverable(self):

@@ -295,7 +295,8 @@ def render(project, directory, preview=False, slug='', version=None):
         elif kind == 'rich_text':
             sections.append(f'{prefix}>{heading}{rich_text(b["body"])}{button}</section>')
         elif kind == 'custom_html':
-            frame = html_frame(b['body'], b['title'], page['lang']) if b['body'].strip() else ''
+            css = b.get('code', {}).get('css') if 'code' in b else None
+            frame = html_frame(b['body'], b['title'], page['lang'], css) if b['body'].strip() else ''
             sections.append(f'{prefix}>{heading}{frame}</section>')
         elif kind == 'data_table':
             rows = table_rows(b['body'])

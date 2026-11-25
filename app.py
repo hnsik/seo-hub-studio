@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import webbrowser
 
 from backup import LIMIT, MEDIA_LIMIT, make_backup, media_type, restore_backup, write_asset
+from block_markup import code_fragment
 from importer import MAX_BYTES as IMPORT_LIMIT, import_file, import_url
 from pages import change_page
 from block_catalog import editor_catalog
@@ -68,17 +69,24 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, payload, content_type, status=200, download=None, preview=False):
+    def reply(self, payload, content_type, status=200, download=None, preview=False, code_lab=False):
         self.send_response(status)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(payload)))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
-        self.send_header('Content-Security-Policy',
-                         f"default-src 'none'; script-src http://127.0.0.1:{self.server.server_port}/site-order.js; style-src 'self' 'unsafe-inline'; img-src 'self'; media-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'"
-                         if preview else
-                         "default-src 'self'; img-src 'self' blob:; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        origin = f'http://127.0.0.1:{self.server.server_port}'
+        if code_lab:
+            policy = (f"default-src 'none'; script-src {origin}/code-lab.js 'unsafe-eval'; "
+                      "style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts")
+        elif preview:
+            policy = (f"default-src 'none'; script-src {origin}/site-order.js; style-src 'self' 'unsafe-inline'; "
+                      "img-src 'self'; media-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
+        else:
+            policy = ("default-src 'self'; img-src 'self' blob:; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
+                      "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        self.send_header('Content-Security-Policy', policy)
         if download:
             self.send_header('Content-Disposition', f'attachment; filename="{download}"')
         try:
@@ -227,12 +235,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
             if path == '/api/library':
                 return self.json(dict(projects=store.list(), templates=[p['name'] for p in catalog], types=TYPES, variants=editor_catalog()))
+            if path == '/code-lab':
+                return self.reply((WEB / 'code-lab.html').read_bytes(), 'text/html; charset=utf-8', code_lab=True)
             if path.startswith('/preview/'):
                 ident = path.removeprefix('/preview/')
                 version = preview_version(query['version'][0]) if 'version' in query else None
@@ -640,6 +650,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(comments)
         if path == '/api/save':
             return self.json(store.save(data.get('id'), data, data.get('revision')))
+        if path == '/api/code-fragment':
+            if any(not isinstance(data.get(key), str) or len(data[key]) > 12000 for key in ('html', 'css', 'js')):
+                raise ValueError('Максимум 12 000 символов в каждом поле кода.')
+            return self.json(code_fragment(data['html']))
         if path == '/api/restore':
             return self.json(store.restore(data.get('id'), data.get('version'), data.get('revision')))
         if path == '/api/backup':

@@ -84,6 +84,11 @@ def clean(data):
                 raise ValueError('Некорректный тип или идентификатор блока.')
             if row['image'] and not ASSET.fullmatch(row['image']):
                 raise ValueError('Некорректное имя медиафайла.')
+            if row['kind'] == 'custom_html' and 'code' in raw:
+                code = raw['code']
+                if not isinstance(code, dict):
+                    raise ValueError('Некорректные данные редактора кода.')
+                row['code'] = {key: field(code, key, 12000) for key in ('css', 'js')}
             for settings in layout.values():
                 image = settings.get('image')
                 if image and (row['kind'] not in ADAPTIVE_IMAGE_TYPES or row['image'].endswith('.mp4')

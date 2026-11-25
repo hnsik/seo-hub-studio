@@ -198,7 +198,7 @@ $('site-center').onclick = action(async () => {
       }
     }
   }
-  update.onclick = () => { edit.replaceChildren(); refresh().catch(showError); };
+  update.onclick = () => { edit.replaceChildren(); feedback.textContent = ''; refresh().catch(showError); };
   inputs.query.onkeydown = (event) => { if (event.key === 'Enter') update.click(); };
   clear.onclick = () => {
     selected.clear();
@@ -258,5 +258,5 @@ $('site-center').onclick = action(async () => {
     generation++;
     $('dialog').classList.remove('geo-dialog');
   }, {once: true});
-  await refresh();
+  await refresh().catch(showError);
 });

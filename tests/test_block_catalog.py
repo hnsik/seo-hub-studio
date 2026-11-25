@@ -6,6 +6,7 @@ import unittest
 
 from backup import make_backup, restore_backup
 from block_catalog import VARIANTS
+from block_markup import code_fragment
 from link_manager import listing
 from pages import change_page
 from presets import TYPES, block, project
@@ -15,6 +16,37 @@ from storage import Store
 
 
 class BlockCatalogTests(unittest.TestCase):
+    def test_code_fragment_reports_errors_and_excludes_active_markup(self):
+        result = code_fragment('<button id="open" onclick="discard()">Test</button><script>discard()</script><p>')
+        self.assertIn('<button id="open" type="button">Test</button>', result['html'])
+        self.assertNotIn('discard', result['html'])
+        self.assertEqual(result['warnings'], ['Тег <script> исключается из фрагмента.'])
+        self.assertEqual(result['errors'], ['Закройте теги p.'])
+
+    def test_custom_code_survives_backup_and_rollback_but_export_has_no_script(self):
+        with TemporaryDirectory() as folder:
+            store = Store(folder)
+            original = store.create(project('Code', '', '#010101', '#ffffff', [
+                block('custom_html', 'Fragment', '<p>Before</p>'),
+            ]))
+            custom = store.get(original['id'])
+            custom['blocks'][0].update(body='<p class="sample" id="message">After</p>', code={
+                'css': '.sample{color:blue} /* </style><script>BAD</script> */',
+                'js': 'document.querySelector("#message").textContent = "ONLY IN PREVIEW";',
+            })
+            saved = store.save(custom['id'], custom, original['revision'])
+            copy = restore_backup(make_backup(saved, store.assets), store)
+            self.assertEqual(copy['blocks'][0]['code'], saved['blocks'][0]['code'])
+            with ZipFile(BytesIO(export(saved, store.assets))) as archive:
+                html = archive.read('index.html').decode()
+            self.assertIn('sandbox=""', html)
+            self.assertIn('class=&quot;sample&quot;', html)
+            self.assertIn('.sample{color:blue}', html)
+            self.assertIn(r'\3c /style', html)
+            self.assertNotIn('ONLY IN PREVIEW', html)
+            restored = store.restore(saved['id'], original['revision'], saved['revision'])
+            self.assertEqual(restored['blocks'], original['blocks'])
+
     def test_every_variant_survives_save_and_appears_in_export(self):
         with TemporaryDirectory() as folder:
             store = Store(folder)

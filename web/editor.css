@@ -52,6 +52,15 @@ small{display:block;color:var(--muted);font-size:11px;margin-bottom:9px}
 .audit p{color:var(--muted);font-size:12px}
 dialog{background:var(--panel);color:var(--text);width:min(540px,90vw);border:1px solid var(--line);border-radius:12px}
 dialog::backdrop{background:#05070bbb}
+.code-dialog{width:min(900px,94vw);max-height:90vh}
+.code-field{position:relative;height:220px}
+.code-field pre,.code-field textarea{position:absolute;inset:0;width:100%;height:100%;margin:0;padding:10px;border:1px solid var(--line);border-radius:8px;font:13px/1.55 ui-monospace,Consolas,monospace;tab-size:4;white-space:pre}
+.code-field pre{overflow:hidden;background:#0e1422;color:#e6eafb;pointer-events:none}
+.code-field textarea{overflow:auto;resize:none;background:transparent;color:transparent;caret-color:var(--text);-webkit-text-fill-color:transparent}
+.code-field textarea::selection{background:#8666c955}
+.code-comment{color:#8295ad}.code-string{color:#b4dfaa}.code-keyword{color:#c8a8ff}
+.code-diagnostics{margin:0}.code-diagnostics:empty{display:none}
+.code-preview{height:240px;min-height:0}
 .dialog-title{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 #dialog-body{display:grid;gap:8px}
 .pass{color:#93e5ac}.warn{color:#ffd188}
