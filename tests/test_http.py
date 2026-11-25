@@ -207,6 +207,17 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(response, [entry])
         self.assertNotIn('sample-token', str(entry))
 
+    def test_game_card_can_create_project(self):
+        status, card = self.request('/api/games/save', {'name': 'Test game', 'developer': 'Example developer',
+                                                       'source': 'https://example.com/game'})
+        self.assertEqual(status, 200)
+        status, project = self.request('/api/games/project', {'game': card['id'], 'template': 0})
+        self.assertEqual(status, 200)
+        self.assertEqual(project['name'], 'Test game')
+        self.assertIn('Разработчик|Example developer', project['blocks'][2]['body'])
+        status, listing = self.request('/api/games?query=developer')
+        self.assertEqual(listing['total'], 1)
+
     def test_untrusted_origin_and_non_zip(self):
         self.assertEqual(self.request('/api/new', {'index': 0}, 'https://outside.test')[0], 403)
         self.assertEqual(self.request('/api/restore-backup', b'plain text')[0], 400)

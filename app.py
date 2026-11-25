@@ -20,6 +20,7 @@ from storage import Conflict, Store, clean
 import ai_content
 import analytics
 import cloudflare_pages
+import games
 import media_library
 import mcp_proposals
 import keywords
@@ -96,6 +97,12 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path == '/api/games':
+                with store.connect() as db:
+                    return self.json(games.listing(db, query.get('query', [''])[0], int(query.get('offset', ['0'])[0])))
+            if path == '/api/games/export':
+                with store.connect() as db:
+                    return self.reply(games.export_csv(db), 'text/csv; charset=utf-8', download='games.csv')
             if path.startswith('/api/cloudflare/history/'):
                 ident = path.removeprefix('/api/cloudflare/history/')
                 store.get(ident)
@@ -129,7 +136,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/site.css'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/site.css'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -150,6 +157,11 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 data = research.save_dataset(db, query.get('name', [''])[0], rows)
             return self.json({'id': data['id'], 'name': data['name']})
+        if path == '/api/games/import':
+            raw = self.read(games.LIMIT)
+            with store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                return self.json(games.import_csv(db, raw))
         if path == '/api/restore-backup':
             return self.json(restore_backup(self.read(LIMIT), store))
         if path == '/api/media':
@@ -203,7 +215,11 @@ class Handler(BaseHTTPRequestHandler):
             project = store.get(data.get('id'))
             if project['revision'] != data.get('revision'):
                 raise Conflict('Открыта устаревшая версия проекта.')
-            draft = ai_content.make_draft(project, data)
+            context = ''
+            if data.get('game'):
+                with store.connect() as db:
+                    context = games.ai_context(games.lookup(db, data['game']))
+            draft = ai_content.make_draft(project, data, context)
             with store.connect() as db:
                 ai_content.save_draft(db, draft)
             return self.json(draft)
@@ -248,6 +264,14 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 media_library.update(db, data, directory)
             return self.json({'saved': True})
+        if path == '/api/games/save':
+            with store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                return self.json(games.save(db, data))
+        if path == '/api/games/project':
+            with store.connect() as db:
+                game = games.lookup(db, data.get('game'))
+            return self.json(store.create(games.make_project(game, data.get('template'))))
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -293,6 +317,7 @@ def make_server(root, port=0):
         mcp_proposals.create_tables(db)
         cloudflare_pages.create_tables(db)
         media_library.create_tables(db)
+        games.create_tables(db)
     server.catalog = presets()
     return server
 

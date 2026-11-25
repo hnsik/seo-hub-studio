@@ -79,3 +79,6 @@ dialog::backdrop{background:#05070bbb}
 .media-card{display:grid;gap:6px;align-content:start;overflow-wrap:anywhere;border:1px solid var(--line);padding:8px;border-radius:8px}
 .media-card img{width:100%;height:100px;object-fit:cover;border-radius:6px}
 .media-card summary{cursor:pointer}
+.game-fields{align-items:start}
+.game-fields label{flex-basis:210px}
+.game-fields textarea{min-height:55px}

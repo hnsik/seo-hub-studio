@@ -40,6 +40,10 @@ $('ai-content').onclick = action(async () => {
   const apply = element('button', 'Применить выбранный черновик', 'primary');
   const submit = element('button', 'Сгенерировать черновик');
   let entries = await api('ai/drafts/' + project.id);
+  const game = element('select');
+  game.add(new Option('Без карточки игры', ''));
+  const catalogGames = await api('games');
+  for (const entry of catalogGames.items) game.add(new Option(entry.name, entry.id));
   let active = null;
 
   function selectFrom(values) {
@@ -87,7 +91,7 @@ $('ai-content').onclick = action(async () => {
       const draft = await api('ai/generate', { id: project.id, revision: project.revision, block: chosen?.id, page: slug,
         provider: provider.value, operation: operation.value, field: field.value,
         key: key.value, model: model.value, language: language.value, goal: goal.value,
-        max_tokens: Number(tokens.value), confirmed: consent.checked });
+        game: game.value, max_tokens: Number(tokens.value), confirmed: consent.checked });
       entries = [draft, ...entries].slice(0, 50);
       listDrafts(draft.id);
     } catch (error) {
@@ -117,7 +121,7 @@ $('ai-content').onclick = action(async () => {
   settings.append(label('Провайдер', provider), label('Модель', model), label('Ключ API', key),
     label('Действие', operation), label('Поле', field), label('Язык', language), label('Макс. токенов ответа', tokens));
   dialog('AI-редактор', [element('small', 'Передаётся текст выбранного поля и дополнительное задание. Перед применением проверьте черновик и факты.'),
-    settings, label('Дополнительное задание и материалы', goal),
+    settings, label('Карточка игры для контекста (будет отправлена AI)', game), label('Дополнительное задание и материалы', goal),
     label('Разрешаю отправку текста и возможную оплату одного запроса провайдеру', consent),
     submit, label('История черновиков', history), information, compare, apply]);
   $('dialog').classList.add('geo-dialog');
