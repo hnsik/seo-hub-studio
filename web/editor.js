@@ -302,6 +302,53 @@ function responsiveFields(box, page) {
     });
     box.append(wrap('Изображение для устройства', input),
       selection('crop', 'Фокус кадрирования', {center:'По центру', top:'Сверху', bottom:'Снизу', left:'Слева', right:'Справа'}));
+    if (device === 'mobile' && (layout.image || block.image)) {
+      const optimize = element('button', 'Создать облегчённую WebP-копию');
+      optimize.onclick = action(async () => {
+        optimize.disabled = true;
+        const original = block.image;
+        const mobile = block.layout?.mobile?.image;
+        const matches = () => state.project === project && page.blocks.includes(block) &&
+          block.image === original && block.layout?.mobile?.image === mobile;
+        try {
+          const response = await fetch('/assets/' + (mobile || original));
+          if (!response.ok) throw Error('Исходное изображение недоступно.');
+          const source = await response.blob();
+          const bitmap = await createImageBitmap(source);
+          let optimized;
+          try {
+            const scale = Math.min(1, 960 / Math.max(bitmap.width, bitmap.height));
+            const canvas = element('canvas');
+            canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+            canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+            canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            optimized = await new Promise(resolve => canvas.toBlob(resolve, 'image/webp', 0.78));
+          } finally {
+            bitmap.close();
+          }
+          if (!optimized || optimized.type !== 'image/webp') throw Error('WebP-копию создать не удалось.');
+          if (!matches()) return;
+          if (optimized.size >= source.size) {
+            status('Исходное изображение уже легче WebP-копии.');
+            return;
+          }
+          const uploaded = await api('media', optimized, true);
+          if (!matches()) return;
+          block.layout ??= {};
+          block.layout.mobile ??= {};
+          block.layout.mobile.image = uploaded.name;
+          changed();
+          if (device === responsiveDevice && block.id === state.selected && state.tab === 'responsive') fields();
+          await save();
+          if (state.project === project) {
+            status(`✓ Мобильная копия сохранена: ${Math.round(source.size / 1024)} → ${Math.round(optimized.size / 1024)} КиБ`);
+          }
+        } finally {
+          optimize.disabled = false;
+        }
+      });
+      box.append(optimize, element('small', 'Создаёт статическую копию до 960 px по длинной стороне.'));
+    }
     if (layout.image) {
       const remove = element('button', 'Убрать изображение устройства');
       remove.onclick = () => { update('image', ''); fields(); };

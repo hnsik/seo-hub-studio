@@ -291,5 +291,58 @@ class BrowserTests(unittest.TestCase):
             browser.close()
 
 
+    def test_image_optimizer_keeps_original_and_reduces_mobile_weight(self):
+        from base64 import b64decode
+        from render import mobile_performance
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1366, 'height': 900})
+            origin = f'http://127.0.0.1:{server.server_port}'
+            page.goto(origin, wait_until='networkidle')
+            data = page.evaluate('''() => {
+                const canvas = document.createElement('canvas');
+                canvas.width = 1200;
+                canvas.height = 720;
+                const context = canvas.getContext('2d');
+                const pixels = context.createImageData(canvas.width, canvas.height);
+                let seed = 1;
+                for (let i = 0; i < pixels.data.length; i += 4) {
+                    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+                    pixels.data[i] = seed >>> 24;
+                    pixels.data[i + 1] = seed >>> 16 & 255;
+                    pixels.data[i + 2] = seed >>> 8 & 255;
+                    pixels.data[i + 3] = 255;
+                }
+                context.putImageData(pixels, 0, 0);
+                return canvas.toDataURL('image/png').split(',')[1];
+            }''')
+            png = b64decode(data)
+            original = sha256(png).hexdigest() + '.png'
+            page.get_by_label('Загрузить медиа').set_input_files(
+                {'name': 'sample.png', 'mimeType': 'image/png', 'buffer': png})
+            image = page.frame_locator('#preview').locator('.hero img')
+            expect(image).to_have_attribute('src', '/assets/' + original)
+            site = next(row for row in server.store.list() if row['name'] == 'Aviamasters')
+            before = mobile_performance(server.store.get(site['id']), server.store.assets)
+            page.get_by_role('button', name='Смартфон', exact=True).click()
+            page.get_by_role('button', name='Адаптивность', exact=True).click()
+            page.get_by_role('button', name='Создать облегчённую WebP-копию').click()
+            expect(page.locator('#status')).to_contain_text('Мобильная копия сохранена', timeout=15000)
+            saved = server.store.get(site['id'])
+            after = mobile_performance(saved, server.store.assets)
+            self.assertLess(after['totals']['initial'], before['totals']['initial'])
+            hero = next(block for block in saved['blocks'] if block['kind'] == 'hero')
+            mobile = hero['layout']['mobile']['image']
+            self.assertEqual(hero['image'], original)
+            self.assertTrue(mobile.endswith('.webp'))
+            self.assertLess((server.store.assets / mobile).stat().st_size, len(png))
+            expect(image).to_have_js_property('currentSrc', origin + '/assets/' + mobile)
+            expect(image).to_have_js_property('naturalWidth', 960)
+            page.get_by_role('button', name='Десктоп', exact=True).click()
+            expect(image).to_have_js_property('currentSrc', origin + '/assets/' + original)
+            browser.close()
+
+
 if __name__ == '__main__':
     unittest.main()
