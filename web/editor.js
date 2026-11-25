@@ -422,8 +422,8 @@ function fields() {
     changed();
   };
   controls.append(remove);
-  if (kind !== 'divider') box.append(field('Заголовок блока', block, 'title', { limit: 240 }));
-  if (!['divider', 'header'].includes(kind)) {
+  if (!['divider', 'mobile_cta'].includes(kind)) box.append(field('Заголовок блока', block, 'title', { limit: 240 }));
+  if (!['divider', 'header', 'mobile_cta'].includes(kind)) {
     const hint = { facts: 'Одна строка — Параметр|Значение', faq: 'Одна строка — Вопрос|Ответ',
       features: 'Одна строка — Особенность|Описание', links: 'Одна строка — Название|URL',
       steps: 'Каждый шаг с новой строки', checklist: 'Каждый пункт с новой строки',
@@ -454,10 +454,11 @@ function fields() {
       if (kind !== 'video') box.append(field('Альтернативный текст', block, 'alt', { limit: 240 }));
     }
   }
-  if (['header', 'hero', 'text', 'image', 'video', 'links', 'notice', 'footer', 'quote', 'contact'].includes(kind)) {
+  if (['header', 'hero', 'text', 'image', 'video', 'links', 'notice', 'footer', 'quote', 'contact', 'mobile_cta'].includes(kind)) {
     box.append(field('Текст кнопки', block, 'button', { limit: 100 }),
       field('Ссылка кнопки', block, 'url', { placeholder: 'https://… или guide.html', limit: 2000 }));
   }
+  if (kind === 'mobile_cta') box.append(element('small', 'На смартфоне показывается первая видимая кнопка с заполненной ссылкой.'));
   box.append(controls);
 }
 

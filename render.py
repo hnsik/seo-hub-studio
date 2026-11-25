@@ -91,6 +91,7 @@ def render(project, directory, preview=False, slug=''):
         if value.startswith('#') and value not in available_anchors:
             return ''
         return page_links.get(value) or link(value)
+    sticky_button = False
     for b in page['blocks']:
         kind = b['kind']
         title, body = escape(b['title']), escape(b['body'])
@@ -149,6 +150,10 @@ def render(project, directory, preview=False, slug=''):
             links = ''.join(f'<li><a href="{escape(url)}">{escape(label)}</a></li>'
                             for label, value in pairs(b['body']) if (url := page_link(value)))
             sections.append(f'{prefix}>{heading}<ul>{links}</ul>{button}</section>')
+        elif kind == 'mobile_cta':
+            if button and not sticky_button and visible(b, 'mobile'):
+                sections.append(f'<aside class="mobile_cta"{block_attr}>{button}</aside>')
+                sticky_button = True
         elif kind == 'quote':
             sections.append(f'{prefix}><figure><blockquote>{paragraph}</blockquote><figcaption>{title}</figcaption></figure>{button}</section>')
         elif kind == 'glossary':
@@ -232,7 +237,7 @@ def render(project, directory, preview=False, slug=''):
 {social}{favicon_tag}
 {robots}{canonical_tag}{alternates}<link rel="stylesheet" href="{css_path}">
 <style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{styles(page['blocks'])}</style>
-</head><body class="site{motion}">{''.join(sections)}</body></html>"""
+</head><body class="site{motion}{" has-mobile-cta" if sticky_button else ""}">{''.join(sections)}</body></html>"""
     return html, assets
 
 def canonical(project):

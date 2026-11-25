@@ -50,3 +50,12 @@ hr{border:0;border-top:1px solid #ffffff18}
 .timeline ol{padding-inline-start:1.6rem}
 .timeline li{padding-inline-start:.35rem}
 .contact address{font-style:normal}
+.mobile_cta{display:none}
+@media(max-width:599px){
+  .site.has-mobile-cta{padding-block-end:calc(76px + env(safe-area-inset-bottom,0px))}
+  .mobile_cta{display:flex;position:fixed;z-index:10;inset-inline:0;bottom:0;justify-content:center;
+    padding:8px max(12px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px));
+    background:var(--bg)}
+  .mobile_cta .cta{min-height:44px;display:flex;align-items:center;justify-content:center;max-width:100%;
+    overflow-wrap:anywhere;text-align:center}
+}

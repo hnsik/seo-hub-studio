@@ -33,3 +33,20 @@ class ResponsiveTests(unittest.TestCase):
                 self.project['blocks'][1]['layout'] = layout
                 with self.assertRaises(ValueError):
                     clean(self.project)
+
+    def test_mobile_cta_renders_only_first_eligible_safe_link(self):
+        from presets import block
+        project = self.project
+        hidden = block('mobile_cta', button='Hidden', url='https://example.org/')
+        hidden['layout'] = {'mobile': {'hidden': True}}
+        project['blocks'].extend([
+            hidden, block('mobile_cta', button='Unsafe', url='javascript:void(0)'),
+            block('mobile_cta', button='Mobile link', url='https://example.org/'),
+            block('mobile_cta', button='Second link', url='https://example.org/'),
+        ])
+        markup, _ = render(clean(project), self.assets)
+        self.assertIn('has-mobile-cta', markup)
+        self.assertIn('>Mobile link</a>', markup)
+        self.assertNotIn('>Unsafe</a>', markup)
+        self.assertNotIn('>Hidden</a>', markup)
+        self.assertNotIn('>Second link</a>', markup)

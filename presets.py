@@ -8,7 +8,7 @@ TYPES = {
     'links': 'Источники и ссылки', 'notice': 'Правовая информация',
     'footer': 'Подвал', 'divider': 'Разделитель',
     'quote': 'Цитата', 'glossary': 'Глоссарий', 'checklist': 'Чек-лист',
-    'timeline': 'Хронология', 'comparison': 'Сравнение', 'contact': 'Контакты',
+    'timeline': 'Хронология', 'comparison': 'Сравнение', 'contact': 'Контакты', 'mobile_cta': 'Закреплённая мобильная кнопка',
 }
 
 def block(kind, title='', body='', image='', button='', url=''):
