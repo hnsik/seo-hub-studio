@@ -16,6 +16,8 @@ DIMENSIONS = {'query', 'page', 'date', 'country', 'device', 'query_page'}
 COLUMNS = ('key', 'clicks', 'impressions', 'ctr', 'position')
 LIMIT = 250
 DAILY_LIMIT = 366
+YANDEX_DEVICES = {'ALL', 'DESKTOP', 'MOBILE', 'TABLET', 'MOBILE_AND_TABLET'}
+YANDEX_METRICS = {'TOTAL_CLICKS': 'clicks', 'TOTAL_SHOWS': 'impressions', 'AVG_SHOW_POSITION': 'position'}
 
 def create_tables(db):
     db.execute('''CREATE TABLE IF NOT EXISTS analytics_reports(
@@ -24,24 +26,33 @@ def create_tables(db):
     )''')
 
     db.execute('SAVEPOINT daily_migration')
-    needs_backfill = not db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='analytics_daily'"
-    ).fetchone()
+    columns = {row[1] for row in db.execute('PRAGMA table_info(analytics_daily)')}
+    legacy_daily = bool(columns and 'provider' not in columns)
+    if legacy_daily:
+        db.execute('ALTER TABLE analytics_daily RENAME TO analytics_daily_legacy')
     db.execute('''CREATE TABLE IF NOT EXISTS analytics_daily(
-        project_id TEXT NOT NULL, target TEXT NOT NULL, day TEXT NOT NULL, captured TEXT NOT NULL,
+        project_id TEXT NOT NULL, provider TEXT NOT NULL, target TEXT NOT NULL,
+        device TEXT NOT NULL, day TEXT NOT NULL, captured TEXT NOT NULL,
         clicks REAL, impressions REAL, position REAL,
-        PRIMARY KEY(project_id,target,day)
+        PRIMARY KEY(project_id,provider,target,device,day)
     )''')
-    if needs_backfill:
+    if legacy_daily:
+        db.execute("""INSERT INTO analytics_daily
+            SELECT project_id,'google',target,'',day,captured,clicks,impressions,position
+            FROM analytics_daily_legacy""")
+        db.execute('DROP TABLE analytics_daily_legacy')
+    if not columns:
         for row in db.execute("SELECT project_id,body FROM analytics_reports WHERE provider='google'"):
             save_daily(db, row['project_id'], json.loads(row['body']))
     db.execute('RELEASE daily_migration')
 
 
 def save_daily(db, ident, report):
+    provider = report['provider']
     target = report.get('target')
-    if report['provider'] != 'google' or report.get('dimension') != 'date' or not target:
+    if provider not in PROVIDERS or report.get('dimension') != 'date' or not target:
         return
+    device = report.get('device', 'ALL') if provider == 'yandex' else ''
     captured = report.get('fetched', '')
     observations = {}
     conflicts = set()
@@ -56,22 +67,22 @@ def save_daily(db, ident, report):
         if day in observations and observations[day] != values:
             conflicts.add(day)
         observations[day] = values
-    db.executemany('''INSERT INTO analytics_daily VALUES (?,?,?,?,?,?,?)
-                      ON CONFLICT(project_id,target,day) DO UPDATE SET
+    db.executemany('''INSERT INTO analytics_daily VALUES (?,?,?,?,?,?,?,?,?)
+                      ON CONFLICT(project_id,provider,target,device,day) DO UPDATE SET
                        captured=excluded.captured,clicks=excluded.clicks,
                        impressions=excluded.impressions,position=excluded.position
                       WHERE excluded.captured>=analytics_daily.captured''',
-                   [(ident, target, day, captured, *values)
+                   [(ident, provider, target, device, day, captured, *values)
                     for day, values in observations.items() if day not in conflicts])
 
 
 def latest_daily(db, ident):
-    source = db.execute('''SELECT target FROM analytics_daily WHERE project_id=?
+    source = db.execute('''SELECT target FROM analytics_daily WHERE project_id=? AND provider='google'
         ORDER BY captured DESC,day DESC,target LIMIT 1''', (ident,)).fetchone()
     if not source:
         return None
     rows = [dict(row) for row in db.execute('''SELECT day AS key,clicks,impressions,position FROM analytics_daily
-        WHERE project_id=? AND target=? ORDER BY day DESC LIMIT ?''',
+        WHERE project_id=? AND provider='google' AND target=? ORDER BY day DESC LIMIT ?''',
         (ident, source['target'], DAILY_LIMIT))]
     return dict(provider='google', target=source['target'], dimension='date', end=rows[0]['key'],
                 start=rows[-1]['key'], rows=rows)
@@ -157,19 +168,23 @@ def google(property_id, token, start, end, dimension):
             rows[-1]['page'] = keys[1]
     return rows, str(start), str(end)
 
-def yandex(host_id, token, start, end, device):
+def yandex(host_id, token, start, end, device, dimension='query'):
     if not re.fullmatch(r'https?:[^\s/:?#]+:\d{1,5}', host_id):
         raise ValueError('Введите Host ID Яндекс Вебмастера, например https:example.com:443.')
-    if device not in {'ALL', 'DESKTOP', 'MOBILE', 'TABLET', 'MOBILE_AND_TABLET'}:
+    if device not in YANDEX_DEVICES:
         raise ValueError('Выберите тип устройства.')
     user_id = request('yandex', '/v4/user', token).get('user_id')
     if type(user_id) is not int or user_id <= 0:
         raise ValueError('Яндекс не вернул идентификатор пользователя.')
-    path = f'/v4/user/{user_id}/hosts/{quote(host_id, safe="")}/search-queries/popular'
-    options = [('order_by', 'TOTAL_CLICKS'), ('limit', LIMIT), ('device_type_indicator', device),
-               ('date_from', str(start)), ('date_to', str(end))]
-    options.extend(('query_indicator', value) for value in ('TOTAL_CLICKS', 'TOTAL_SHOWS', 'AVG_SHOW_POSITION'))
-    response = request('yandex', path + '?' + urlencode(options), token)
+    path = f'/v4/user/{user_id}/hosts/{quote(host_id, safe="")}/search-queries/'
+    options = [('device_type_indicator', device)]
+    options.extend(('query_indicator', value) for value in YANDEX_METRICS)
+    if dimension == 'date':
+        options.extend([('date_from', f'{start}T00:00:00+03:00'), ('date_to', f'{end}T23:59:59+03:00')])
+        response = request('yandex', path + 'all/history?' + urlencode(options), token)
+        return yandex_history(response, start, end), str(start), str(end)
+    options.extend([('order_by', 'TOTAL_CLICKS'), ('limit', LIMIT), ('date_from', str(start)), ('date_to', str(end))])
+    response = request('yandex', path + 'popular?' + urlencode(options), token)
     rows = []
     for row in response.get('queries', [])[:LIMIT]:
         key = row.get('query_text')
@@ -182,6 +197,38 @@ def yandex(host_id, token, start, end, device):
                          position=number(indicators.get('AVG_SHOW_POSITION'))))
     return rows, response.get('date_from') or str(start), response.get('date_to') or str(end)
 
+
+def yandex_history(response, start, end):
+    indicators = response.get('indicators', {})
+    if not isinstance(indicators, dict):
+        raise ValueError('Яндекс вернул историю неожиданного формата.')
+    days = defaultdict(dict)
+    for indicator, key in YANDEX_METRICS.items():
+        entries = indicators.get(indicator, [])
+        if not isinstance(entries, list):
+            raise ValueError('Яндекс вернул историю неожиданного формата.')
+        for item in entries:
+            if not isinstance(item, dict) or not isinstance(item.get('date'), str):
+                continue
+            try:
+                day = datetime.fromisoformat(item['date']).date()
+            except ValueError:
+                continue
+            if start <= day <= end:
+                value = number(item.get('value'))
+                metrics = days[day]
+                metrics[key] = value if metrics.get(key, value) == value else None
+    rows = []
+    for day, metrics in sorted(days.items()):
+        if all(value is None for value in metrics.values()):
+            continue
+        clicks, impressions = metrics.get('clicks'), metrics.get('impressions')
+        ctr = 100 * clicks / impressions if clicks is not None and impressions else None
+        rows.append(dict(key=day.isoformat(), clicks=clicks, impressions=impressions, ctr=ctr,
+                         position=metrics.get('position')))
+    return rows
+
+
 def load(data):
     provider = field(data, 'provider')
     target = field(data, 'target')
@@ -191,15 +238,22 @@ def load(data):
     start, end = parse_date(field(data, 'start')), parse_date(field(data, 'end'))
     if not 0 <= (end - start).days <= 365:
         raise ValueError('Допустимый диапазон отчёта — до 366 дней.')
-    dimension = field(data, 'dimension') if provider == 'google' else 'query'
+    dimension = field(data, 'dimension')
+    device = ''
     if provider == 'google':
         rows, first, last = google(target, token, start, end, dimension)
     else:
-        rows, first, last = yandex(target, token, start, end, field(data, 'device') or 'ALL')
+        dimension = dimension or 'query'
+        if dimension not in {'query', 'date'}:
+            raise ValueError('Выберите отчёт по запросам или по датам.')
+        device = field(data, 'device') or 'ALL'
+        rows, first, last = yandex(target, token, start, end, device, dimension)
     report = dict(provider=provider, target=target, dimension=dimension, start=first, end=last,
                   fetched=datetime.now(UTC).isoformat(), limit=DAILY_LIMIT if dimension == 'date' else LIMIT, rows=rows)
     if dimension == 'query_page':
         report['overlaps'] = overlapping_queries(rows)
+    if device:
+        report['device'] = device
     return report
 
 def overlapping_queries(rows):
@@ -216,7 +270,9 @@ def export_csv(report):
     writer = csv.writer(output)
     with_pages = report['dimension'] == 'query_page'
     headers = ['key', 'page', *COLUMNS[1:]] if with_pages else COLUMNS
-    writer.writerow(['provider', 'property', 'dimension', 'start', 'end', *headers])
+    scope = [report['device']] if report['provider'] == 'yandex' and report['dimension'] == 'date' else []
+    writer.writerow(['provider', 'property', 'dimension', 'start', 'end', *headers,
+                     *(['device'] if scope else [])])
     for row in report['rows']:
         key = row['key']
         if key.lstrip().startswith(('=', '+', '-', '@')):
@@ -226,5 +282,5 @@ def export_csv(report):
             path = row['page']
             columns.append("'" + path if path.lstrip().startswith(('=', '+', '-', '@')) else path)
         writer.writerow([report['provider'], report['target'], report['dimension'], report['start'],
-                         report['end'], *columns, *(row[name] for name in COLUMNS[1:])])
+                         report['end'], *columns, *(row[name] for name in COLUMNS[1:]), *scope])
     return output.getvalue().encode('utf-8-sig')

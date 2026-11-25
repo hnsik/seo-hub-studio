@@ -6,6 +6,7 @@ from app import make_server
 import finance
 import site_center
 import site_dashboard
+import site_health
 
 DAILY = dict(provider='google', target='sc-domain:example.org', dimension='date',
              start='2026-10-08', end='2026-10-14', fetched='2026-10-15T10:00:00+00:00',
@@ -14,6 +15,49 @@ DAILY = dict(provider='google', target='sc-domain:example.org', dimension='date'
 
 
 class DashboardTests(TestCase):
+    def test_dashboard_counts_latest_health_check_per_url_for_selected_projects(self):
+        root = self.enterContext(TemporaryDirectory())
+        with make_server(root) as app, app.store.connect() as db:
+            first, second, *_ = app.store.list()
+            options = dict(project=first['id'], end='2026-10-14')
+            self.assertIsNone(site_dashboard.report(db, app.store.assets, options)['health'])
+            repaired = 'https://example.org/repaired'
+            site_health.save(db, first['id'], dict(requested=repaired, http=404))
+            site_health.save(db, first['id'], dict(requested=repaired, http=200, findings=['Missing title']))
+            site_health.save(db, first['id'], dict(requested='https://example.org/offline', error='Connection timeout'))
+            site_health.save(db, second['id'], dict(requested='https://other.org/not-found', http=404))
+            report = site_dashboard.report(db, app.store.assets, options)
+            self.assertEqual(report['health'], dict(checked=2, errors=1))
+
+    def test_google_history_migrates_and_yandex_devices_stay_separate(self):
+        root = self.enterContext(TemporaryDirectory())
+        with make_server(root) as app, app.store.connect() as db:
+            ident = app.store.list()[0]['id']
+            db.execute('DROP TABLE analytics_daily')
+            db.execute('''CREATE TABLE analytics_daily(
+                project_id TEXT NOT NULL, target TEXT NOT NULL, day TEXT NOT NULL, captured TEXT NOT NULL,
+                clicks REAL, impressions REAL, position REAL, PRIMARY KEY(project_id,target,day))''')
+            db.execute('INSERT INTO analytics_daily VALUES (?,?,?,?,?,?,?)',
+                       (ident, DAILY['target'], '2026-10-14', DAILY['fetched'], 12, 24, 5))
+            analytics.save_report(db, ident, dict(DAILY, dimension='query', rows=[]))
+        with make_server(root) as app, app.store.connect() as db:
+            host = 'https:example.org:443'
+            for device, clicks in [('ALL', 20), ('MOBILE', 8)]:
+                analytics.save_report(db, ident, dict(DAILY, provider='yandex', target=host, device=device,
+                    fetched='2026-10-16T12:00:00+00:00', rows=[dict(DAILY['rows'][1], clicks=clicks)]))
+            analytics.save_report(db, ident, dict(DAILY, provider='yandex', target=host, dimension='query', rows=[]))
+        with make_server(root) as app, app.store.connect() as db:
+            self.assertEqual(analytics.latest_daily(db, ident)['rows'][0]['clicks'], 12)
+            options = dict(project=ident, period=7, end='2026-10-14', series_project=ident,
+                           series_target=host, series_provider='yandex', series_device='MOBILE')
+            dashboard = site_dashboard.report(db, app.store.assets, options)
+            self.assertEqual(len(dashboard['sources']), 3)
+            self.assertEqual(dashboard['series']['summary']['clicks'], 8)
+            yandex = site_dashboard.report(db, app.store.assets, dict(options, search_provider='yandex'))
+            self.assertEqual([row['device'] for row in yandex['sources']], ['ALL', 'MOBILE'])
+            google = site_dashboard.report(db, app.store.assets, dict(options, search_provider='google'))
+            self.assertEqual(google['series']['summary']['clicks'], 12)
+
     def test_daily_reports_are_kept_independently_and_aggregate_observations(self):
         root = self.enterContext(TemporaryDirectory())
         with make_server(root) as app, app.store.connect() as db:

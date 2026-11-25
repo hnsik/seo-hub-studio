@@ -1,8 +1,8 @@
-"""Dashboard metrics from recorded project, finance and Google Search Console data."""
+"""Dashboard metrics from recorded project, finance and search analytics data."""
 from datetime import date, timedelta
 import json
 
-from analytics import parse_date
+from analytics import parse_date, PROVIDERS
 import site_center
 
 PERIODS = (7, 14, 30, 90, 180, 365)
@@ -10,8 +10,9 @@ PERIODS = (7, 14, 30, 90, 180, 365)
 
 def search_series(db, rec, start, end):
     rows = [dict(row) for row in db.execute('''SELECT day,clicks,impressions,position
-        FROM analytics_daily WHERE project_id=? AND target=? AND day BETWEEN ? AND ? ORDER BY day''',
-        (rec['project'], rec['target'], start, end))]
+        FROM analytics_daily WHERE project_id=? AND provider=? AND target=? AND device=?
+          AND day BETWEEN ? AND ? ORDER BY day''',
+        (rec['project'], rec['provider'], rec['target'], rec['device'], start, end))]
     for row in rows:
         row['ctr'] = 100 * row['clicks'] / row['impressions'] if row['clicks'] is not None and row['impressions'] else None
     impressions = sum(row['impressions'] or 0 for row in rows)
@@ -34,6 +35,9 @@ def report(db, directory, options, today=None):
     span = options.get('period', 30)
     if type(span) is not int or span not in PERIODS:
         raise ValueError('Выберите поддерживаемый период отчёта.')
+    provider = options.get('search_provider', '')
+    if not isinstance(provider, str) or (provider and provider not in PROVIDERS):
+        raise ValueError('Выберите поддерживаемую поисковую систему.')
     given_end = options.get('end', '')
     end = parse_date(given_end) if given_end else (today or date.today())
     if end.toordinal() < span:
@@ -44,14 +48,18 @@ def report(db, directory, options, today=None):
     names = {row['id']: row['name'] for row in rows}
     if not names:
         return dict(summary=summary, start=start, end=end, sources=[], series=None, finance=[], events=[],
-                    indexed=None)
+                    indexed=None, health=None)
     placeholders = ','.join('?' for _ in names)
     ids = tuple(names)
-    sources = [dict(project=row['project_id'], name=names[row['project_id']], target=row['target'], last=row['last'])
-               for row in db.execute(f'''SELECT project_id,target,max(day) AS last FROM analytics_daily
-                   WHERE project_id IN ({placeholders}) GROUP BY project_id,target ORDER BY last DESC,target,project_id''', ids)]
-    key, property_id = options.get('series_project'), options.get('series_target')
-    selected = next((record for record in sources if record['project'] == key and record['target'] == property_id),
+    sources = [dict(row, name=names[row['project']]) for row in db.execute(f'''
+        SELECT project_id AS project,provider,target,device,max(day) AS last FROM analytics_daily
+        WHERE project_id IN ({placeholders}) AND (?='' OR provider=?)
+        GROUP BY project_id,provider,target,device
+        ORDER BY last DESC,provider,target,project_id,device''', (*ids, provider, provider))]
+    key = tuple(options.get('series_' + name, default) for name, default in
+                (('project', ''), ('provider', 'google'), ('target', ''), ('device', '')))
+    selected = next((record for record in sources if
+                     (record['project'], record['provider'], record['target'], record['device']) == key),
                     sources[0] if sources else None)
     series = search_series(db, selected, start, end) if selected else None
     finances = []
@@ -69,10 +77,21 @@ def report(db, directory, options, today=None):
         verdict = saved.get('report', {}).get('verdict')
         if saved.get('url') and verdict:
             observations.setdefault(saved['url'], verdict)
+    health_checks = {}
+    for row in db.execute(f'''SELECT body FROM health_reports WHERE project_id IN ({placeholders})
+                              ORDER BY created DESC,id DESC''', ids):
+        saved = json.loads(row['body'])
+        if saved.get('requested'):
+            health_checks.setdefault(saved['requested'], saved)
+    health = None
+    if health_checks:
+        health = dict(checked=len(health_checks), errors=sum(
+            bool(check.get('error') or check.get('tls_failed') or (check.get('http') or 0) >= 400)
+            for check in health_checks.values()))
     events = [dict(row, name=names[row['project']]) for row in db.execute(f'''
         SELECT project,revision,action,occurred FROM project_activity WHERE project IN ({placeholders})
         ORDER BY occurred DESC,project,revision DESC LIMIT 10''', ids)]
     indexed = None if not observations else dict(passed=sum(value == 'PASS' for value in observations.values()),
                                                   checked=len(observations))
     return dict(summary=summary, start=start, end=end, sources=sources, series=series,
-                finance=finances, indexed=indexed, events=events)
+                finance=finances, indexed=indexed, health=health, events=events)

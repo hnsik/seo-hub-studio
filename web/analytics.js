@@ -1,20 +1,22 @@
 'use strict';
 
+const searchProviders = { google: 'Google Search Console', yandex: 'Яндекс Вебмастер' };
+const yandexDevices = { ALL: 'Все устройства', DESKTOP: 'Компьютеры', MOBILE: 'Телефоны',
+  TABLET: 'Планшеты', MOBILE_AND_TABLET: 'Телефоны и планшеты' };
+
 $('analytics').onclick = action(async () => {
   if (!state.project) return;
   const projectId = state.project.id;
-  const providers = { google: 'Google Search Console', yandex: 'Яндекс Вебмастер' };
   const selector = element('select');
-  for (const [value, name] of Object.entries(providers)) selector.add(new Option(name, value));
+  for (const [value, name] of Object.entries(searchProviders)) selector.add(new Option(name, value));
   const target = element('input');
   const token = element('input');
   token.type = 'password';
   token.autocomplete = 'off';
   const dimension = element('select');
   const labels = { query: 'Запрос', query_page: 'Запрос и страница', page: 'Страница', date: 'Дата', country: 'Страна', device: 'Устройство' };
-  for (const [value, name] of Object.entries(labels)) dimension.add(new Option(name, value));
   const device = element('select');
-  for (const [value, name] of Object.entries({ ALL: 'Все', DESKTOP: 'Компьютеры', MOBILE: 'Телефоны', TABLET: 'Планшеты', MOBILE_AND_TABLET: 'Телефоны и планшеты' })) {
+  for (const [value, name] of Object.entries(yandexDevices)) {
     device.add(new Option(name, value));
   }
   const start = element('input');
@@ -53,7 +55,8 @@ $('analytics').onclick = action(async () => {
       info.textContent = 'Сохранённого отчёта пока нет.';
       return;
     }
-    info.textContent = `${report.target} · ${report.start} — ${report.end} · ${report.rows.length} строк (до ${report.limit})`;
+    const scope = report.device ? ' · ' + yandexDevices[report.device] : '';
+    info.textContent = `${report.target}${scope} · ${report.start} — ${report.end} · ${report.rows.length} строк (до ${report.limit})`;
     if (!report.rows.length) {
       output.append(element('p', 'Источник вернул пустой результат.'));
       return;
@@ -88,7 +91,7 @@ $('analytics').onclick = action(async () => {
     output.append(table);
   }
 
-  const dimensionField = fieldLabel('Группировка Google', dimension);
+  const dimensionField = fieldLabel('Группировка отчёта', dimension);
   const deviceField = fieldLabel('Устройства Яндекс', device);
 
   function selectProvider() {
@@ -97,7 +100,10 @@ $('analytics').onclick = action(async () => {
     target.placeholder = google ? 'https://example.com/ или sc-domain:example.com' : 'https:example.com:443';
     target.value = report?.target ?? '';
     token.value = '';
-    dimensionField.style.display = google ? '' : 'none';
+    const choices = google ? Object.keys(labels) : ['query', 'date'];
+    dimension.replaceChildren(...choices.map((value) => new Option(labels[value], value)));
+    if (choices.includes(report?.dimension)) dimension.value = report.dimension;
+    device.value = report?.device ?? 'ALL';
     deviceField.style.display = google ? 'none' : '';
     showReport();
   }
@@ -142,7 +148,7 @@ $('analytics').onclick = action(async () => {
     fieldLabel('OAuth Access Token', token), fieldLabel('Начало', start), fieldLabel('Конец', end),
     dimensionField, deviceField);
   controls.append(submit, download);
-  dialog('Поисковая аналитика', [element('small', 'Показывается до 250 строк отчёта провайдера. Токен используется только для запроса.'), form, controls, info, output]);
+  dialog('Поисковая аналитика', [element('small', 'До 366 строк для дневного отчёта и до 250 для остальных. Токен используется только для запроса.'), form, controls, info, output]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => { token.value = ''; $('dialog').classList.remove('geo-dialog'); }, { once: true });
   selectProvider();

@@ -1,10 +1,35 @@
 from datetime import date
 from unittest import TestCase
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from analytics import export_csv, google, load, yandex
 
 class AnalyticsTests(TestCase):
+    def test_yandex_history_joins_sparse_indicators_by_local_day(self):
+        def point(day, value):
+            return {'date': day + 'T00:00:00.000+03:00', 'value': value}
+
+        with patch('analytics.request', side_effect=[{'user_id': 42}, {'indicators': {
+            'TOTAL_SHOWS': [point('2026-10-14', 20), point('2026-10-10', 10), point('2026-10-07', 30)],
+            'TOTAL_CLICKS': [point('2026-10-14', 0), point('2026-10-10', 2), point('2026-10-10', 3)],
+            'AVG_SHOW_POSITION': [point('2026-10-11', 2.5), point('2026-10-14', 6)],
+        }}]) as network:
+            report = load(dict(provider='yandex', target='https:example.org:443', token='sample-token',
+                               start='2026-10-08', end='2026-10-14', dimension='date', device='MOBILE'))
+        url = urlsplit(network.call_args.args[1])
+        self.assertTrue(url.path.endswith('/search-queries/all/history'))
+        self.assertEqual(parse_qs(url.query), {'device_type_indicator': ['MOBILE'],
+            'query_indicator': ['TOTAL_CLICKS', 'TOTAL_SHOWS', 'AVG_SHOW_POSITION'],
+            'date_from': ['2026-10-08T00:00:00+03:00'], 'date_to': ['2026-10-14T23:59:59+03:00']})
+        self.assertEqual(report['device'], 'MOBILE')
+        self.assertEqual(report['rows'], [
+            dict(key='2026-10-10', clicks=None, impressions=10, ctr=None, position=None),
+            dict(key='2026-10-11', clicks=None, impressions=None, ctr=None, position=2.5),
+            dict(key='2026-10-14', clicks=0, impressions=20, ctr=0, position=6),
+        ])
+        self.assertIn(b'2026-10-14,0,20,0.0,6,MOBILE', export_csv(report))
+
     def test_google_property_url_is_encoded_and_metrics_are_normalized(self):
         with patch('analytics.request', return_value={'rows': [
             {'keys': ['search'], 'clicks': 2, 'impressions': 10, 'ctr': .2, 'position': 3.5}

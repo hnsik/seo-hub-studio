@@ -91,6 +91,7 @@ $('site-dashboard').onclick = action(async () => {
   for (const [key, caption, options] of [
     ['project', 'Проект сводки', projects],
     ['geo', 'GEO'], ['language', 'Язык'], ['topic', 'Тематика'],
+    ['search_provider', 'Поисковая система', [['', 'Все системы'], ...Object.entries(searchProviders)]],
     ['host', 'Хостинг', [['', 'Все площадки'], ['Vercel', 'Vercel'], ['Cloudflare Pages', 'Cloudflare Pages']]],
     ['status', 'Статус публикации', [['', 'Все статусы'], ['published', 'Опубликован'], ['draft', 'Черновик'],
       ['preview', 'Предпросмотр'], ['pending', 'В работе'], ['issue', 'Ошибка']]],
@@ -110,8 +111,8 @@ $('site-dashboard').onclick = action(async () => {
   filters.append(apply);
   metric.replaceChildren(...Object.entries(dashboardMetrics).map(([value, text]) => new Option(text, value)));
   const graphFilters = element('div', undefined, 'geo-fields');
-  graphFilters.append(label('Отчёт Search Console', source), label('Показатель графика', metric));
-  searchSection.append(element('h3', 'Дневные данные Google'), graphFilters, numbers, chart);
+  graphFilters.append(label('Источник поисковых данных', source), label('Показатель графика', metric));
+  searchSection.append(element('h3', 'Дневные данные поиска'), graphFilters, numbers, chart);
   const summaries = {projects: 'Проекты', published: 'Опубликовано', drafts: 'Черновики',
     domains: 'Домены', attention: 'Требуют внимания'};
 
@@ -164,19 +165,26 @@ $('site-dashboard').onclick = action(async () => {
     const chosen = sources[Number(source.value)];
     const payload = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, input.value.trim()]));
     payload.period = Number(payload.period);
-    if (chosen) Object.assign(payload, {series_project: chosen.project, series_target: chosen.target});
+    if (chosen) Object.assign(payload, {series_project: chosen.project, series_provider: chosen.provider,
+      series_target: chosen.target, series_device: chosen.device});
     const data = await api('site-dashboard', payload);
     if (request !== generation) return;
     report = data;
     sources = data.sources;
-    source.replaceChildren(...sources.map((item, index) => new Option(`${item.name} · ${item.target}`, index)));
+    source.replaceChildren(...sources.map((item, index) => {
+      const scope = item.device ? ' · ' + yandexDevices[item.device] : '';
+      return new Option(`${item.name} · ${searchProviders[item.provider]} · ${item.target}${scope}`, index);
+    }));
     if (report.series) source.value = String(sources.findIndex((row) =>
-      row.project === data.series.project && row.target === data.series.target));
+      row.project === data.series.project && row.provider === data.series.provider
+      && row.target === data.series.target && row.device === data.series.device));
     source.disabled = metric.disabled = !sources.length;
     feedback.textContent = data.start + ' — ' + data.end;
     totals.replaceChildren(...Object.entries(summaries).map(([key, text]) => element('p', text + ' · ' + data.summary[key])));
     const index = data.indexed ? `${data.indexed.passed}/${data.indexed.checked}` : 'Нет данных';
-    totals.append(element('p', 'Проверенные URL в индексе Google · ' + index));
+    const errors = data.health ? `${data.health.errors}/${data.health.checked}` : 'Нет данных';
+    totals.append(element('p', 'Проверенные URL в индексе Google · ' + index),
+      element('p', 'URL с ошибками последней проверки · ' + errors));
     drawSeries();
     financeSection.replaceChildren(element('h3', 'Фактические расходы и доходы'));
     if (!data.finance.length) financeSection.append(element('p', 'Нет данных'));
