@@ -24,7 +24,107 @@ def browser_server(root):
             server.shutdown()
             worker.join(timeout=5)
 
+
+def open_exported_page(browser, archive_path, width):
+    origin = 'https://export.example/'
+    with ZipFile(archive_path) as site:
+        resources = {origin + filename: (site.read(filename), kind)
+                     for filename, kind in [('index.html', 'text/html; charset=utf-8'), ('site.css', 'text/css'),
+                                            ('site-order.js', 'text/javascript')]
+                     if filename in site.namelist()}
+    page = browser.new_page(viewport={'width': width, 'height': 900})
+
+    def serve(route):
+        resource = resources.get(route.request.url)
+        if resource:
+            body, content_type = resource
+            route.fulfill(body=body, content_type=content_type)
+        else:
+            route.abort()
+
+    page.route('**/*', serve)
+    page.goto(origin + 'index.html')
+    return page
+
+
 class BrowserTests(unittest.TestCase):
+    def test_theme_and_local_link_states_gradient_and_position_survive_export(self):
+        from presets import block, project
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            target = block('text', 'Details', 'Details paragraph')
+            styled = block('text', 'Styled', 'Opening paragraph', button='Read details', url='#block-' + target['id'])
+            more = [block('text', 'Section ' + str(number), 'More content') for number in range(15)]
+            saved = server.store.create(project('Appearance test', '', '#112233', '#6644aa', [styled, target, *more]))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            choose = page.get_by_role('button', name='Appearance test', exact=True)
+            choose.click()
+            expect(page.locator('#name')).to_have_text('Appearance test')
+            page.get_by_role('button', name='Дизайн', exact=True).click()
+            page.get_by_label('Шрифт сайта', exact=True).select_option('mono')
+            page.get_by_label('Цвет текста сайта', exact=True).fill('#f3be89')
+            page.get_by_label('Цвет абзацев сайта', exact=True).fill('#c8d9ef')
+            page.get_by_label('Цвет ссылок сайта при наведении', exact=True).fill('#a1b2c3')
+            page.get_by_label('Цвет фокуса ссылок сайта', exact=True).fill('#bcd123')
+            frame = page.frame_locator('#preview')
+            edited = frame.locator(f'[data-block="{styled["id"]}"]')
+            sibling = frame.locator(f'[data-block="{target["id"]}"]')
+            expect(sibling.locator('p')).to_have_css('color', 'rgb(200, 217, 239)')
+            expect(sibling.locator('h2')).to_have_css('color', 'rgb(243, 190, 137)')
+            expect(sibling.locator('h2')).to_have_css('font-family', 'ui-monospace, monospace')
+
+            page.get_by_role('button', name='Смартфон', exact=True).click()
+            page.get_by_role('button', name='Адаптивность', exact=True).click()
+            page.get_by_text('Оформление блока', exact=True).click()
+            page.get_by_label('Цвет текста', exact=True).fill('#ffffff')
+            page.get_by_label('Линейный градиент').check()
+            page.get_by_label('Начальный цвет градиента', exact=True).fill('#123456')
+            page.get_by_label('Конечный цвет градиента', exact=True).fill('#456789')
+            page.get_by_label('Угол градиента, °').fill('80')
+            position = page.get_by_label('Позиционирование блока')
+            position.select_option('relative')
+            page.get_by_label('Вертикальное смещение блока, px').fill('-6')
+            expect(edited).to_have_css('position', 'relative')
+            expect(edited).to_have_css('inset-block-start', '-6px')
+            position.select_option('sticky')
+            page.get_by_label('Отступ при закреплении, px').fill('24')
+            page.get_by_text('Состояния ссылок', exact=True).click()
+            page.get_by_label('Цвет при наведении', exact=True).fill('#ffdd99')
+            page.get_by_label('Подчёркивать при наведении').check()
+            page.get_by_label('Цвет индикатора фокуса', exact=True).fill('#99ccff')
+            expect(page.locator('#status')).to_have_text('✓ Сохранено')
+            expect(edited).to_have_css('position', 'sticky')
+            expect(edited).to_have_css('background-image', 'linear-gradient(80deg, rgb(18, 52, 86), rgb(69, 103, 137))')
+            expect(edited.locator('p')).to_have_css('color', 'rgb(255, 255, 255)')
+            expect(sibling.locator('p')).to_have_css('color', 'rgb(200, 217, 239)')
+            self.assertEqual(server.store.get(saved['id'])['theme_style']['font'], 'mono')
+            page.reload()
+            choose.click()
+            expect(page.locator('#name')).to_have_text('Appearance test')
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            exported = open_exported_page(browser, download.value.path(), 390)
+            block_on_site = exported.locator(f'[data-block="{styled["id"]}"]')
+            link = exported.get_by_role('link', name='Read details')
+            link.hover()
+            expect(link).to_have_css('color', 'rgb(255, 221, 153)')
+            expect(link).to_have_css('text-decoration-line', 'underline')
+            exported.keyboard.press('Tab')
+            expect(link).to_be_focused()
+            expect(link).to_have_css('outline-color', 'rgb(153, 204, 255)')
+            expect(link).to_have_css('outline-width', '2px')
+            exported.evaluate('scrollTo(0, 230)')
+            self.assertAlmostEqual(block_on_site.evaluate('(el) => el.getBoundingClientRect().top'), 24, delta=1)
+            exported.set_viewport_size({'width': 1366, 'height': 900})
+            expect(block_on_site).to_have_css('position', 'static')
+            expect(block_on_site).to_have_css('background-image', 'none')
+            expect(link).to_have_css('outline-color', 'rgb(188, 209, 35)')
+            link.hover()
+            expect(link).to_have_css('color', 'rgb(161, 178, 195)')
+            browser.close()
+
     def test_container_grid_and_flex_profiles_render_after_reopen_and_export(self):
         from presets import block, project
 
@@ -85,15 +185,7 @@ class BrowserTests(unittest.TestCase):
 
             with page.expect_download() as download:
                 page.get_by_role('button', name='Экспорт ZIP').click()
-            export = Path(directory) / 'export'
-            with ZipFile(download.value.path()) as site:
-                site.extractall(export)
-            published = browser.new_page(viewport={'width': 1366, 'height': 900})
-            published.route('**/*', lambda route: route.abort())
-            for filename in ('index.html', 'site.css'):
-                published.route('https://export.example/' + filename,
-                                lambda route: route.fulfill(path=export / route.request.url.rsplit('/', 1)[-1]))
-            published.goto('https://export.example/index.html')
+            published = open_exported_page(browser, download.value.path(), 1366)
             released = published.locator(f'[data-container="{outer}"]')
             expect(released).to_have_css('display', 'grid')
             published.set_viewport_size({'width': 390, 'height': 900})

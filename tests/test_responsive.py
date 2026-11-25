@@ -61,9 +61,31 @@ class ResponsiveTests(unittest.TestCase):
                        {'mobile': {'align': 'left}body{display:none'}}, {'tablet': {'padding': True}},
                        {'mobile': {'max_width': '280;display:none'}}, {'desktop': {'line_height': 99}},
                        {'tablet': {'text_color': '#123456;display:none'}}, {'mobile': {'font': 'serif;display:none'}},
-                       {'desktop': {'shadow': 'url(https://example.com)'}}, {'mobile': {'weight': '900'}}):
+                       {'desktop': {'shadow': 'url(https://example.com)'}}, {'mobile': {'weight': '900'}},
+                       {'mobile': {'position': 'fixed'}}, {'mobile': {'gradient_angle': 361}},
+                       {'tablet': {'gradient_from': 'red;display:none'}},
+                       {'mobile': {'link_focus_color': '#00ffaa;outline:none'}}):
             with self.subTest(layout=layout):
                 self.project['blocks'][1]['layout'] = layout
+                with self.assertRaises(ValueError):
+                    clean(self.project)
+
+    def test_theme_style_is_validated_and_applies_to_every_page(self):
+        from presets import block
+
+        theme = {'font': 'mono', 'text_color': '#123456', 'link_focus_color': '#abcdef'}
+        self.project['pages'] = [{'slug': 'details', 'name': 'Details', 'title': 'Details', 'description': '',
+                                  'lang': 'en', 'blocks': [block('hero', 'Details')]}]
+        self.project['theme_style'] = theme
+        project = clean(self.project)
+        for slug in ('', 'details'):
+            markup, _ = render(project, self.assets, slug=slug)
+            self.assertIn('--site-font:ui-monospace,monospace;--site-text:#123456', markup)
+            self.assertIn('.site a[href]:focus-visible{outline:2px solid #abcdef', markup)
+
+        for invalid in ({'font': 'https://example.com'}, {'paragraph_color': '#112233;display:none'}, {'other': True}):
+            with self.subTest(invalid=invalid):
+                self.project['theme_style'] = invalid
                 with self.assertRaises(ValueError):
                     clean(self.project)
 

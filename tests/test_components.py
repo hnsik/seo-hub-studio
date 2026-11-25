@@ -20,11 +20,13 @@ class ComponentsTests(TestCase):
             second['containers'] = ['a' * 32]
             nav = block('button', 'Jump', button='Go to article', url='#block-' + article['id'])
             layout = {'a' * 32: {'desktop': {'mode': 'grid', 'gap': 16, 'align': 'stretch', 'columns': 2}}}
+            theme = {'font': 'serif', 'text_color': '#abcdef'}
             site = store.create(dict(project('Containers', 'Description', '#112233', '#6644aa',
-                                             [nav, article, second]), container_layout=layout))
+                                             [nav, article, second]), container_layout=layout, theme_style=theme))
             restored = restore_backup(make_backup(site, store.assets), store)
             self.assertEqual(restored['blocks'], site['blocks'])
             self.assertEqual(restored['container_layout'], layout)
+            self.assertEqual(restored['theme_style'], theme)
             duplicate = change_page(store, {'id': site['id'], 'revision': site['revision'], 'action': 'duplicate',
                                             'name': 'Copy', 'slug': 'copy', 'from': ''})
             self.assertEqual(duplicate['pages'][0]['container_layout'], layout)

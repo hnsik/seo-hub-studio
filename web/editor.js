@@ -609,6 +609,55 @@ function setTab(tab) {
   fields();
 }
 
+const fontFamilies = {system: 'Системное', serif: 'С засечками', mono: 'Моноширинное'};
+
+function colorOverride(label, value, fallback, update) {
+  const field = element('label', label);
+  const input = element('input');
+  Object.assign(input, {type: 'color', value: value || fallback});
+  field.append(input);
+  const reset = element('button', 'Сбросить');
+  reset.setAttribute('aria-label', 'Сбросить ' + label.toLowerCase());
+  reset.disabled = !value;
+  input.oninput = () => { update(input.value); reset.disabled = false; };
+  reset.onclick = () => { update(''); input.value = fallback; reset.disabled = true; };
+  const row = element('div', undefined, 'appearance-color');
+  row.append(field, reset);
+  return row;
+}
+
+function globalStyles(project) {
+  const box = element('div');
+  const styles = project.theme_style ?? {};
+  function update(key, value) {
+    if (value) {
+      project.theme_style ??= {};
+      project.theme_style[key] = value;
+    } else if (project.theme_style) {
+      delete project.theme_style[key];
+      if (!Object.keys(project.theme_style).length) delete project.theme_style;
+    }
+    changed();
+  }
+  const fontLabel = element('label', 'Шрифт сайта');
+  const font = element('select');
+  font.setAttribute('aria-label', 'Шрифт сайта');
+  Object.entries({'': 'По теме', ...fontFamilies}).forEach(([value, text]) => font.add(new Option(text, value)));
+  font.value = styles.font ?? '';
+  font.onchange = () => update('font', font.value);
+  fontLabel.append(font);
+  box.append(fontLabel);
+  for (const [key, label, fallback] of [
+    ['text_color', 'Цвет текста сайта', '#faf8ff'],
+    ['paragraph_color', 'Цвет абзацев сайта', styles.text_color || '#dedaf0'],
+    ['link_hover_color', 'Цвет ссылок сайта при наведении', project.accent],
+    ['link_focus_color', 'Цвет фокуса ссылок сайта', project.accent]
+  ]) {
+    box.append(colorOverride(label, styles[key], fallback, (value) => update(key, value)));
+  }
+  return box;
+}
+
 function responsiveFields(box, page) {
   const block = page.blocks.find((item) => item.id === state.selected);
   if (!block) {
@@ -679,16 +728,7 @@ function responsiveFields(box, page) {
     return wrap(label, input);
   }
   function color(key, label, fallback) {
-    const input = element('input');
-    Object.assign(input, {type: 'color', value: layout[key] || fallback});
-    const reset = element('button', 'Сбросить');
-    reset.setAttribute('aria-label', 'Сбросить ' + label.toLowerCase());
-    reset.disabled = !layout[key];
-    input.oninput = () => { update(key, input.value); reset.disabled = false; };
-    reset.onclick = () => { update(key, ''); input.value = fallback; reset.disabled = true; };
-    const row = element('div', undefined, 'appearance-color');
-    row.append(wrap(label, input), reset);
-    return row;
+    return colorOverride(label, layout[key], fallback, (value) => update(key, value));
   }
   hidden.onchange = () => update('hidden', hidden.checked);
   const calm = element('input');
@@ -704,20 +744,58 @@ function responsiveFields(box, page) {
     box.append(element('small', `Текущая позиция ${page.blocks.indexOf(block) + 1}. Сортировка действует между соседними блоками на одном уровне. Контейнеры и закреплённые части страницы разделяют порядок. При равных позициях действует исходная последовательность.`));
   }
   box.append(wrap('Выключить анимацию блока', calm));
+  const theme = state.project.theme_style ?? {};
   const appearance = element('details');
   appearance.append(element('summary', 'Оформление блока'),
-    selection('font', 'Семейство шрифтов', {system: 'Системное', serif: 'С засечками', mono: 'Моноширинное'}),
+    selection('font', 'Семейство шрифтов', fontFamilies),
     selection('weight', 'Насыщенность шрифта', {400: 'Обычная', 500: 'Средняя', 600: 'Полужирная', 700: 'Жирная'}),
     number('letter_spacing', 'Межбуквенный интервал, px', -2, 6),
-    color('text_color', 'Цвет текста', '#faf8ff'));
+    color('text_color', 'Цвет текста', theme.text_color || '#faf8ff'));
   if (contentSize) {
     appearance.append(color('background_color', 'Цвет фона блока', state.project.background),
       number('border_width', 'Толщина границы, px', 0, 8),
       color('border_color', 'Цвет границы', '#faf8ff'),
       selection('shadow', 'Тень блока', {none: 'Без тени', soft: 'Мягкая', strong: 'Выраженная'}),
       number('opacity', 'Непрозрачность блока, %', 10, 100));
+    const gradient = element('input');
+    gradient.type = 'checkbox';
+    gradient.checked = layout.gradient ?? false;
+    const gradientOptions = element('div', undefined, 'style-options');
+    gradientOptions.hidden = !gradient.checked;
+    gradientOptions.append(color('gradient_from', 'Начальный цвет градиента', state.project.background),
+      color('gradient_to', 'Конечный цвет градиента', state.project.accent),
+      number('gradient_angle', 'Угол градиента, °', 0, 360));
+    gradient.onchange = () => {
+      gradientOptions.hidden = !gradient.checked;
+      update('gradient', gradient.checked);
+    };
+    appearance.append(wrap('Линейный градиент', gradient), gradientOptions);
+
+    const position = selection('position', 'Позиционирование блока',
+      {relative: 'Относительное', sticky: 'При прокрутке'});
+    const mode = position.querySelector('select');
+    const relative = number('relative_offset', 'Вертикальное смещение блока, px', -128, 128);
+    const stuck = number('sticky_offset', 'Отступ при закреплении, px', 0, 256);
+    const syncPosition = () => {
+      relative.hidden = mode.value !== 'relative';
+      stuck.hidden = mode.value !== 'sticky';
+    };
+    relative.className = stuck.className = 'style-options';
+    mode.addEventListener('change', syncPosition);
+    syncPosition();
+    appearance.append(position, relative, stuck);
   }
   box.append(appearance);
+  const links = element('details');
+  const underline = element('input');
+  underline.type = 'checkbox';
+  underline.checked = layout.link_hover_underline ?? false;
+  underline.onchange = () => update('link_hover_underline', underline.checked);
+  links.append(element('summary', 'Состояния ссылок'),
+    color('link_hover_color', 'Цвет при наведении', theme.link_hover_color || state.project.accent),
+    wrap('Подчёркивать при наведении', underline),
+    color('link_focus_color', 'Цвет индикатора фокуса', theme.link_focus_color || state.project.accent));
+  box.append(links);
   if (sticky || ['header', 'navigation', 'contents', 'language_selector'].includes(kind)) {
     box.append(selection('placement', sticky ? 'Расположение закреплённой кнопки' : 'Расположение навигации',
       {left: 'В начале', center: 'По центру', right: 'В конце'}));
@@ -1020,7 +1098,7 @@ function fields() {
     palettes.onclick = action(() => editPalettes(project));
     box.append(palettes,field('Цвет фона', project, 'background', { type: 'color' }),
       field('Цвет акцента', project, 'accent', { type: 'color' }),
-      field('Анимация баннера', project, 'motion', { type: 'checkbox' }));
+      field('Анимация баннера', project, 'motion', { type: 'checkbox' }), globalStyles(project));
     return;
   }
   if (state.tab === 'seo') {

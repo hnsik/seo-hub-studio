@@ -8,7 +8,7 @@ from uuid import uuid4
 
 import activity
 from block_catalog import ADAPTIVE_IMAGE_TYPES, FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH, shared_container_depth
-from responsive import clean_container_layouts, clean_layout
+from responsive import clean_container_layouts, clean_layout, clean_theme_style
 from presets import TYPES, presets
 from render import ASSET, HEX, LANG, SLUG
 
@@ -29,6 +29,9 @@ def clean(data):
         raise ValueError('Укажите название проекта и корректный код языка.')
     if not all(HEX.fullmatch(result[k]) for k in ('background', 'accent')):
         raise ValueError('Цвет должен быть в формате #RRGGBB.')
+    theme = clean_theme_style(data.get('theme_style', {}))
+    if theme:
+        result['theme_style'] = theme
     organization = data.get('organization', {})
     if not isinstance(organization, dict):
         raise ValueError('Некорректные параметры каталога.')

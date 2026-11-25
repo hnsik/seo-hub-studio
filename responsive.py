@@ -14,7 +14,10 @@ PLACEMENTS = {'left': 'start', 'center': 'center', 'right': 'end'}
 CROPS = ('center', 'top', 'bottom', 'left', 'right')
 FONTS = {'system': 'system-ui,sans-serif', 'serif': 'Georgia,serif', 'mono': 'ui-monospace,monospace'}
 SHADOWS = {'none': 'none', 'soft': '0 4px 16px #0004', 'strong': '0 10px 28px #0008'}
-COLORS = ('button_color', 'text_color', 'background_color', 'border_color')
+COLORS = ('button_color', 'text_color', 'background_color', 'border_color', 'gradient_from', 'gradient_to',
+          'link_hover_color', 'link_focus_color')
+FLAGS = ('hidden', 'calm', 'gradient', 'link_hover_underline')
+THEME_COLORS = ('text_color', 'paragraph_color', 'link_hover_color', 'link_focus_color')
 NUMERIC = {
     'padding': (0, 128),
     'text_size': (14, 40),
@@ -36,6 +39,9 @@ NUMERIC = {
     'letter_spacing': (-2, 6),
     'border_width': (0, 8),
     'opacity': (10, 100),
+    'relative_offset': (-128, 128),
+    'sticky_offset': (0, 256),
+    'gradient_angle': (0, 360),
 }
 BLOCK_LENGTHS = {
     'max_width': 'max-width',
@@ -46,13 +52,36 @@ BLOCK_LENGTHS = {
 }
 
 
+def clean_colors(raw, keys):
+    colors = {}
+    for key in keys:
+        color = raw.get(key, '')
+        if not isinstance(color, str) or color and not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
+            raise ValueError('Укажите цвет в формате #RRGGBB.')
+        if color:
+            colors[key] = color
+    return colors
+
+
+def clean_theme_style(raw):
+    if not isinstance(raw, dict) or set(raw) - {*THEME_COLORS, 'font'}:
+        raise ValueError('Некорректные глобальные стили сайта.')
+    settings = clean_colors(raw, THEME_COLORS)
+    font = raw.get('font', '')
+    if font not in ('', *FONTS):
+        raise ValueError('Некорректное семейство шрифтов.')
+    if font:
+        settings['font'] = font
+    return settings
+
+
 def clean_layout(raw):
     if raw is None:
         return {}
     if not isinstance(raw, dict) or set(raw) - set(DEVICES):
         raise ValueError('Некорректные настройки адаптивности.')
     result = {}
-    keys = {*NUMERIC, *COLORS, 'hidden', 'align', 'image', 'crop', 'calm', 'placement', 'font', 'shadow', 'weight'}
+    keys = {*NUMERIC, *COLORS, *FLAGS, 'align', 'image', 'crop', 'placement', 'font', 'shadow', 'weight', 'position'}
     for device, entry in raw.items():
         if not isinstance(entry, dict) or set(entry) - keys:
             raise ValueError('Некорректный параметр адаптивности.')
@@ -64,7 +93,7 @@ def clean_layout(raw):
             if type(value) is not int or not minimum <= value <= maximum:
                 raise ValueError(f'Параметр {key} должен быть целым числом от {minimum} до {maximum}.')
             settings[key] = value
-        for key in ('hidden', 'calm'):
+        for key in FLAGS:
             value = entry.get(key, False)
             if type(value) is not bool:
                 raise ValueError('Некорректный переключатель адаптивности.')
@@ -76,13 +105,9 @@ def clean_layout(raw):
                 raise ValueError('Некорректное выравнивание или кадрирование.')
             if value:
                 settings[key] = value
-        for key in COLORS:
-            color = entry.get(key, '')
-            if not isinstance(color, str) or color and not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
-                raise ValueError('Укажите цвет в формате #RRGGBB.')
-            if color:
-                settings[key] = color
-        for key, choices in (('font', FONTS), ('shadow', SHADOWS), ('weight', ('400', '500', '600', '700'))):
+        settings.update(clean_colors(entry, COLORS))
+        for key, choices in (('font', FONTS), ('shadow', SHADOWS), ('weight', ('400', '500', '600', '700')),
+                             ('position', ('relative', 'sticky'))):
             value = entry.get(key, '')
             if value not in ('', *choices):
                 raise ValueError('Некорректное значение оформления блока.')
@@ -179,6 +204,11 @@ def block_appearance(selector, settings, content_block):
     if content_block:
         if 'background_color' in settings:
             box.append(f'background-color:{settings["background_color"]}')
+        if settings.get('gradient'):
+            angle = settings.get('gradient_angle', 135)
+            start = settings.get('gradient_from', 'var(--bg)')
+            end = settings.get('gradient_to', 'var(--accent)')
+            box.append(f'background-image:linear-gradient({angle}deg,{start},{end})')
         if 'border_width' in settings:
             color = settings.get('border_color', 'currentColor')
             box.append(f'border:{settings["border_width"]}px solid {color}')
@@ -186,6 +216,11 @@ def block_appearance(selector, settings, content_block):
             box.append(f'box-shadow:{SHADOWS[settings["shadow"]]}')
         if 'opacity' in settings:
             box.append(f'opacity:{settings["opacity"]}%')
+        position = settings.get('position')
+        if position == 'relative':
+            box.append(f'position:relative;inset-block-start:{settings.get("relative_offset", 0)}px')
+        elif position == 'sticky':
+            box.append(f'position:sticky;inset-block-start:{settings.get("sticky_offset", 0)}px;align-self:start;z-index:1')
     rules = []
     if box:
         rules.append(f'{selector}{{{";".join(box)}}}')
@@ -193,6 +228,33 @@ def block_appearance(selector, settings, content_block):
         rules.append(f'{selector} :is(p,li,dt,dd,td,th,summary,figcaption,h1,h2,h3),{selector}>.wrap>strong'
                      f'{{{";".join(text)}}}')
     return rules
+
+
+def link_states(selector, settings):
+    rules = []
+    hover = []
+    if 'link_hover_color' in settings:
+        hover.append(f'color:{settings["link_hover_color"]}')
+    if settings.get('link_hover_underline'):
+        hover.append('text-decoration:underline')
+    if hover:
+        rules.append(f'@media (hover: hover){{{selector} a[href]:hover{{{";".join(hover)}}}}}')
+    if 'link_focus_color' in settings:
+        rules.append(f'{selector} a[href]:focus-visible{{outline:2px solid {settings["link_focus_color"]};'
+                     'outline-offset:3px}')
+    return rules
+
+
+def theme_styles(settings):
+    variables = []
+    if 'font' in settings:
+        variables.append(f'--site-font:{FONTS[settings["font"]]}')
+    if 'text_color' in settings:
+        variables.append(f'--site-text:{settings["text_color"]}')
+    if 'paragraph_color' in settings:
+        variables.append(f'--site-paragraph:{settings["paragraph_color"]}')
+    root = f':root{{{";".join(variables)}}}' if variables else ''
+    return root + ''.join(link_states('.site', settings))
 
 
 def styles(blocks):
@@ -225,6 +287,7 @@ def styles(blocks):
                 if lengths:
                     rules.append(f'{selector}{{{lengths}}}')
             rules.extend(block_appearance(selector, settings, content_block))
+            rules.extend(link_states(selector, settings))
             if 'button_height' in settings:
                 rules.append(f'{selector} .cta{{min-height:{settings["button_height"]}px}}')
 
