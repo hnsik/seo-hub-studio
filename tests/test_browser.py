@@ -464,8 +464,8 @@ class BrowserTests(unittest.TestCase):
             origin = f'http://127.0.0.1:{server.server_port}'
             page.goto(origin)
             expect(page.locator('#name')).to_have_text('Aviamasters')
-            page.get_by_role('button', name='Поисковая аналитика', exact=True).click()
-            report = page.get_by_role('dialog', name='Поисковая аналитика')
+            page.get_by_role('button', name='Аналитика сайта', exact=True).click()
+            report = page.get_by_role('dialog', name='Аналитика сайта')
             report.get_by_label('Провайдер').select_option('yandex')
             report.get_by_label('Ресурс').fill('https:example.org:443')
             report.get_by_label('OAuth Access Token').fill('sample-token')
@@ -490,6 +490,41 @@ class BrowserTests(unittest.TestCase):
             dashboard.get_by_label('Поисковая система').select_option('google')
             dashboard.get_by_role('button', name='Обновить сводку').click()
             expect(dashboard.get_by_label('Источник поисковых данных')).to_be_disabled()
+            browser.close()
+
+    def test_ga4_traffic_is_displayed_after_reload(self):
+        from test_traffic_analytics import ga4_report
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            origin = f'http://127.0.0.1:{server.server_port}'
+            page.goto(origin)
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_role('button', name='Аналитика сайта', exact=True).click()
+            report = page.get_by_role('dialog', name='Аналитика сайта')
+            report.get_by_label('Провайдер').select_option('ga4')
+            report.get_by_label('Ресурс').fill('1234')
+            report.get_by_label('OAuth Access Token').fill('sample-token')
+            report.get_by_label('Начало', exact=True).fill('2026-10-08')
+            report.get_by_label('Конец', exact=True).fill('2026-10-14')
+            expect(report.get_by_label('Группировка отчёта')).to_be_hidden()
+            with patch('analytics.request', return_value=ga4_report(24, 8)):
+                report.get_by_role('button', name='Загрузить отчёт').click()
+                expect(report.get_by_role('cell', name='24', exact=True)).to_be_visible()
+            page.reload()
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_role('button', name='Сводка проектов', exact=True).click()
+            dashboard = page.get_by_role('dialog', name='Сводка проектов')
+            dashboard.get_by_label('Дата окончания периода').fill('2026-10-14')
+            dashboard.get_by_role('button', name='Обновить сводку').click()
+            expect(dashboard.get_by_label('Источник трафика').locator('option')).to_have_text(
+                'Aviamasters · Google Analytics 4 · 1234')
+            expect(dashboard.get_by_text('Органические визиты · 24')).to_be_visible()
+            expect(dashboard.get_by_text('Переходы по внешним ссылкам · 12')).to_be_visible()
+            expect(dashboard.get_by_text('Запрос выполнен', exact=False)).to_be_visible()
+            dashboard.get_by_label('Показатель трафика').select_option('outbound_clicks')
+            expect(dashboard.get_by_role('img', name='Переходы по внешним ссылкам по дням · 1234')).to_be_visible()
             browser.close()
 
     def test_site_center_organizes_and_builds_only_selected_sites(self):

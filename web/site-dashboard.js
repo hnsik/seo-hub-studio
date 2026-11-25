@@ -1,15 +1,17 @@
 'use strict';
 
-const dashboardMetrics = {clicks: 'Клики', impressions: 'Показы', ctr: 'CTR, %', position: 'Средняя позиция'};
+const analyticsStatuses = {ok: 'Запрос выполнен', authorization: 'Ошибка авторизации',
+  unavailable: 'Провайдер недоступен', not_found: 'Ресурс не найден', rate_limit: 'Лимит запросов',
+  invalid_response: 'Неожиданный ответ', http_error: 'Ошибка API', partial_data: 'Ограниченная выборка'};
 const renderDashboardNumber = (value) => value === null || value === undefined ? 'Нет данных'
   : value.toLocaleString('ru', {maximumFractionDigits: 2});
 
-function demandChart(series, field, begin, end) {
+function demandChart(series, field, caption, begin, end) {
   const canvas = element('canvas', undefined, 'dashboard-chart');
   canvas.width = 1000;
   canvas.height = 250;
   canvas.setAttribute('role', 'img');
-  canvas.setAttribute('aria-label', `${dashboardMetrics[field]} по дням · ${series.target}`);
+  canvas.setAttribute('aria-label', `${caption} по дням · ${series.target}`);
   const context = canvas.getContext('2d');
   const measurements = series.rows.map((row) => row[field]).filter((value) => value !== null);
   const max = Math.max(1, ...measurements);
@@ -67,18 +69,15 @@ $('site-dashboard').onclick = action(async () => {
   const filters = element('div', undefined, 'geo-fields');
   const totals = element('div', undefined, 'site-summary');
   const searchSection = element('section', undefined, 'dashboard-section');
+  const trafficSection = element('section', undefined, 'dashboard-section');
+  const connectionsSection = element('section', undefined, 'dashboard-section');
   const financeSection = element('section', undefined, 'dashboard-section');
   const activitySection = element('section', undefined, 'dashboard-section');
   const feedback = element('p');
   feedback.setAttribute('role', 'status');
   const fields = {};
-  const source = element('select');
-  const metric = element('select');
-  const chart = element('div');
-  const numbers = element('div', undefined, 'site-summary');
   let generation = 0;
   let report;
-  let sources = [];
 
   function label(text, input) {
     input.setAttribute('aria-label', text);
@@ -109,20 +108,37 @@ $('site-dashboard').onclick = action(async () => {
 
   const apply = element('button', 'Обновить сводку', 'primary');
   filters.append(apply);
-  metric.replaceChildren(...Object.entries(dashboardMetrics).map(([value, text]) => new Option(text, value)));
-  const graphFilters = element('div', undefined, 'geo-fields');
-  graphFilters.append(label('Источник поисковых данных', source), label('Показатель графика', metric));
-  searchSection.append(element('h3', 'Дневные данные поиска'), graphFilters, numbers, chart);
+  const graphs = [
+    setupGraph(searchSection, searchMetrics, 'Дневные данные поиска', 'Источник поисковых данных', 'Показатель графика',
+      'Дневные значения', 'series', 'sources'),
+    setupGraph(trafficSection, trafficMetrics, 'Трафик сайта', 'Источник трафика', 'Показатель трафика',
+      'Дневные значения трафика', 'traffic', 'traffic_sources'),
+  ];
   const summaries = {projects: 'Проекты', published: 'Опубликовано', drafts: 'Черновики',
     domains: 'Домены', attention: 'Требуют внимания'};
 
-  function valuesTable(rows) {
+  function setupGraph(section, metrics, title, sourceTitle, metricTitle, tableTitle, seriesKey, sourcesKey) {
+    const source = element('select');
+    const metric = element('select');
+    const chart = element('div');
+    const numbers = element('div', undefined, 'site-summary');
+    metric.replaceChildren(...Object.entries(metrics).map(([value, text]) => new Option(text, value)));
+    const controls = element('div', undefined, 'geo-fields');
+    controls.append(label(sourceTitle, source), label(metricTitle, metric));
+    section.append(element('h3', title), controls, numbers, chart);
+    const graph = {source, metric, chart, numbers, metrics, tableTitle, seriesKey, sourcesKey};
+    source.onchange = () => refresh().catch(showError);
+    metric.onchange = () => drawSeries(graph);
+    return graph;
+  }
+
+  function valuesTable(rows, metrics, title) {
     const result = element('details');
-    result.append(element('summary', 'Дневные значения'));
+    result.append(element('summary', title));
     const wrap = element('div', undefined, 'geo-table');
     const table = element('table');
     const header = table.createTHead().insertRow();
-    for (const name of ['Дата', ...Object.values(dashboardMetrics)]) {
+    for (const name of ['Дата', ...Object.values(metrics)]) {
       const th = element('th', name);
       th.scope = 'col';
       header.append(th);
@@ -130,7 +146,7 @@ $('site-dashboard').onclick = action(async () => {
     const body = table.createTBody();
     for (const row of rows) {
       const line = body.insertRow();
-      for (const value of [row.day, ...Object.keys(dashboardMetrics).map((key) => renderDashboardNumber(row[key]))]) {
+      for (const value of [row.day, ...Object.keys(metrics).map((key) => renderDashboardNumber(row[key]))]) {
         line.insertCell().textContent = value;
       }
     }
@@ -139,53 +155,67 @@ $('site-dashboard').onclick = action(async () => {
     return result;
   }
 
-  function drawSeries() {
-    const series = report?.series;
+  function drawSeries({numbers, chart, metric, metrics, seriesKey, tableTitle}) {
+    const series = report?.[seriesKey];
     numbers.replaceChildren();
     chart.replaceChildren();
     if (!series) {
-      chart.append(element('p', 'Нет данных. Сохраните дневной отчёт в поисковой аналитике.'));
+      chart.append(element('p', 'Нет данных. Загрузите дневной отчёт в аналитике сайта.'));
       return;
     }
     if (!series.rows.length) {
       chart.append(element('p', 'Нет данных за выбранный период. Последнее наблюдение: ' + series.last));
       return;
     }
-    numbers.replaceChildren(...Object.entries(dashboardMetrics).map(([key, text]) =>
+    numbers.replaceChildren(...Object.entries(metrics).map(([key, text]) =>
       element('p', text + ' · ' + renderDashboardNumber(series.summary[key]))));
     chart.append(element('p', 'Дней с наблюдениями: ' + series.rows.length));
     if (series.rows.some((row) => row[metric.value] !== null)) {
-      chart.append(demandChart(series, metric.value, report.start, report.end));
+      chart.append(demandChart(series, metric.value, metrics[metric.value], report.start, report.end));
     } else chart.append(element('p', 'Нет данных для выбранного показателя.'));
-    chart.append(valuesTable(series.rows));
+    chart.append(valuesTable(series.rows, metrics, tableTitle));
   }
 
   async function refresh() {
     const request = ++generation;
-    const chosen = sources[Number(source.value)];
     const payload = Object.fromEntries(Object.entries(fields).map(([key, input]) => [key, input.value.trim()]));
     payload.period = Number(payload.period);
-    if (chosen) Object.assign(payload, {series_project: chosen.project, series_provider: chosen.provider,
-      series_target: chosen.target, series_device: chosen.device});
+    for (const {source, seriesKey, sourcesKey} of graphs) {
+      const chosen = report?.[sourcesKey][source.selectedIndex];
+      if (!chosen) continue;
+      for (const field of ['project', 'provider', 'target', 'device']) {
+        if (field in chosen) payload[seriesKey + '_' + field] = chosen[field];
+      }
+    }
     const data = await api('site-dashboard', payload);
     if (request !== generation) return;
     report = data;
-    sources = data.sources;
-    source.replaceChildren(...sources.map((item, index) => {
-      const scope = item.device ? ' · ' + yandexDevices[item.device] : '';
-      return new Option(`${item.name} · ${searchProviders[item.provider]} · ${item.target}${scope}`, index);
-    }));
-    if (report.series) source.value = String(sources.findIndex((row) =>
-      row.project === data.series.project && row.provider === data.series.provider
-      && row.target === data.series.target && row.device === data.series.device));
-    source.disabled = metric.disabled = !sources.length;
+    for (const graph of graphs) {
+      const {source, metric, seriesKey, sourcesKey} = graph;
+      const series = data[seriesKey];
+      const sources = data[sourcesKey];
+      source.replaceChildren(...sources.map((item) => {
+        const scope = item.device ? ' · ' + yandexDevices[item.device] : '';
+        return new Option(`${item.name} · ${analyticsProviders[item.provider]} · ${item.target}${scope}`);
+      }));
+      if (series) source.selectedIndex = sources.findIndex((row) =>
+        row.project === series.project && row.provider === series.provider
+        && row.target === series.target && row.device === series.device);
+      source.disabled = metric.disabled = !sources.length;
+      drawSeries(graph);
+    }
     feedback.textContent = data.start + ' — ' + data.end;
     totals.replaceChildren(...Object.entries(summaries).map(([key, text]) => element('p', text + ' · ' + data.summary[key])));
     const index = data.indexed ? `${data.indexed.passed}/${data.indexed.checked}` : 'Нет данных';
     const errors = data.health ? `${data.health.errors}/${data.health.checked}` : 'Нет данных';
     totals.append(element('p', 'Проверенные URL в индексе Google · ' + index),
       element('p', 'URL с ошибками последней проверки · ' + errors));
-    drawSeries();
+    connectionsSection.replaceChildren(element('h3', 'Последние запросы аналитики'));
+    if (!data.connections.length) connectionsSection.append(element('p', 'Нет данных'));
+    for (const row of data.connections) {
+      const time = new Date(row.attempted).toLocaleString('ru');
+      connectionsSection.append(element('p', `${row.name} · ${analyticsProviders[row.provider]} · ${row.target} · ${analyticsStatuses[row.status]} · ${time}`));
+    }
     financeSection.replaceChildren(element('h3', 'Фактические расходы и доходы'));
     if (!data.finance.length) financeSection.append(element('p', 'Нет данных'));
     for (const row of data.finance) {
@@ -196,9 +226,9 @@ $('site-dashboard').onclick = action(async () => {
     if (!data.events.length) activitySection.append(element('p', 'Нет данных'));
   }
   function showError(error) { feedback.textContent = error.message; }
-  source.onchange = apply.onclick = () => refresh().catch(showError);
-  metric.onchange = drawSeries;
-  dialog('Сводка проектов', [filters, feedback, totals, searchSection, financeSection, activitySection]);
+  apply.onclick = () => refresh().catch(showError);
+  dialog('Сводка проектов', [filters, feedback, totals, searchSection, trafficSection,
+    financeSection, connectionsSection, activitySection]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => {
     generation++;

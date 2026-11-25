@@ -176,6 +176,33 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b'term,1,2,50,7', data)
 
+    def test_traffic_reports_keep_history_and_record_a_failed_api_request(self):
+        from analytics import ProviderError
+        from test_traffic_analytics import ga4_report
+
+        _, catalog = self.request('/api/library')
+        ident = catalog['projects'][0]['id']
+        payload = dict(id=ident, provider='ga4', target='1234', token='sample-token',
+                       start='2026-10-08', end='2026-10-14')
+        with patch('analytics.request', return_value=ga4_report(24, 8)):
+            status, saved = self.request('/api/analytics/load', payload)
+        self.assertEqual(status, 200)
+        self.assertNotIn(payload['token'], str(saved))
+        _, dashboard = self.request('/api/site-dashboard', dict(project=ident, period=7, end='2026-10-14'))
+        self.assertEqual(dashboard['connections'][0]['status'], 'ok')
+        self.assertEqual(dashboard['traffic']['summary'], {'organic_sessions': 24, 'outbound_clicks': 12})
+        with patch('analytics.request', side_effect=ProviderError('authorization', 'Access denied')):
+            status, error = self.request('/api/analytics/load', payload)
+        self.assertEqual(status, 400)
+        self.assertNotIn(payload['token'], str(error))
+        _, dashboard = self.request('/api/site-dashboard', dict(project=ident, period=7, end='2026-10-14'))
+        self.assertEqual(dashboard['traffic']['summary'], {'organic_sessions': 24, 'outbound_clicks': 12})
+        self.assertEqual(dashboard['connections'][0]['status'], 'authorization')
+        self.assertNotIn(payload['token'], str(dashboard))
+        status, csv = self.request('/api/analytics/export', dict(id=ident, provider='ga4'))
+        self.assertEqual(status, 200)
+        self.assertIn(b'2026-10-14,24,8', csv)
+
     def test_ai_draft_review_and_application(self):
         _, catalog = self.request('/api/library')
         project = catalog['projects'][0]

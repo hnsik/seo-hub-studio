@@ -1,4 +1,5 @@
 from argparse import ArgumentParser
+from datetime import UTC, datetime
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -20,6 +21,7 @@ from site_audit import check_site
 from storage import Conflict, Store, clean
 import ai_content
 import analytics
+import traffic_analytics
 import cloudflare_pages
 import competitors
 import site_health
@@ -337,10 +339,20 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 return self.json(publishing.update(db, previous, result))
         if path == '/api/analytics/load':
-            project = store.get(data.get('id'))
-            report = analytics.load(data)
+            ident = store.get(data.get('id'))['id']
+            provider = analytics.field(data, 'provider')
+            adapter = traffic_analytics if provider in traffic_analytics.PROVIDERS else analytics
+            attempted = datetime.now(UTC).isoformat()
+            try:
+                report = adapter.load(data)
+            except analytics.ProviderError as error:
+                with store.connect() as db:
+                    analytics.record_connection(db, ident, provider, analytics.field(data, 'target'), attempted, error.code)
+                raise
             with store.connect() as db:
-                return self.json(analytics.save_report(db, project['id'], report))
+                adapter.save_report(db, ident, report)
+                analytics.record_connection(db, ident, report['provider'], report['target'], attempted, 'ok')
+            return self.json(report)
         if path == '/api/analytics/export':
             project = store.get(data.get('id'))
             with store.connect() as db:
@@ -348,6 +360,8 @@ class Handler(BaseHTTPRequestHandler):
             report = next((item for item in reports if item['provider'] == data.get('provider')), None)
             if report is None:
                 raise KeyError('Сохранённый отчёт не найден.')
+            if report['provider'] in traffic_analytics.PROVIDERS:
+                return self.reply(traffic_analytics.export_csv(report), 'text/csv; charset=utf-8', download='traffic-analytics.csv')
             return self.reply(analytics.export_csv(report), 'text/csv; charset=utf-8', download='search-analytics.csv')
         if path == '/api/ai/generate':
             project = store.get(data.get('id'))
@@ -636,6 +650,7 @@ def make_server(root, port=0):
         cluster_plans.create_tables(db)
         publishing.create_tables(db)
         analytics.create_tables(db)
+        traffic_analytics.create_tables(db)
         ai_content.create_tables(db)
         mcp_proposals.create_tables(db)
         cloudflare_pages.create_tables(db)

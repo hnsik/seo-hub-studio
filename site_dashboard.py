@@ -4,6 +4,7 @@ import json
 
 from analytics import parse_date, PROVIDERS
 import site_center
+from traffic_analytics import METRICS as TRAFFIC_METRICS
 
 PERIODS = (7, 14, 30, 90, 180, 365)
 
@@ -31,6 +32,20 @@ def search_series(db, rec, start, end):
     return dict(rec, rows=rows, summary=summary)
 
 
+def traffic_series(db, source, start, end):
+    rows = [dict(row) for row in db.execute('''SELECT day,
+        max(CASE WHEN metric='organic_sessions' THEN amount END) AS organic_sessions,
+        max(CASE WHEN metric='outbound_clicks' THEN amount END) AS outbound_clicks
+        FROM traffic_daily WHERE project_id=? AND provider=? AND target=? AND day BETWEEN ? AND ?
+        GROUP BY day ORDER BY day''',
+        (source['project'], source['provider'], source['target'], start, end))]
+    summary = {}
+    for key in TRAFFIC_METRICS:
+        values = [row[key] for row in rows if row[key] is not None]
+        summary[key] = sum(values) if values else None
+    return dict(source, rows=rows, summary=summary)
+
+
 def report(db, directory, options, today=None):
     span = options.get('period', 30)
     if type(span) is not int or span not in PERIODS:
@@ -48,7 +63,7 @@ def report(db, directory, options, today=None):
     names = {row['id']: row['name'] for row in rows}
     if not names:
         return dict(summary=summary, start=start, end=end, sources=[], series=None, finance=[], events=[],
-                    indexed=None, health=None)
+                    indexed=None, health=None, traffic_sources=[], traffic=None, connections=[])
     placeholders = ','.join('?' for _ in names)
     ids = tuple(names)
     sources = [dict(row, name=names[row['project']]) for row in db.execute(f'''
@@ -62,6 +77,18 @@ def report(db, directory, options, today=None):
                      (record['project'], record['provider'], record['target'], record['device']) == key),
                     sources[0] if sources else None)
     series = search_series(db, selected, start, end) if selected else None
+    traffic_sources = [dict(row, name=names[row['project']]) for row in db.execute(f'''
+        SELECT project_id AS project,provider,target,max(day) AS last FROM traffic_daily
+        WHERE project_id IN ({placeholders}) GROUP BY project_id,provider,target
+        ORDER BY last DESC,provider,target,project_id''', ids)]
+    traffic_key = tuple(options.get('traffic_' + key) for key in ('project', 'provider', 'target'))
+    traffic_source = next((item for item in traffic_sources
+                           if (item['project'], item['provider'], item['target']) == traffic_key),
+                          traffic_sources[0] if traffic_sources else None)
+    traffic = traffic_series(db, traffic_source, start, end) if traffic_source else None
+    connections = [dict(row, name=names[row['project']]) for row in db.execute(f'''
+        SELECT project_id AS project,provider,target,attempted,status FROM analytics_connections
+        WHERE project_id IN ({placeholders}) ORDER BY attempted DESC,provider,project_id''', ids)]
     finances = []
     for row in db.execute(f"""SELECT currency,sum(CASE WHEN kind='cost' THEN amount ELSE 0 END) AS costs,
              sum(CASE WHEN kind='revenue' THEN amount ELSE 0 END) AS revenue
@@ -72,14 +99,14 @@ def report(db, directory, options, today=None):
         finances.append(item)
     observations = {}
     for row in db.execute(f'''SELECT body FROM index_reports WHERE project_id IN ({placeholders})
-                              ORDER BY created DESC,id DESC''', ids):
+                              ORDER BY created DESC,rowid DESC''', ids):
         saved = json.loads(row['body'])
         verdict = saved.get('report', {}).get('verdict')
         if saved.get('url') and verdict:
             observations.setdefault(saved['url'], verdict)
     health_checks = {}
     for row in db.execute(f'''SELECT body FROM health_reports WHERE project_id IN ({placeholders})
-                              ORDER BY created DESC,id DESC''', ids):
+                              ORDER BY created DESC,rowid DESC''', ids):
         saved = json.loads(row['body'])
         if saved.get('requested'):
             health_checks.setdefault(saved['requested'], saved)
@@ -94,4 +121,5 @@ def report(db, directory, options, today=None):
     indexed = None if not observations else dict(passed=sum(value == 'PASS' for value in observations.values()),
                                                   checked=len(observations))
     return dict(summary=summary, start=start, end=end, sources=sources, series=series,
-                finance=finances, indexed=indexed, health=health, events=events)
+                finance=finances, indexed=indexed, health=health, events=events,
+                traffic_sources=traffic_sources, traffic=traffic, connections=connections)

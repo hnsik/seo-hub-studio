@@ -60,10 +60,10 @@ def save(db, project_id, report):
     db.execute('INSERT INTO index_reports VALUES (?,?,?,?)', (uuid4().hex, project_id, report['created'],
                                                                json.dumps(report, ensure_ascii=False)))
     db.execute('''DELETE FROM index_reports WHERE project_id=? AND id NOT IN (
-                  SELECT id FROM index_reports WHERE project_id=? ORDER BY created DESC, id DESC LIMIT 50
+                  SELECT id FROM index_reports WHERE project_id=? ORDER BY created DESC, rowid DESC LIMIT 50
                   )''', (project_id, project_id))
     return report
 
 def history(db, project_id):
     return [json.loads(row['body']) for row in db.execute(
-        'SELECT body FROM index_reports WHERE project_id=? ORDER BY created DESC, id DESC LIMIT 50', (project_id,))]
+        'SELECT body FROM index_reports WHERE project_id=? ORDER BY created DESC, rowid DESC LIMIT 50', (project_id,))]

@@ -1,6 +1,10 @@
 'use strict';
 
 const searchProviders = { google: 'Google Search Console', yandex: 'Яндекс Вебмастер' };
+const trafficProviders = { ga4: 'Google Analytics 4', metrica: 'Яндекс Метрика' };
+const analyticsProviders = {...searchProviders, ...trafficProviders};
+const searchMetrics = { clicks: 'Клики', impressions: 'Показы', ctr: 'CTR, %', position: 'Средняя позиция' };
+const trafficMetrics = { organic_sessions: 'Органические визиты', outbound_clicks: 'Переходы по внешним ссылкам' };
 const yandexDevices = { ALL: 'Все устройства', DESKTOP: 'Компьютеры', MOBILE: 'Телефоны',
   TABLET: 'Планшеты', MOBILE_AND_TABLET: 'Телефоны и планшеты' };
 
@@ -8,7 +12,7 @@ $('analytics').onclick = action(async () => {
   if (!state.project) return;
   const projectId = state.project.id;
   const selector = element('select');
-  for (const [value, name] of Object.entries(searchProviders)) selector.add(new Option(name, value));
+  for (const [value, name] of Object.entries(analyticsProviders)) selector.add(new Option(name, value));
   const target = element('input');
   const token = element('input');
   token.type = 'password';
@@ -62,6 +66,10 @@ $('analytics').onclick = action(async () => {
       return;
     }
     const withPages = report.dimension === 'query_page';
+    const metrics = {
+      ga4: Object.entries(trafficMetrics),
+      metrica: [['organic_sessions', trafficMetrics.organic_sessions]],
+    }[report.provider] ?? Object.entries(searchMetrics);
     if (withPages) {
       const overlap = element('details');
       overlap.append(element('summary', 'Запросы с показами по нескольким страницам'));
@@ -75,7 +83,7 @@ $('analytics').onclick = action(async () => {
     }
     const table = element('table');
     const headers = table.createTHead().insertRow();
-    for (const title of [...(withPages ? ['Запрос', 'Страница'] : [labels[report.dimension]]), 'Клики', 'Показы', 'CTR, %', 'Средняя позиция']) {
+    for (const title of [...(withPages ? ['Запрос', 'Страница'] : [labels[report.dimension]]), ...metrics.map(([, title]) => title)]) {
       const th = element('th', title);
       th.scope = 'col';
       headers.append(th);
@@ -83,7 +91,7 @@ $('analytics').onclick = action(async () => {
     const body = table.createTBody();
     for (const row of report.rows) {
       const line = body.insertRow();
-      for (const value of [row.key, ...(withPages ? [row.page] : []), row.clicks, row.impressions, row.ctr, row.position]) {
+      for (const value of [row.key, ...(withPages ? [row.page] : []), ...metrics.map(([key]) => row[key])]) {
         line.insertCell().textContent = value === null ? '—' : typeof value === 'number'
           ? value.toLocaleString('ru', { maximumFractionDigits: 2 }) : value;
       }
@@ -95,16 +103,19 @@ $('analytics').onclick = action(async () => {
   const deviceField = fieldLabel('Устройства Яндекс', device);
 
   function selectProvider() {
-    const google = selector.value === 'google';
-    const report = reports.get(selector.value);
-    target.placeholder = google ? 'https://example.com/ или sc-domain:example.com' : 'https:example.com:443';
+    const provider = selector.value;
+    const report = reports.get(provider);
+    const placeholders = {google: 'https://example.com/ или sc-domain:example.com', yandex: 'https:example.com:443',
+      ga4: 'Числовой ID ресурса GA4', metrica: 'Номер счётчика Метрики'};
+    target.placeholder = placeholders[provider];
     target.value = report?.target ?? '';
     token.value = '';
-    const choices = google ? Object.keys(labels) : ['query', 'date'];
+    const choices = provider === 'google' ? Object.keys(labels) : provider === 'yandex' ? ['query', 'date'] : ['date'];
     dimension.replaceChildren(...choices.map((value) => new Option(labels[value], value)));
     if (choices.includes(report?.dimension)) dimension.value = report.dimension;
     device.value = report?.device ?? 'ALL';
-    deviceField.style.display = google ? 'none' : '';
+    dimensionField.style.display = choices.length === 1 ? 'none' : '';
+    deviceField.style.display = provider === 'yandex' ? '' : 'none';
     showReport();
   }
 
@@ -136,7 +147,8 @@ $('analytics').onclick = action(async () => {
       const objectUrl = URL.createObjectURL(blob);
       const link = element('a');
       link.href = objectUrl;
-      link.download = selector.value + '-search-analytics.csv';
+      const type = selector.value in searchProviders ? 'search' : 'traffic';
+      link.download = `${selector.value}-${type}-analytics.csv`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
     } catch (error) {
@@ -148,7 +160,7 @@ $('analytics').onclick = action(async () => {
     fieldLabel('OAuth Access Token', token), fieldLabel('Начало', start), fieldLabel('Конец', end),
     dimensionField, deviceField);
   controls.append(submit, download);
-  dialog('Поисковая аналитика', [element('small', 'До 366 строк для дневного отчёта и до 250 для остальных. Токен используется только для запроса.'), form, controls, info, output]);
+  dialog('Аналитика сайта', [element('small', 'До 366 строк для дневного отчёта и до 250 для остальных. Токен используется только для запроса.'), form, controls, info, output]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => { token.value = ''; $('dialog').classList.remove('geo-dialog'); }, { once: true });
   selectProvider();

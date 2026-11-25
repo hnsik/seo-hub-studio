@@ -1,4 +1,4 @@
-"""Read-only reports from site owners' search analytics accounts."""
+"""Read-only search reports and shared analytics API transport."""
 from collections import defaultdict
 import csv
 from datetime import UTC, date, datetime
@@ -12,6 +12,7 @@ from urllib.parse import quote, urlencode
 from render import external
 
 PROVIDERS = {'google': 'www.googleapis.com', 'yandex': 'api.webmaster.yandex.net'}
+API_HOSTS = {**PROVIDERS, 'ga4': 'analyticsdata.googleapis.com', 'metrica': 'api-metrika.yandex.net'}
 DIMENSIONS = {'query', 'page', 'date', 'country', 'device', 'query_page'}
 COLUMNS = ('key', 'clicks', 'impressions', 'ctr', 'position')
 LIMIT = 250
@@ -19,9 +20,21 @@ DAILY_LIMIT = 366
 YANDEX_DEVICES = {'ALL', 'DESKTOP', 'MOBILE', 'TABLET', 'MOBILE_AND_TABLET'}
 YANDEX_METRICS = {'TOTAL_CLICKS': 'clicks', 'TOTAL_SHOWS': 'impressions', 'AVG_SHOW_POSITION': 'position'}
 
+
+class ProviderError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
 def create_tables(db):
     db.execute('''CREATE TABLE IF NOT EXISTS analytics_reports(
         project_id TEXT NOT NULL, provider TEXT NOT NULL, body TEXT NOT NULL,
+        PRIMARY KEY(project_id,provider)
+    )''')
+    db.execute('''CREATE TABLE IF NOT EXISTS analytics_connections(
+        project_id TEXT NOT NULL, provider TEXT NOT NULL, target TEXT NOT NULL,
+        attempted TEXT NOT NULL, status TEXT NOT NULL,
         PRIMARY KEY(project_id,provider)
     )''')
 
@@ -99,36 +112,45 @@ def save_report(db, ident, report):
     save_daily(db, ident, report)
     return report
 
+
+def record_connection(db, ident, provider, target, attempted, status):
+    db.execute('''INSERT INTO analytics_connections VALUES (?,?,?,?,?)
+                  ON CONFLICT(project_id,provider) DO UPDATE SET target=excluded.target,
+                      attempted=excluded.attempted,status=excluded.status
+                  WHERE excluded.attempted>=analytics_connections.attempted''',
+               (ident, provider, target, attempted, status))
+
+
 def request(provider, path, token, data=None, *, inspection=False):
-    host = 'searchconsole.googleapis.com' if inspection and provider == 'google' else PROVIDERS[provider]
+    host = 'searchconsole.googleapis.com' if inspection and provider == 'google' else API_HOSTS[provider]
     connection = HTTPSConnection(host, timeout=20)
     try:
         body = json.dumps(data).encode() if data is not None else None
-        authorization = ('Bearer ' if provider == 'google' else 'OAuth ') + token
+        authorization = ('Bearer ' if provider in {'google', 'ga4'} else 'OAuth ') + token
         connection.request('POST' if data is not None else 'GET', path, body,
                            {'Authorization': authorization, 'Content-Type': 'application/json',
                             'Accept': 'application/json', 'User-Agent': 'SEOHubStudio'})
         response = connection.getresponse()
         if response.status in (401, 403):
-            raise ValueError('Провайдер отклонил авторизацию. Проверьте токен и права на ресурс.')
+            raise ProviderError('authorization', 'Провайдер отклонил авторизацию. Проверьте токен и права на ресурс.')
         if response.status == 404:
-            raise ValueError('Провайдер не нашёл указанный ресурс. Проверьте точный идентификатор.')
+            raise ProviderError('not_found', 'Провайдер не нашёл указанный ресурс. Проверьте точный идентификатор.')
         if response.status == 429:
-            raise ValueError('Провайдер ограничил частоту запросов. Повторите позже.')
+            raise ProviderError('rate_limit', 'Провайдер ограничил частоту запросов. Повторите позже.')
         if response.status != 200:
-            raise ValueError(f'Провайдер вернул HTTP {response.status}.')
+            raise ProviderError('http_error', f'Провайдер вернул HTTP {response.status}.')
         raw = response.read(2_000_001)
         if len(raw) > 2_000_000:
-            raise ValueError('Слишком большой ответ провайдера.')
+            raise ProviderError('invalid_response', 'Слишком большой ответ провайдера.')
         try:
             value = json.loads(raw)
         except (ValueError, UnicodeError) as exc:
-            raise ValueError('Провайдер вернул ответ неожиданного формата.') from exc
+            raise ProviderError('invalid_response', 'Провайдер вернул ответ неожиданного формата.') from exc
         if not isinstance(value, dict):
-            raise ValueError('Провайдер вернул ответ неожиданного формата.')
+            raise ProviderError('invalid_response', 'Провайдер вернул ответ неожиданного формата.')
         return value
     except (OSError, HTTPException) as exc:
-        raise ValueError('Не удалось связаться с провайдером аналитики.') from exc
+        raise ProviderError('unavailable', 'Не удалось связаться с провайдером аналитики.') from exc
     finally:
         connection.close()
 
@@ -143,6 +165,21 @@ def parse_date(value):
         raise ValueError('Укажите даты в формате YYYY-MM-DD.')
     return date.fromisoformat(value)
 
+
+def report_dates(data):
+    start, end = parse_date(field(data, 'start')), parse_date(field(data, 'end'))
+    if not 0 <= (end - start).days < DAILY_LIMIT:
+        raise ValueError('Допустимый диапазон отчёта — до 366 дней.')
+    return start, end
+
+
+def access_token(data):
+    token = field(data, 'token', 4096)
+    if not re.fullmatch(r'[A-Za-z0-9_~+./=-]{8,4096}', token):
+        raise ValueError('Укажите OAuth Access Token провайдера.')
+    return token
+
+
 def number(value):
     return value if type(value) in (int, float) and isfinite(value) and value >= 0 else None
 
@@ -156,8 +193,13 @@ def google(property_id, token, start, end, dimension):
     response = request('google', '/webmasters/v3/sites/' + quote(property_id, safe='') + '/searchAnalytics/query',
                        token, {'startDate': str(start), 'endDate': str(end), 'dimensions': dimensions,
                                'rowLimit': limit, 'type': 'web', 'dataState': 'final'})
+    observations = response.get('rows', [])
+    if not isinstance(observations, list):
+        raise ProviderError('invalid_response', 'Google вернул отчёт неожиданного формата.')
     rows = []
-    for row in response.get('rows', [])[:limit]:
+    for row in observations[:limit]:
+        if not isinstance(row, dict):
+            continue
         keys = row.get('keys')
         if not isinstance(keys, list) or len(keys) != len(dimensions) or not all(isinstance(key, str) for key in keys):
             continue
@@ -175,7 +217,7 @@ def yandex(host_id, token, start, end, device, dimension='query'):
         raise ValueError('Выберите тип устройства.')
     user_id = request('yandex', '/v4/user', token).get('user_id')
     if type(user_id) is not int or user_id <= 0:
-        raise ValueError('Яндекс не вернул идентификатор пользователя.')
+        raise ProviderError('invalid_response', 'Яндекс не вернул идентификатор пользователя.')
     path = f'/v4/user/{user_id}/hosts/{quote(host_id, safe="")}/search-queries/'
     options = [('device_type_indicator', device)]
     options.extend(('query_indicator', value) for value in YANDEX_METRICS)
@@ -185,12 +227,19 @@ def yandex(host_id, token, start, end, device, dimension='query'):
         return yandex_history(response, start, end), str(start), str(end)
     options.extend([('order_by', 'TOTAL_CLICKS'), ('limit', LIMIT), ('date_from', str(start)), ('date_to', str(end))])
     response = request('yandex', path + 'popular?' + urlencode(options), token)
+    observations = response.get('queries', [])
+    if not isinstance(observations, list):
+        raise ProviderError('invalid_response', 'Яндекс вернул отчёт неожиданного формата.')
     rows = []
-    for row in response.get('queries', [])[:LIMIT]:
+    for row in observations[:LIMIT]:
+        if not isinstance(row, dict):
+            continue
         key = row.get('query_text')
         if not isinstance(key, str):
             continue
         indicators = row.get('indicators', {})
+        if not isinstance(indicators, dict):
+            continue
         clicks, impressions = number(indicators.get('TOTAL_CLICKS')), number(indicators.get('TOTAL_SHOWS'))
         ctr = 100 * clicks / impressions if clicks is not None and impressions else None
         rows.append(dict(key=key, clicks=clicks, impressions=impressions, ctr=ctr,
@@ -201,12 +250,12 @@ def yandex(host_id, token, start, end, device, dimension='query'):
 def yandex_history(response, start, end):
     indicators = response.get('indicators', {})
     if not isinstance(indicators, dict):
-        raise ValueError('Яндекс вернул историю неожиданного формата.')
+        raise ProviderError('invalid_response', 'Яндекс вернул историю неожиданного формата.')
     days = defaultdict(dict)
     for indicator, key in YANDEX_METRICS.items():
         entries = indicators.get(indicator, [])
         if not isinstance(entries, list):
-            raise ValueError('Яндекс вернул историю неожиданного формата.')
+            raise ProviderError('invalid_response', 'Яндекс вернул историю неожиданного формата.')
         for item in entries:
             if not isinstance(item, dict) or not isinstance(item.get('date'), str):
                 continue
@@ -232,12 +281,10 @@ def yandex_history(response, start, end):
 def load(data):
     provider = field(data, 'provider')
     target = field(data, 'target')
-    token = field(data, 'token', 4096)
-    if provider not in PROVIDERS or not re.fullmatch(r'[A-Za-z0-9_~+./=-]{8,4096}', token):
-        raise ValueError('Выберите провайдера и укажите его OAuth Access Token.')
-    start, end = parse_date(field(data, 'start')), parse_date(field(data, 'end'))
-    if not 0 <= (end - start).days <= 365:
-        raise ValueError('Допустимый диапазон отчёта — до 366 дней.')
+    if provider not in PROVIDERS:
+        raise ValueError('Выберите провайдера.')
+    token = access_token(data)
+    start, end = report_dates(data)
     dimension = field(data, 'dimension')
     device = ''
     if provider == 'google':

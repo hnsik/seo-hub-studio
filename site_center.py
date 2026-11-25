@@ -37,9 +37,9 @@ def publish_status(db, ident):
 
 
 def observed(db, ident):
-    indexed = db.execute('SELECT body FROM index_reports WHERE project_id=? ORDER BY created DESC,id DESC LIMIT 1',
+    indexed = db.execute('SELECT body FROM index_reports WHERE project_id=? ORDER BY created DESC,rowid DESC LIMIT 1',
                          (ident,)).fetchone()
-    health = db.execute('SELECT body FROM health_reports WHERE project_id=? ORDER BY created DESC,id DESC LIMIT 1',
+    health = db.execute('SELECT body FROM health_reports WHERE project_id=? ORDER BY created DESC,rowid DESC LIMIT 1',
                         (ident,)).fetchone()
     inspection = json.loads(indexed['body']) if indexed else {}
     diagnostics = json.loads(health['body']) if health else {}
