@@ -679,6 +679,44 @@ class BrowserTests(unittest.TestCase):
             expect(form.get_by_text('QUEUED · dpl_crash')).to_be_visible()
             browser.close()
 
+    def test_saved_deployment_revision_can_be_verified_and_history_reopened(self):
+        import deployment_manifest
+        import publishing
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            ident = next(row['id'] for row in server.store.list() if row['name'] == 'Aviamasters')
+            site = server.store.get(ident)
+            expected, = deployment_manifest.pages(site, markers=True)
+            with server.store.connect() as db:
+                publishing.record(db, site, dict(id='dpl_browser', status='READY',
+                    url='https://preview.vercel.app'), 'prj_browser', '')
+
+            def response(url, types, limit, *, time_limit, status_chain, same_origin):
+                self.assertTrue(same_origin)
+                status_chain.append(200)
+                raw = f'<meta name="{deployment_manifest.META_NAME}" content="{expected["marker"]}">'
+                return raw.encode(), url, 'utf-8'
+
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            open_publish = page.get_by_role('button', name='Публикация Vercel', exact=True)
+            open_publish.click()
+            modal = page.get_by_role('dialog', name='Публикация Vercel')
+            modal.get_by_text('Доступность страниц', exact=True).click()
+            with patch('deployment_checks.fetch_resource', side_effect=response) as network:
+                modal.get_by_role('button', name='Проверить доступность страниц').click()
+                expect(modal.get_by_text('Ревизия подтверждена', exact=False)).to_be_visible()
+                self.assertEqual(network.call_args.args[0], 'https://preview.vercel.app/')
+            page.reload()
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            open_publish.click()
+            modal.get_by_text('Доступность страниц', exact=True).click()
+            modal.get_by_role('button', name='История проверок деплоя').click()
+            expect(modal.get_by_text('Ревизия подтверждена', exact=False)).to_be_visible()
+            browser.close()
+
     def test_revision_notes_and_bulk_styles_are_recoverable(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

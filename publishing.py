@@ -7,6 +7,7 @@ import json
 import re
 from urllib.parse import quote, urlencode, urlsplit
 
+import deployment_manifest
 from render import asset_path, media_names, canonical, site_files
 
 BODY_LIMIT = 3 * 1024 * 1024
@@ -23,6 +24,7 @@ class Rejected(ValueError):
 
 
 def create_tables(db):
+    deployment_manifest.create_tables(db)
     db.execute('''CREATE TABLE IF NOT EXISTS publications(
         id TEXT PRIMARY KEY, studio_id TEXT NOT NULL, revision INTEGER NOT NULL,
         target_project TEXT NOT NULL, team TEXT NOT NULL, status TEXT NOT NULL,
@@ -46,12 +48,14 @@ def get_deployment(db, studio_id, ident):
     return dict(row)
 
 def record(db, project, result, target, team):
-    db.execute('''INSERT INTO publications(id,studio_id,revision,target_project,team,status,url,created,mode,domain)
+    inserted = db.execute('''INSERT INTO publications(id,studio_id,revision,target_project,team,status,url,created,mode,domain)
                   VALUES (?,?,?,?,?,?,?,?,?,?)
                   ON CONFLICT(id) DO NOTHING''',
                (result['id'], project['id'], project['revision'], target, team,
                 result['status'], result['url'], datetime.now(UTC).isoformat(),
-                result.get('mode', 'preview'), result.get('domain', '')))
+                result.get('mode', 'preview'), result.get('domain', ''))).rowcount
+    if inserted:
+        deployment_manifest.record(db, 'vercel', result['id'], project)
     return get_deployment(db, project['id'], result['id'])
 
 def update(db, previous, result):
@@ -119,7 +123,7 @@ def api_request(method, path, token, team='', data=None):
 def deployment_files(project, directory, production):
     if any(not asset_path(name, directory) for name in media_names(project)):
         raise ValueError('В проекте есть недоступные медиа. Сначала замените или уберите их.')
-    files = site_files(project if production else dict(project, base=''), directory)
+    files = deployment_manifest.mark(site_files(project if production else dict(project, base=''), directory), project)
     if not production:
         files['vercel.json'] = json.dumps({'headers': [{'source': '/(.*)', 'headers': [
             {'key': 'X-Robots-Tag', 'value': 'noindex'}

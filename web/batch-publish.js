@@ -79,6 +79,9 @@ function openBatchPublish(projects) {
       if (row.error) item.append(element('p', row.error));
       if (deployment) {
         item.append(element('p', `${deployment.status} · ${deployment.id}`));
+        if (deployment.status === 'READY' && (deployment.url || deployment.domain)) {
+          item.append(deploymentCheckPanel('vercel', deployment));
+        }
         if (deployment.status === 'READY' && deployment.url) {
           const link = element('a', 'Открыть деплой');
           link.href = row.domain ? 'https://' + row.domain : deployment.url;

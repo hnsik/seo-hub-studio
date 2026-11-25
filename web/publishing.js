@@ -42,6 +42,7 @@ $('publish').onclick = action(async () => {
       const information = element('div');
       information.append(element('strong', `${row.mode === 'production' ? 'Production' : 'Preview'} · Версия ${row.revision} · ${stateNames[row.status] || row.status}`),
         element('small', `${new Date(row.created).toLocaleString('ru')} · ${row.id}`));
+      if (row.status === 'READY' && (row.url || row.domain)) information.append(deploymentCheckPanel('vercel', row));
       line.append(information);
       if (row.status === 'READY' && row.url) {
         const link = element('a', 'Открыть деплой ↗');

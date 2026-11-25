@@ -24,6 +24,11 @@ HEADING_CONTAINERS = {'section', 'article'}
 HEADINGS = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
 BLOCKS = {*HEADINGS, 'p', 'li', 'blockquote', 'summary', 'figcaption'}
 
+
+class RedirectOutsideOrigin(ValueError):
+    pass
+
+
 def resolve_public(host, port):
     addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     if not addresses:
@@ -34,7 +39,7 @@ def resolve_public(host, port):
             raise ValueError('Разрешены только публичные IP-адреса.')
     return addresses[0][4][0]
 
-def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None, *, status_chain=None):
+def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None, *, status_chain=None, same_origin=False):
     """Fetch a public resource. A None media type set returns after the response headers."""
     deadline = monotonic() + time_limit
     accept = '*/*' if allowed_types is None else ','.join(sorted(allowed_types))
@@ -74,7 +79,13 @@ def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None, *
                     location = response.getheader('Location')
                     if not location:
                         raise ValueError('Сайт прислал перенаправление без адреса.')
-                    url = urljoin(url, location)
+                    redirected = urljoin(url, location)
+                    if same_origin:
+                        next_parts = urlsplit(redirected)
+                        next_port = next_parts.port or (443 if next_parts.scheme == 'https' else 80)
+                        if (next_parts.scheme, next_parts.hostname, next_port) != (parts.scheme, parts.hostname, port):
+                            raise RedirectOutsideOrigin('Ответ перенаправляет на другой сайт.')
+                    url = redirected
                     continue
                 if allowed_types is None:
                     return b'', url, 'utf-8'

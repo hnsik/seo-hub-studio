@@ -33,6 +33,7 @@ $('cloudflare').onclick = action(async () => {
       const info = element('div');
       info.append(element('strong', `${entry.project} · версия ${entry.revision} · ${states[entry.status] || entry.status}`),
         element('small', entry.branch));
+      if (entry.status === 'SUCCESS' && entry.url) info.append(deploymentCheckPanel('cloudflare', entry));
       card.append(info);
       if (entry.status === 'SUCCESS' && entry.url) {
         const link = element('a', 'Открыть Preview ↗');

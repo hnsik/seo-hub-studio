@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 from uuid import uuid4
 
+import deployment_manifest
 from render import asset_path, media_names, site_files
 
 MAX_TOTAL = 32 * 1024 * 1024
@@ -19,6 +20,7 @@ PREVIEW_URL = re.compile(r'https://[a-z0-9-]{1,63}\.[a-z0-9-]{1,63}\.pages\.dev/
 DONE = {'SUCCESS', 'FAILURE', 'CANCELED', 'SKIPPED'}
 
 def create_tables(db):
+    deployment_manifest.create_tables(db)
     db.execute('''CREATE TABLE IF NOT EXISTS cf_deployments (
         id TEXT PRIMARY KEY, studio_id TEXT NOT NULL, revision INTEGER NOT NULL,
         account TEXT NOT NULL, project TEXT NOT NULL, branch TEXT NOT NULL,
@@ -36,9 +38,11 @@ def get(db, studio, ident):
     return dict(row)
 
 def record(db, studio, result):
-    db.execute('INSERT INTO cf_deployments VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING',
+    inserted = db.execute('INSERT INTO cf_deployments VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING',
                (result['id'], studio['id'], studio['revision'], result['account'], result['project'],
-                result['branch'], result['status'], result['url'], datetime.now(UTC).isoformat()))
+                result['branch'], result['status'], result['url'], datetime.now(UTC).isoformat())).rowcount
+    if inserted:
+        deployment_manifest.record(db, 'cloudflare', result['id'], studio)
     return get(db, studio['id'], result['id'])
 
 def update(db, old, result):
@@ -89,7 +93,7 @@ def api(method, path, token, body=None, content_type='application/json'):
 def files_for(project, directory):
     if any(not asset_path(name, directory) for name in media_names(project)):
         raise ValueError('В проекте есть недоступные медиафайлы.')
-    files = site_files(dict(project, base=''), directory)
+    files = deployment_manifest.mark(site_files(dict(project, base=''), directory), project)
     sizes = [value.stat().st_size if isinstance(value, Path) else len(value) for value in files.values()]
     if any(size > MAX_FILE for size in sizes) or sum(sizes) > MAX_TOTAL:
         raise ValueError('Cloudflare Preview поддерживает файлы до 16 МБ и сайт до 32 МБ.')
