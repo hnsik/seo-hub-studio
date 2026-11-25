@@ -717,6 +717,47 @@ class BrowserTests(unittest.TestCase):
             expect(modal.get_by_text('Ревизия подтверждена', exact=False)).to_be_visible()
             browser.close()
 
+    def test_production_rollback_requires_confirmation_and_reopens_history(self):
+        from test_vercel_rollbacks import DOMAIN, OLD, TOKEN, VercelEndpoint, job, save_deployment
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            avi = next(row for row in server.store.list() if row['name'] == 'Aviamasters')
+            save_deployment(server.store, server.store.get(avi['id']))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            open_publish = page.get_by_role('button', name='Публикация Vercel', exact=True)
+            open_publish.click()
+            modal = page.get_by_role('dialog', name='Публикация Vercel')
+            modal.get_by_label('Vercel Access Token').fill(TOKEN)
+            modal.get_by_text('Откат Production', exact=True).click()
+            endpoint = VercelEndpoint()
+            with patch('publishing.api_request', side_effect=endpoint) as network:
+                modal.get_by_role('button', name='Подготовить откат').click()
+                expect(modal.get_by_text('Сейчас dpl_current · откат к dpl_old', exact=False)).to_be_visible()
+                approve = modal.get_by_role('button', name='Отправить подтверждённый откат')
+                expect(approve).to_be_disabled()
+                modal.get_by_label('Введите домен Production для отката').fill(DOMAIN)
+                expect(approve).to_be_disabled()
+                self.assertTrue(all(call.args[0] == 'GET' for call in network.call_args_list))
+                modal.get_by_label('Подтверждаю переключение Production').check()
+                approve.click()
+                expect(modal.get_by_role('button', name='Проверить статус отката')).to_be_visible()
+                endpoint.active = OLD
+                endpoint.last_job = job('succeeded')
+                modal.get_by_role('button', name='Проверить статус отката').click()
+                expect(modal.locator('summary').filter(has_text='Откат подтверждён')).to_be_visible()
+                self.assertEqual(sum(call.args[0] == 'POST' for call in network.call_args_list), 1)
+            page.reload()
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            open_publish.click()
+            modal.get_by_text('История откатов Production', exact=True).click()
+            modal.get_by_role('button', name='Показать сохранённые откаты').click()
+            expect(modal.locator('summary').filter(has_text='Откат подтверждён')).to_be_visible()
+            expect(modal.get_by_label('Vercel Access Token')).to_have_value('')
+            browser.close()
+
     def test_revision_notes_and_bulk_styles_are_recoverable(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

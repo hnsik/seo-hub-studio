@@ -35,7 +35,7 @@ $('publish').onclick = action(async () => {
 
   async function history() {
     const rows = await api('publications/' + studio.id);
-    latest.replaceChildren(element('h3', 'История деплоев'));
+    latest.replaceChildren(element('h3', 'История деплоев'), rollbackHistory(studio, token));
     if (!rows.length) latest.append(element('p', 'У проекта пока нет деплоев.'));
     for (const row of rows) {
       const line = element('div', undefined, 'deployment');
@@ -43,6 +43,7 @@ $('publish').onclick = action(async () => {
       information.append(element('strong', `${row.mode === 'production' ? 'Production' : 'Preview'} · Версия ${row.revision} · ${stateNames[row.status] || row.status}`),
         element('small', `${new Date(row.created).toLocaleString('ru')} · ${row.id}`));
       if (row.status === 'READY' && (row.url || row.domain)) information.append(deploymentCheckPanel('vercel', row));
+      if (row.mode === 'production' && row.status === 'READY' && row.domain) information.append(rollbackPanel(row, token));
       line.append(information);
       if (row.status === 'READY' && row.url) {
         const link = element('a', 'Открыть деплой ↗');

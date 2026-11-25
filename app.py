@@ -39,6 +39,7 @@ import keywords
 import cluster_plans
 import keyword_research
 import publishing
+import vercel_rollbacks
 import research
 import trends
 import finance
@@ -220,7 +221,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -341,6 +342,16 @@ class Handler(BaseHTTPRequestHandler):
             result = publishing.refresh(previous, data)
             with store.connect() as db:
                 return self.json(publishing.update(db, previous, result))
+        if path == '/api/publish/rollback/prepare':
+            return self.json(vercel_rollbacks.prepare(store, data))
+        if path == '/api/publish/rollback/run':
+            return self.json(vercel_rollbacks.run(store, data))
+        if path == '/api/publish/rollback/status':
+            return self.json(vercel_rollbacks.status(store, data))
+        if path == '/api/publish/rollback/history':
+            ident = store.get(data.get('id'))['id']
+            with store.connect() as db:
+                return self.json(vercel_rollbacks.history(db, ident))
         if path == '/api/deployment-checks/run':
             return self.json(deployment_checks.run(store, data))
         if path == '/api/deployment-checks/history':
@@ -671,6 +682,7 @@ def make_server(root, port=0):
         research.create_tables(db)
         cluster_plans.create_tables(db)
         publishing.create_tables(db)
+        vercel_rollbacks.create_tables(db)
         deployment_checks.create_tables(db)
         batch_publish.create_tables(db)
         analytics.create_tables(db)

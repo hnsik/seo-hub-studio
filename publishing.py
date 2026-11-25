@@ -80,9 +80,9 @@ def destination(raw, include_project=False):
         raise ValueError('Укажите Project ID существующего проекта Vercel, начиная с prj_.')
     return team, target
 
-def api_request(method, path, token, team='', data=None):
+def api_request(method, path, token, team='', data=None, *, empty_ok=False):
     if team:
-        path += '?' + urlencode({'teamId': team})
+        path += ('&' if '?' in path else '?') + urlencode({'teamId': team})
     body = None if data is None else json.dumps(data, ensure_ascii=True).encode()
     connection = HTTPSConnection('api.vercel.com', timeout=25)
     try:
@@ -98,12 +98,17 @@ def api_request(method, path, token, team='', data=None):
                 402: 'Vercel требует проверить оплату аккаунта.',
                 403: 'У токена нет доступа к проекту или команде.',
                 404: 'Vercel не нашёл проект или деплой в указанной области.',
+                409: 'В Vercel уже выполняется переключение Production.',
+                410: 'Запрошенный деплой больше недоступен.',
                 413: 'Vercel отклонил размер запроса.',
+                422: 'Vercel не разрешил операцию для выбранного деплоя или тарифа.',
                 429: 'Vercel ограничил частоту запросов. Повторите позже.',
             }
             error = Rejected if response.status in descriptions else ValueError
             raise error(descriptions.get(response.status, f'Vercel вернул HTTP {response.status}.'))
         content = response.read(1_048_577)
+        if empty_ok and not content:
+            return {}
         if len(content) > 1_048_576:
             raise ValueError('Vercel прислал слишком большой ответ.')
         try:
@@ -165,11 +170,15 @@ def verify_target(token, team, target, domain=''):
     if existing.get('id') != target or not isinstance(name, str) or not re.fullmatch(r'[a-z0-9_.-]{1,100}', name):
         raise ValueError('Не удалось подтвердить существующий проект Vercel.')
     if domain:
-        info = api_request('GET', '/v9/projects/' + target + '/domains/' + quote(domain, safe=''), token, team)
-        if (info.get('name') != domain or info.get('verified') is not True or
-                info.get('gitBranch') or info.get('redirect') or info.get('customEnvironmentId')):
-            raise ValueError('Домен должен быть подтверждён и назначен Production этого проекта Vercel.')
+        verify_domain(token, team, target, domain)
     return name
+
+
+def verify_domain(token, team, target, domain):
+    info = api_request('GET', '/v9/projects/' + target + '/domains/' + quote(domain, safe=''), token, team)
+    if (info.get('name') != domain or info.get('verified') is not True or
+            info.get('gitBranch') or info.get('redirect') or info.get('customEnvironmentId')):
+        raise ValueError('Домен должен быть подтверждён и назначен Production этого проекта Vercel.')
 
 
 def submit(token, team, target, name, mode, domain, files):
