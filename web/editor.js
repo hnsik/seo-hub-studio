@@ -759,21 +759,38 @@ const widthPicker = $('viewport');
 [320, 360, 375, 390, 414, 430, 599, 768, 1024, 1366, 1600, 1920]
   .forEach((width) => widthPicker.add(new Option(width + ' px', width)));
 
+const rotatePreview = $('rotate-preview');
+const deviceHeights = new Map([[390, 844], [768, 1024]]);
+let landscape = false;
+
 function fitViewport() {
   const area = preview.parentElement.clientWidth - 12;
   if (area <= 0) return;
-  preview.style.width = targetWidth + 'px';
-  preview.style.zoom = Math.min(1, area / targetWidth);
+  const height = deviceHeights.get(targetWidth);
+  const width = landscape && height ? height : targetWidth;
+  preview.style.width = width + 'px';
+  preview.style.height = height ? (landscape ? targetWidth : height) + 'px' : '';
+  preview.classList.toggle('device-frame', Boolean(height));
+  preview.style.zoom = Math.min(1, area / width);
 }
 
 function setViewport(width) {
   targetWidth = width;
+  landscape = false;
+  rotatePreview.disabled = !deviceHeights.has(width);
+  rotatePreview.setAttribute('aria-pressed', 'false');
   widthPicker.value = String(width);
   document.querySelectorAll('[data-size]').forEach((button) => {
     button.setAttribute('aria-pressed', String(Number(button.dataset.size) === width));
   });
   fitViewport();
 }
+
+rotatePreview.onclick = () => {
+  landscape = !landscape;
+  rotatePreview.setAttribute('aria-pressed', String(landscape));
+  fitViewport();
+};
 
 widthPicker.onchange = () => setViewport(Number(widthPicker.value));
 document.querySelectorAll('[data-size]').forEach((button) => {

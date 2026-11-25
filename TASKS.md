@@ -74,7 +74,7 @@
 - [ ] 72 — Mobile Performance — Не начато
 - [ ] 73 — Device Preview — Частично — три режима предпросмотра
 - [ ] 74 — Safe Area — Частично — отступ в подвале
-- [ ] 75 — Orientation Support — Не начато
+- [ ] 75 — Orientation Support — Частично: проверка поворота в браузере
 - [ ] 76 — Game Discovery — Не начато
 - [ ] 77 — Game Trend Monitor — Не начато
 - [ ] 78 — GEO Comparison — Частично — мультифильтр GEO для данных CSV
