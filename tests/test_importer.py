@@ -173,3 +173,14 @@ class GalleryImportTests(unittest.TestCase):
         self.assertIn(f'href="#{destination}">Jump</a>', html)
         self.assertIn(f'id="{destination}">Target section</h2>', html)
         self.assertNotIn('>Missing</a>', html)
+
+    def test_sections_and_articles_link_to_their_first_heading(self):
+        markup = ('<nav><a href="#article">Article</a><a href="#intro">Intro</a>'
+                  '<a href="#later">Later</a></nav><h1>Page</h1>'
+                  '<article id="article"><section id="intro"><h2>First</h2></section>'
+                  '<section id="later"><h3>Second</h3></section></article>')
+        page = clean(from_html(markup, ''))
+        nav = next(item for item in page['blocks'] if item['kind'] == 'navigation')
+        sections = {item['title']: item['id'] for item in page['blocks'] if item['kind'] == 'text'}
+        # The article and its first section point to the same heading, so the first link wins.
+        self.assertEqual(nav['body'], f'Article|#block-{sections["First"]}\nLater|#block-{sections["Second"]}')

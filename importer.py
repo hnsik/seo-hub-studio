@@ -18,6 +18,7 @@ MAX_BYTES = 1_500_000
 HTML_TYPES = {'text/html', 'application/xhtml+xml'}
 IMAGE_TYPES = {'image/webp', 'image/png', 'image/jpeg'}
 SKIP = {'script', 'style', 'template', 'noscript', 'svg', 'iframe', 'head'}
+HEADING_CONTAINERS = {'section', 'article'}
 HEADINGS = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
 BLOCKS = {*HEADINGS, 'p', 'li', 'blockquote', 'summary', 'figcaption'}
 
@@ -108,6 +109,8 @@ class Document(HTMLParser):
         self.current = None
         self.current_id = ''
         self.heading_ids = {}
+        self.heading_containers = []
+        self.pending_container_ids = []
         self.navigation_depth = 0
         self.content = []
         self.rows = []
@@ -242,6 +245,10 @@ class Document(HTMLParser):
             elif tag in {'p', 'br', 'li', 'div'}:
                 self.answer.append(' ')
         if not self.hidden:
+            if tag in HEADING_CONTAINERS and not self.details_depth:
+                self.heading_containers.append(tag)
+                if attrs.get('id'):
+                    self.pending_container_ids.append((len(self.heading_containers), attrs['id']))
             if tag == 'hr' and not self.details_depth:
                 self.finish()
                 self.rows.append(('hr', ''))
@@ -291,6 +298,14 @@ class Document(HTMLParser):
                     self.in_summary = False
         if self.current == tag or tag == 'li' and self.current in {'ol', 'ul'}:
             self.finish()
+        if not self.hidden and not self.details_depth and tag in HEADING_CONTAINERS:
+            for index in range(len(self.heading_containers) - 1, -1, -1):
+                if self.heading_containers[index] == tag:
+                    self.finish()
+                    del self.heading_containers[index:]
+                    while self.pending_container_ids and self.pending_container_ids[-1][0] > index:
+                        self.pending_container_ids.pop()
+                    break
         if not self.hidden and self.lists and self.lists[-1] == tag:
             self.lists.pop()
 
@@ -311,8 +326,13 @@ class Document(HTMLParser):
     def finish(self):
         value = re.sub(r'\s+', ' ', ''.join(self.content)).strip()
         if self.current and value:
-            if self.current_id:
-                self.heading_ids[len(self.rows)] = self.current_id
+            if self.current in HEADINGS:
+                identifiers = [identifier for _, identifier in self.pending_container_ids]
+                self.pending_container_ids.clear()
+                if self.current_id:
+                    identifiers.append(self.current_id)
+                if identifiers:
+                    self.heading_ids[len(self.rows)] = identifiers
             self.rows.append((self.current, value[:6000]))
         self.current = None
         self.current_id = ''
@@ -333,10 +353,10 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
     title = doc.title.strip()[:240] or headline
     hero = block('hero', headline, doc.description)
     blocks = [block('header', headline), hero]
-    heading, heading_id, paragraphs, items = '', '', [], []
+    heading, heading_ids, paragraphs, items = '', (), [], []
     anchors = {}
-    if first_h1 in doc.heading_ids:
-        anchors[doc.heading_ids[first_h1]] = '#top'
+    for identifier in doc.heading_ids.get(first_h1, ()):
+        anchors[identifier] = '#top'
     list_type = ''
 
     def block_text(value):
@@ -345,13 +365,13 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
         return value[:12000]
 
     def flush_text():
-        nonlocal heading, heading_id
+        nonlocal heading, heading_ids
         if heading or paragraphs:
             text = block('text', heading, block_text('\n\n'.join(paragraphs)))
             blocks.append(text)
-            if heading_id:
-                anchors.setdefault(heading_id, '#block-' + text['id'])
-        heading = heading_id = ''
+            for identifier in heading_ids:
+                anchors.setdefault(identifier, '#block-' + text['id'])
+        heading, heading_ids = '', ()
         paragraphs.clear()
 
     def flush_list():
@@ -377,7 +397,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
         if tag in HEADINGS:
             flush_text()
             heading = value[:240]
-            heading_id = doc.heading_ids.get(index, '')
+            heading_ids = doc.heading_ids.get(index, ())
         elif tag == 'hr':
             flush_text()
             blocks.append(block('divider'))
