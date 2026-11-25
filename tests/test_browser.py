@@ -183,13 +183,14 @@ class BrowserTests(unittest.TestCase):
             page.get_by_role('button', name='Импорт HTML').click()
             page.get_by_label('Локальный HTML-файл').set_input_files({
                 'name': 'local.html', 'mimeType': 'text/html',
-                'buffer': (b'<meta property="og:title" content="Social title"><h1>Local import</h1><nav><a href="#target">Jump to section</a></nav>'
+                'buffer': (b'<meta name="robots" content="noindex"><meta property="og:title" content="Social title"><h1>Local import</h1><nav><a href="#target">Jump to section</a></nav>'
                            b'<section id="target"><p>Offline content.</p></section>'
                            b'<a class="btn" href="#target">Read more</a>'),
             })
             page.get_by_role('button', name='Импортировать файл').click()
             result = page.get_by_role('dialog', name='Результат импорта')
             expect(result).to_contain_text('Блоков: 5 · Ссылок: 2 · Изображений: 0')
+            expect(result).to_contain_text('Источник содержит запрет индексации')
             result.get_by_role('button', name='Закрыть').click()
             expect(page.locator('#name')).to_have_text('Local import')
             expect(page.frame_locator('#preview').get_by_text('Offline content.')).to_be_visible()

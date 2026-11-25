@@ -1,7 +1,6 @@
 """Bounded HTTPS/HTML and indexability checks for an explicitly supplied URL."""
 from datetime import UTC, datetime
 import json
-import re
 from ssl import SSLCertVerificationError, cert_time_to_seconds
 from urllib.parse import urlsplit
 from urllib.robotparser import RobotFileParser
@@ -9,7 +8,7 @@ from uuid import uuid4
 from xml.etree import ElementTree
 
 from competitors import summarize
-from importer import HTML_TYPES, fetch_resource
+from importer import HTML_TYPES, detect_noindex, fetch_resource
 from render import external
 
 XML_TYPES = {'application/xml', 'text/xml', 'application/octet-stream', 'text/plain'}
@@ -20,9 +19,6 @@ def create_tables(db):
         id TEXT PRIMARY KEY, project_id TEXT NOT NULL, created TEXT NOT NULL, body TEXT NOT NULL
     )''')
     db.execute('CREATE INDEX IF NOT EXISTS health_by_project ON health_reports(project_id,created DESC)')
-
-def detect_noindex(value):
-    return bool(re.search(r'(?:^|[\s,:])noindex(?:$|[\s,;])', value, re.IGNORECASE))
 
 def decode(payload, encoding):
     try:

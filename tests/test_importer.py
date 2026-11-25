@@ -271,3 +271,38 @@ class GalleryImportTests(unittest.TestCase):
             html, _ = render(result, assets)
             self.assertIn('property="og:image" content="https://new.example/assets/' + result['social_image'], html)
             self.assertNotIn('https://example.org/card.webp', html)
+
+    def test_seo_fallbacks_and_noindex_from_html(self):
+        markup = ('<meta property="og:title" content="Social title">'
+                  '<meta name="twitter:description" content="Fallback description">'
+                  '<meta name="description" content="  "><meta name="googlebot" content="none">'
+                  '<h1>Visible title</h1>')
+        report = {}
+        result = clean(from_html(markup, '', report=report))
+        self.assertEqual(result['title'], 'Social title')
+        self.assertEqual(result['description'], 'Fallback description')
+        self.assertEqual(result['blocks'][1]['title'], 'Visible title')
+        self.assertTrue(any('запрет индексации' in warning for warning in report['warnings']))
+        self.assertEqual(result['base'], '')
+
+    def test_url_import_reports_x_robots_and_prefers_secure_card_image(self):
+        html = ('<meta property="og:image" content="http://example.org/card.webp">'
+                '<meta property="og:image:secure_url" content="https://example.org/card.webp">'
+                '<h1>Page</h1>')
+        sample = (Path(__file__).resolve().parents[1] / 'web/assets/avia.webp').read_bytes()
+        calls = []
+
+        def fetch(address, types, limit, *, observation=None, **kwargs):
+            calls.append(address)
+            if observation is not None:
+                observation['robots'] = 'googlebot: noindex, nofollow'
+                return html.encode(), address, 'utf-8'
+            return sample, address, 'utf-8'
+
+        report = {}
+        with TemporaryDirectory() as directory, patch('importer.fetch_resource', side_effect=fetch):
+            result = clean(import_url('https://example.org/page', Path(directory), report=report))
+        self.assertEqual(calls, ['https://example.org/page', 'https://example.org/card.webp'])
+        self.assertTrue(result['social_image'])
+        self.assertEqual(report['links'], 0)
+        self.assertTrue(any('запрет индексации' in warning for warning in report['warnings']))

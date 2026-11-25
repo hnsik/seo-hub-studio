@@ -88,8 +88,12 @@ def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None):
             raise ValueError('Не удалось загрузить страницу. Проверьте адрес и подключение.') from exc
     raise ValueError('Слишком много перенаправлений.')
 
-def fetch_html(url):
-    payload, source, encoding = fetch_resource(url, HTML_TYPES, MAX_BYTES)
+def detect_noindex(value):
+    return bool(re.search(r'(?:^|[\s,:;])(?:noindex|none)(?:$|[\s,;])', value, re.IGNORECASE))
+
+
+def fetch_html(url, observation=None):
+    payload, source, encoding = fetch_resource(url, HTML_TYPES, MAX_BYTES, observation=observation)
     try:
         return payload.decode(encoding, errors='replace'), source
     except (LookupError, UnicodeError):
@@ -117,6 +121,7 @@ class Document(HTMLParser):
         self.content = []
         self.rows = []
         self.social = {'og': {}, 'twitter': {}}
+        self.source_noindex = False
         self.images = []
         self.links = []
         self.link_href = ''
@@ -213,11 +218,14 @@ class Document(HTMLParser):
             name, content = (attrs.get('name') or '').lower(), attrs.get('content') or ''
             property_name = (attrs.get('property') or '').lower()
             platform, _, field = (property_name or name).partition(':')
-            limits = {'title': 240, 'description': 700, 'image': 2000, 'image:alt': 240}
+            limits = {'title': 240, 'description': 700, 'image': 2000,
+                      'image:url': 2000, 'image:secure_url': 2000, 'image:alt': 240}
             if platform in self.social and field in limits and content.strip():
                 self.social[platform].setdefault(field, content.strip()[:limits[field]])
-            if name == 'description':
-                self.description = content[:700]
+            if name in {'robots', 'googlebot', 'bingbot', 'yandex'} and detect_noindex(content):
+                self.source_noindex = True
+            if name == 'description' and not self.description:
+                self.description = content.strip()[:700]
             elif name == 'theme-color' and HEX.fullmatch(content):
                 self.accent = content
         if tag == 'link' and 'canonical' in (attrs.get('rel') or '').lower().split() and attrs.get('href'):
@@ -362,7 +370,7 @@ class Document(HTMLParser):
         self.current_id = ''
         self.content.clear()
 
-def from_html(html, source, assets=None, include_gallery=False, report=None):
+def from_html(html, source, assets=None, include_gallery=False, report=None, *, source_robots=''):
     doc = Document()
     doc.feed(html)
     doc.close()
@@ -374,8 +382,15 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
     first_h1 = next((i for i, row in enumerate(doc.rows) if row[0] == 'h1'), None)
     headline = (doc.rows[first_h1][1] if first_h1 is not None else doc.title.strip())[:240]
     headline = headline or urlsplit(source).hostname or 'Импорт'
-    title = doc.title.strip()[:240] or headline
-    hero = block('hero', headline, doc.description)
+    cards = list(doc.social.values())
+    social = {}
+    for field in ('title', 'description'):
+        value = next((card[field] for card in cards if field in card), '')
+        if value:
+            social['social_' + field] = value
+    title = doc.title.strip()[:240] or social.get('social_title') or headline
+    description = doc.description or social.get('social_description', '')
+    hero = block('hero', headline, description)
     blocks = [block('header', headline), hero]
     heading, heading_ids, paragraphs, items = '', (), [], []
     anchors, fallback_anchors = {}, {}
@@ -490,13 +505,13 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
         blocks.append(block('links', 'Ссылки исходной страницы', '\n'.join(references)))
     if source:
         blocks.append(block('links', 'Источник', button='Открыть исходную страницу', url=source))
-    social = {}
-    cards = list(doc.social.values())
-    for field in ('title', 'description'):
-        value = next((card[field] for card in cards if field in card), '')
-        if value:
-            social['social_' + field] = value
-    candidates = [(card['image'], card.get('image:alt', ''), True) for card in cards if card.get('image')]
+    candidates = []
+    for card in cards:
+        secure = card.get('image:secure_url', '')
+        image_references = [secure] if secure.startswith('https://') else []
+        image_references.extend(card.get(key, '') for key in ('image', 'image:url'))
+        candidates.extend((reference, card.get('image:alt', ''), True)
+                          for reference in image_references if reference)
     candidates.extend((reference, alt, False) for reference, alt in doc.images)
     images = []
     if assets is not None:
@@ -514,6 +529,8 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
     elif candidates:
         doc.omitted.add('images_skipped')
     if report is not None:
+        if doc.source_noindex or detect_noindex(source_robots):
+            doc.omitted.add('noindex')
         messages = {
             'styles': 'Использованы стили редактора. Исходные CSS-стили перенесены только как поддерживаемые цвета.',
             'interactive': 'Скрипты, формы и интерактивные вставки требуют ручной настройки.',
@@ -522,12 +539,13 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
             'actions': 'Некоторые кнопки пропущены: для переноса нужны подпись и поддерживаемая ссылка.',
             'anchors': 'Некоторые ссылки на разделы пропущены: их цели отсутствуют среди импортированных блоков.',
             'canonical': 'Исходный canonical пропущен. Укажите публичный адрес нового проекта в SEO-настройках.',
+            'noindex': 'Источник содержит запрет индексации. Проверьте политику индексации перед публикацией нового проекта.',
             'images_skipped': 'Изображения пропущены. Их можно добавить в редакторе.',
             'images_failed': 'Некоторые изображения не удалось загрузить в поддерживаемом формате.',
         }
         report.update(blocks=len(blocks), images=len(images), links=len(navigation) + len(actions) + len(references),
                       warnings=[message for key, message in messages.items() if key in doc.omitted])
-    data = project(headline[:140], doc.description, doc.background, doc.accent, blocks)
+    data = project(headline[:140], description, doc.background, doc.accent, blocks)
     return dict(data, title=title, lang=doc.lang, motion=False, **social)
 
 def collect_images(candidates, source, assets, include_gallery):
@@ -579,5 +597,6 @@ def import_file(raw, report=None):
 def import_url(url, assets=None, include_gallery=False, report=None):
     if not isinstance(url, str) or len(url) > 2000:
         raise ValueError('Введите корректный адрес страницы.')
-    html, source = fetch_html(url.strip())
-    return from_html(html, source, assets, include_gallery, report)
+    observation = {}
+    html, source = fetch_html(url.strip(), observation=observation)
+    return from_html(html, source, assets, include_gallery, report, source_robots=observation.get('robots', ''))
