@@ -149,3 +149,27 @@ class GalleryImportTests(unittest.TestCase):
         self.assertTrue(any('Скрипты' in warning for warning in report['warnings']))
         self.assertTrue(any('таблицы' in warning for warning in report['warnings']))
         self.assertNotIn('/widget', str(report))
+
+    def test_navigation_keeps_links_to_imported_headings(self):
+        from render import render
+
+        markup = (
+            '<nav><ul><li><a href="#home">Home</a></li>'
+            '<li><a href="#%D1%86%D0%B5%D0%BB%D1%8C">Jump</a></li>'
+            '<li><a href="#missing">Missing</a></li></ul></nav>'
+            '<h1 id="home">Site</h1><h2 id="цель">Target section</h2>'
+            '<p><a href="/test#цель">Duplicate</a><a href="/other#missing">External</a></p>'
+        )
+        report = {}
+        page = clean(from_html(markup, 'https://example.org/test', report=report))
+        navigation, section = (next(item for item in page['blocks'] if item['kind'] == kind)
+                               for kind in ('navigation', 'text'))
+        destination = 'block-' + section['id']
+        self.assertEqual(navigation['body'], f'Home|#top\nJump|#{destination}')
+        self.assertEqual(section['title'], 'Target section')
+        self.assertEqual(report['links'], 3)
+        self.assertTrue(any('ссылки на разделы' in warning for warning in report['warnings']))
+        html, _ = render(page, Path('web/assets'))
+        self.assertIn(f'href="#{destination}">Jump</a>', html)
+        self.assertIn(f'id="{destination}">Target section</h2>', html)
+        self.assertNotIn('>Missing</a>', html)

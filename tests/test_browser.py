@@ -183,14 +183,23 @@ class BrowserTests(unittest.TestCase):
             page.get_by_role('button', name='Импорт HTML').click()
             page.get_by_label('Локальный HTML-файл').set_input_files({
                 'name': 'local.html', 'mimeType': 'text/html',
-                'buffer': b'<h1>Local import</h1><p>Offline content.</p>',
+                'buffer': (b'<h1>Local import</h1><nav><a href="#target">Jump to section</a></nav>'
+                           b'<h2 id="target">Target section</h2><p>Offline content.</p>'),
             })
             page.get_by_role('button', name='Импортировать файл').click()
             result = page.get_by_role('dialog', name='Результат импорта')
-            expect(result).to_contain_text('Блоков: 3 · Ссылок: 0 · Изображений: 0')
+            expect(result).to_contain_text('Блоков: 4 · Ссылок: 1 · Изображений: 0')
             result.get_by_role('button', name='Закрыть').click()
             expect(page.locator('#name')).to_have_text('Local import')
             expect(page.frame_locator('#preview').get_by_text('Offline content.')).to_be_visible()
+            imported = page.frame_locator('#preview')
+            jump = imported.get_by_role('link', name='Jump to section')
+            target = imported.get_by_role('heading', name='Target section')
+            expect(jump).to_have_attribute('href', '#' + target.get_attribute('id'))
+            jump.click()
+            self.assertEqual(target.evaluate('(el) => el.ownerDocument.defaultView.location.hash'),
+                             '#' + target.get_attribute('id'))
+
             self.assertEqual(errors, [])
             browser.close()
 

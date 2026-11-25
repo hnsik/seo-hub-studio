@@ -7,7 +7,7 @@ import re
 import socket
 import ssl
 from time import monotonic
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urldefrag, urljoin, urlsplit
 
 from backup import media_type, write_asset
 from block_markup import table_body, table_rows
@@ -106,6 +106,9 @@ class Document(HTMLParser):
         self.in_body = False
         self.hidden = []
         self.current = None
+        self.current_id = ''
+        self.heading_ids = {}
+        self.navigation_depth = 0
         self.content = []
         self.rows = []
         self.social_image = ''
@@ -219,6 +222,8 @@ class Document(HTMLParser):
             address = attrs.get('src') or attrs.get('data-src') or ''
             if address:
                 self.images.append((address[:2000], (attrs.get('alt') or '')[:240]))
+        if not self.hidden and tag == 'nav':
+            self.navigation_depth += 1
         if not self.hidden and tag == 'a' and len(self.links) < 40:
             self.link_href = (attrs.get('href') or '')[:2000]
             self.link_text = []
@@ -242,9 +247,11 @@ class Document(HTMLParser):
                 self.rows.append(('hr', ''))
             if tag in {'ol', 'ul'}:
                 self.lists.append(tag)
-            if tag in BLOCKS and not self.details_depth:
+            if tag in BLOCKS and not self.details_depth and not (self.navigation_depth and tag == 'li'):
                 self.finish()
                 self.current = self.lists[-1] if tag == 'li' and self.lists else tag
+                if tag in HEADINGS:
+                    self.current_id = attrs.get('id') or ''
 
     def handle_endtag(self, tag):
         if tag == 'title':
@@ -254,9 +261,11 @@ class Document(HTMLParser):
         if not self.hidden and tag == 'a':
             caption = ' '.join(''.join(self.link_text).split())[:180]
             if caption and self.link_href and len(self.links) < 40:
-                self.links.append((caption, self.link_href))
+                self.links.append((caption, self.link_href, bool(self.navigation_depth)))
             self.link_href = ''
             self.link_text = []
+        if not self.hidden and tag == 'nav' and self.navigation_depth:
+            self.navigation_depth -= 1
         if not self.hidden and self.table_depth:
             if self.table_depth == 1 and tag in {'th', 'td'}:
                 self.finish_cell()
@@ -302,8 +311,11 @@ class Document(HTMLParser):
     def finish(self):
         value = re.sub(r'\s+', ' ', ''.join(self.content)).strip()
         if self.current and value:
+            if self.current_id:
+                self.heading_ids[len(self.rows)] = self.current_id
             self.rows.append((self.current, value[:6000]))
         self.current = None
+        self.current_id = ''
         self.content.clear()
 
 def from_html(html, source, assets=None, include_gallery=False, report=None):
@@ -319,8 +331,12 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
     headline = (doc.rows[first_h1][1] if first_h1 is not None else doc.title.strip())[:240]
     headline = headline or urlsplit(source).hostname or 'Импорт'
     title = doc.title.strip()[:240] or headline
-    blocks = [block('header', headline), block('hero', headline, doc.description)]
-    heading, paragraphs, items = '', [], []
+    hero = block('hero', headline, doc.description)
+    blocks = [block('header', headline), hero]
+    heading, heading_id, paragraphs, items = '', '', [], []
+    anchors = {}
+    if first_h1 in doc.heading_ids:
+        anchors[doc.heading_ids[first_h1]] = '#top'
     list_type = ''
 
     def block_text(value):
@@ -329,10 +345,13 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
         return value[:12000]
 
     def flush_text():
-        nonlocal heading
+        nonlocal heading, heading_id
         if heading or paragraphs:
-            blocks.append(block('text', heading, block_text('\n\n'.join(paragraphs))))
-        heading = ''
+            text = block('text', heading, block_text('\n\n'.join(paragraphs)))
+            blocks.append(text)
+            if heading_id:
+                anchors.setdefault(heading_id, '#block-' + text['id'])
+        heading = heading_id = ''
         paragraphs.clear()
 
     def flush_list():
@@ -358,6 +377,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
         if tag in HEADINGS:
             flush_text()
             heading = value[:240]
+            heading_id = doc.heading_ids.get(index, '')
         elif tag == 'hr':
             flush_text()
             blocks.append(block('divider'))
@@ -368,24 +388,37 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
             paragraphs.append(value)
     flush_list()
     flush_text()
-    navigation = []
+    navigation, references = [], []
+    source_page = urldefrag(source).url
     destinations = set()
-    for caption, reference in doc.links:
+    for caption, reference, in_navigation in sorted(doc.links, key=lambda item: not item[2]):
+        reference = reference.strip()
         try:
-            url = urljoin(source, reference.strip())
+            url = urljoin(source, reference)
+            target, fragment = urldefrag(url)
         except ValueError:
             continue
+        if fragment and (reference.startswith('#') or target == source_page):
+            url = anchors.get(unquote(fragment), '')
+            if not url:
+                doc.omitted.add('anchors')
+                continue
+        elif not external(url):
+            continue
         caption = caption.replace('|', ' ').strip()
-        if (not caption or reference.strip().startswith('#') or not external(url) or
-                len(url) > 1800 or '|' in url or url in destinations):
+        if not caption or len(url) > 1800 or '|' in url or url in destinations:
             continue
         line = caption + '|' + url
-        if sum(len(entry) + 1 for entry in navigation) + len(line) > 12000:
-            break
+        rows = navigation if in_navigation else references
+        if sum(len(entry) + 1 for entry in rows) + len(line) > 12000:
+            doc.omitted.add('limits')
+            continue
         destinations.add(url)
-        navigation.append(line)
+        rows.append(line)
     if navigation:
-        blocks.append(block('links', 'Ссылки исходной страницы', '\n'.join(navigation)))
+        blocks.insert(1, block('navigation', 'Навигация исходной страницы', '\n'.join(navigation)))
+    if references:
+        blocks.append(block('links', 'Ссылки исходной страницы', '\n'.join(references)))
     if source:
         blocks.append(block('links', 'Источник', button='Открыть исходную страницу', url=source))
     candidates = ([(doc.social_image, doc.social_alt)] if doc.social_image else []) + doc.images
@@ -396,7 +429,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
             doc.omitted.add('images_failed')
         if images:
             name, alt = images[0]
-            blocks[1].update(image=name, alt=alt)
+            hero.update(image=name, alt=alt)
         if len(images) > 1:
             rows = [f'{name}|{alt}' for name, alt in images[1:]]
             blocks.append(block('gallery', 'Изображения исходной страницы', '\n'.join(rows)))
@@ -408,10 +441,11 @@ def from_html(html, source, assets=None, include_gallery=False, report=None):
             'interactive': 'Скрипты, формы и интерактивные вставки требуют ручной настройки.',
             'tables': 'Сложные таблицы перенесены в виде текста.',
             'limits': 'Часть контента пропущена из-за ограничения размера или числа блоков.',
+            'anchors': 'Некоторые ссылки на разделы пропущены: их цели отсутствуют среди импортированных заголовков.',
             'images_skipped': 'Изображения пропущены. Их можно добавить в редакторе.',
             'images_failed': 'Некоторые изображения не удалось загрузить в поддерживаемом формате.',
         }
-        report.update(blocks=len(blocks), images=len(images), links=len(navigation),
+        report.update(blocks=len(blocks), images=len(images), links=len(navigation) + len(references),
                       warnings=[message for key, message in messages.items() if key in doc.omitted])
     data = project(headline[:140], doc.description, doc.background, doc.accent, blocks)
     return dict(data, title=title, lang=doc.lang, motion=False)
