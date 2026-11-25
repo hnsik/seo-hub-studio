@@ -148,10 +148,12 @@ class BrowserTests(unittest.TestCase):
             page.get_by_label('Тип блока').select_option('gallery')
             page.locator('#add').click()
             page.get_by_label('Загрузить медиа').set_input_files(Path(__file__).resolve().parents[1] / 'web/assets/crash.webp')
+            page.frame_locator('#preview').locator('.gallery').scroll_into_view_if_needed()
             expect(page.frame_locator('#preview').locator('.gallery img')).to_be_visible()
             page.reload(wait_until='networkidle')
             page.get_by_role('button', name='Aviamasters — копия — восстановлен', exact=True).click()
             page.get_by_label('Страница', exact=True).select_option('pt')
+            page.frame_locator('#preview').locator('.gallery').scroll_into_view_if_needed()
             expect(page.frame_locator('#preview').locator('.gallery img')).to_be_visible()
             page.get_by_label('Тип блока').select_option('mobile_cta')
             page.locator('#add').click()
@@ -205,6 +207,13 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_role('link', name='First action')).to_be_focused()
             expect(page.locator('body > :first-child')).to_have_class('hero')
             expect(page.locator('body > :last-child')).to_have_text('Footer')
+
+            editor = browser.new_page(viewport={'width': 1366, 'height': 900})
+            editor.goto(origin, wait_until='networkidle')
+            editor.get_by_role('button', name='Order test', exact=True).click()
+            editor.get_by_role('button', name='Смартфон', exact=True).click()
+            expect(editor.frame_locator('#preview').locator('body > section h2')).to_have_text(
+                ['Second section', 'First section'])
             browser.close()
 
 
@@ -235,6 +244,17 @@ class BrowserTests(unittest.TestCase):
             page.set_viewport_size({'width': 430, 'height': 650})
             expect(button).to_be_hidden()
             expect(page.locator('body')).to_have_css('padding-bottom', '0px')
+
+            editor = browser.new_page(viewport={'width': 1366, 'height': 900})
+            editor.goto(f'http://127.0.0.1:{server.server_port}/', wait_until='networkidle')
+            editor.get_by_role('button', name='Scroll test', exact=True).click()
+            editor.get_by_role('button', name='Смартфон', exact=True).click()
+            preview = editor.frame_locator('#preview')
+            bar = preview.locator('.mobile_cta')
+            expect(bar).to_have_attribute('data-show-after', '180')
+            expect(bar).to_be_hidden()
+            preview.locator('body').evaluate('(el) => el.ownerDocument.defaultView.scrollTo(0, 250)')
+            expect(bar).to_be_visible()
             browser.close()
 
 
