@@ -13,7 +13,7 @@ from responsive import DEVICES, QUERIES, styles, visible
 WEB = Path(__file__).resolve().parent / 'web'
 HEX = re.compile(r'#[0-9a-fA-F]{6}\Z')
 SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*\Z')
-LANG = re.compile(r'[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})?\Z')
+LANG = re.compile(r'[a-z]{2,3}(?:-[A-Za-z]{4}-(?:[A-Za-z]{2}|[0-9]{3})|-[A-Za-z0-9]{2,8})?\Z')
 ASSET = re.compile(r'(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg|mp4)\Z')
 
 def external(value):
@@ -364,7 +364,10 @@ def render(project, directory, preview=False, slug=''):
     if responsive_order or sticky_scroll:
         script_path = '/site-order.js' if preview else 'site-order.js'
         behavior_script = f'<script defer src="{script_path}"></script>'
-    rtl = page['lang'].lower().split('-')[0] in {'ar', 'fa', 'he', 'ur', 'ps', 'dv', 'yi', 'sd', 'ug'}
+    language, *subtags = page['lang'].lower().split('-')
+    script = next((part for part in subtags if len(part) == 4 and part.isalpha()), '')
+    rtl = (script in {'arab', 'hebr', 'thaa', 'nkoo', 'adlm', 'syrc'} if script else
+           language in {'ar', 'fa', 'he', 'ur', 'ps', 'dv', 'yi', 'sd', 'ug'})
     direction = ' dir="rtl"' if rtl else ''
     motion = ' motion' if project['motion'] else ''
     html = f"""<!doctype html>

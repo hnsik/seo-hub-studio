@@ -183,7 +183,8 @@ class BrowserTests(unittest.TestCase):
             page.get_by_role('button', name='Импорт HTML').click()
             page.get_by_label('Локальный HTML-файл').set_input_files({
                 'name': 'local.html', 'mimeType': 'text/html',
-                'buffer': (b'<meta name="robots" content="noindex"><meta property="og:title" content="Social title"><h1>Local import</h1><nav><a href="#target">Jump to section</a></nav>'
+                'buffer': (b'<meta name="robots" content="noindex"><meta property="og:title" content="Social title">'
+                           b'<meta property="og:locale" content="ar_EG"><h1>Local import</h1><nav><a href="#target">Jump to section</a></nav>'
                            b'<section id="target"><p>Offline content.</p></section>'
                            b'<a class="btn" href="#target">Read more</a>'),
             })
@@ -195,6 +196,8 @@ class BrowserTests(unittest.TestCase):
             expect(page.locator('#name')).to_have_text('Local import')
             expect(page.frame_locator('#preview').get_by_text('Offline content.')).to_be_visible()
             imported = page.frame_locator('#preview')
+            expect(imported.locator('html')).to_have_attribute('lang', 'ar-EG')
+            expect(imported.locator('html')).to_have_attribute('dir', 'rtl')
             jump = imported.get_by_role('link', name='Jump to section')
             target = imported.get_by_text('Offline content.', exact=True)
             expect(imported.locator('.button .cta')).to_have_text('Read more')

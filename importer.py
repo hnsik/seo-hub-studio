@@ -60,7 +60,9 @@ def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None):
                 response = connection.getresponse()
                 if observation is not None:
                     observation.update(url=url, status=response.status, headers_ms=round((time_limit - deadline + monotonic()) * 1000),
-                                       expires=certificate.get('notAfter'), robots=', '.join(response.headers.get_all('X-Robots-Tag') or [])[:500])
+                                       expires=certificate.get('notAfter'),
+                                       robots=', '.join(response.headers.get_all('X-Robots-Tag') or [])[:500],
+                                       language=', '.join(response.headers.get_all('Content-Language') or [])[:200])
                 if response.status in {301, 302, 303, 307, 308}:
                     location = response.getheader('Location')
                     if not location:
@@ -100,10 +102,24 @@ def fetch_html(url, observation=None):
     except (LookupError, UnicodeError):
         return payload.decode('utf-8', errors='replace'), source
 
+def source_language(value):
+    languages = set()
+    for entry in value.split(','):
+        language, *subtags = entry.strip().replace('_', '-').lower().split('-')
+        normalized = '-'.join([language, *(part.title() if len(part) == 4 and part.isalpha()
+                                            else part.upper() if len(part) == 2 else part for part in subtags)])
+        if not LANG.fullmatch(normalized):
+            return ''
+        languages.add(normalized)
+    return next(iter(languages)) if len(languages) == 1 else ''
+
+
 class Document(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.lang = 'ru'
+        self.lang = ''
+        self.meta_language = ''
+        self.locale = ''
         self.title = ''
         self.description = ''
         self.accent = '#8b5cf6'
@@ -200,8 +216,8 @@ class Document(HTMLParser):
             self.omitted.add('interactive')
         if tag == 'style' or attrs.get('style') or (tag == 'link' and 'stylesheet' in (attrs.get('rel') or '').lower().split()):
             self.omitted.add('styles')
-        if tag == 'html' and LANG.fullmatch(attrs.get('lang') or ''):
-            self.lang = attrs['lang']
+        if tag == 'html' and not self.lang:
+            self.lang = source_language(attrs.get('lang') or '') or source_language(attrs.get('xml:lang') or '')
         if tag == 'body' and (not self.hidden or self.hidden == ['head']):
             self.in_body = True
             self.hidden.clear()
@@ -219,6 +235,10 @@ class Document(HTMLParser):
         if tag == 'meta':
             name, content = (attrs.get('name') or '').lower(), attrs.get('content') or ''
             property_name = (attrs.get('property') or '').lower()
+            if not self.meta_language and (attrs.get('http-equiv') or '').lower() == 'content-language':
+                self.meta_language = source_language(content)
+            if not self.locale and (property_name or name) == 'og:locale':
+                self.locale = source_language(content)
             platform, _, field = (property_name or name).partition(':')
             limits = {'title': 240, 'description': 700, 'image': 2000,
                       'image:url': 2000, 'image:secure_url': 2000, 'image:alt': 240}
@@ -377,7 +397,7 @@ class Document(HTMLParser):
         self.current_id = ''
         self.content.clear()
 
-def from_html(html, source, assets=None, include_gallery=False, report=None, *, source_robots='', favicon_assets=None):
+def from_html(html, source, assets=None, include_gallery=False, report=None, *, source_robots='', header_language='', favicon_assets=None):
     doc = Document()
     doc.feed(html)
     doc.close()
@@ -542,7 +562,10 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             doc.omitted.add('favicon_failed')
     elif doc.icons:
         doc.omitted.add('favicon_skipped')
+    language = doc.lang or doc.meta_language or source_language(header_language) or doc.locale
     if report is not None:
+        if not language:
+            doc.omitted.add('language')
         if doc.source_noindex or detect_noindex(source_robots):
             doc.omitted.add('noindex')
         messages = {
@@ -553,6 +576,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             'actions': 'Некоторые кнопки пропущены: для переноса нужны подпись и поддерживаемая ссылка.',
             'anchors': 'Некоторые ссылки на разделы пропущены: их цели отсутствуют среди импортированных блоков.',
             'canonical': 'Исходный canonical пропущен. Укажите публичный адрес нового проекта в SEO-настройках.',
+            'language': 'Язык источника не определён. В SEO-настройках пока установлен русский.',
             'noindex': 'Источник содержит запрет индексации. Проверьте политику индексации перед публикацией нового проекта.',
             'favicon_failed': 'Значок сайта не удалось перенести. Импорт поддерживает PNG до 256 КиБ и 512 × 512 px.',
             'favicon_skipped': 'Значок сайта пропущен. Его можно добавить в SEO-настройках.',
@@ -565,7 +589,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
     data = project(headline[:140], description, doc.background, doc.accent, blocks)
     if favicon:
         data['favicon'] = favicon
-    return dict(data, title=title, lang=doc.lang, motion=False, **social)
+    return dict(data, title=title, lang=language or 'ru', motion=False, **social)
 
 def collect_images(candidates, source, assets, include_gallery):
     limit = 4 if include_gallery else 1
@@ -652,4 +676,5 @@ def import_url(url, assets=None, include_gallery=False, report=None, *, favicon_
     observation = {}
     html, source = fetch_html(url.strip(), observation=observation)
     return from_html(html, source, assets, include_gallery, report,
-                     source_robots=observation.get('robots', ''), favicon_assets=favicon_assets)
+                     source_robots=observation.get('robots', ''), header_language=observation.get('language', ''),
+                     favicon_assets=favicon_assets)

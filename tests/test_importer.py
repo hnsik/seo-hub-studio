@@ -138,7 +138,7 @@ class GalleryImportTests(unittest.TestCase):
 
 
     def test_report_groups_unsupported_html_and_complex_tables(self):
-        markup = ('<link rel="stylesheet" href="/theme.css"><h1>Page</h1>'
+        markup = ('<html lang="en"><link rel="stylesheet" href="/theme.css"><h1>Page</h1>'
                   '<script>hidden()</script><iframe src="/widget"></iframe>'
                   '<table><tr><td colspan="2">Merged cell</td></tr></table>')
         report = {}
@@ -306,3 +306,34 @@ class GalleryImportTests(unittest.TestCase):
         self.assertTrue(result['social_image'])
         self.assertEqual(report['links'], 0)
         self.assertTrue(any('запрет индексации' in warning for warning in report['warnings']))
+
+    def test_language_priority_normalization_and_report(self):
+        from render import render
+
+        meta = '<meta http-equiv="content-language" content="pt_BR"><meta property="og:locale" content="en_US">'
+        page = clean(from_html('<html lang="AZ_arab_IR">' + meta + '<h1>Page</h1>', '',
+                               header_language='de-DE'))
+        self.assertEqual(page['lang'], 'az-Arab-IR')
+        html, _ = render(page, Path('web/assets'))
+        self.assertIn('<html lang="az-Arab-IR" dir="rtl">', html)
+        with_xml = clean(from_html('<html lang="invalid" xml:lang="FR-ca">' + meta + '<h1>Page</h1>', ''))
+        self.assertEqual(with_xml['lang'], 'fr-CA')
+        with_meta = clean(from_html(meta + '<h1>Page</h1>', '', header_language='de-DE'))
+        self.assertEqual(with_meta['lang'], 'pt-BR')
+        report = {}
+        without_language = clean(from_html('<h1>Page</h1>', '', report=report, header_language='en, de'))
+        self.assertEqual(without_language['lang'], 'ru')
+        self.assertTrue(any('Язык источника' in warning for warning in report['warnings']))
+
+    def test_http_language_precedes_locale_unless_ambiguous(self):
+        html = '<meta property="og:locale" content="en_GB"><h1>Page</h1>'
+
+        def fetch(address, *, observation):
+            observation['language'] = 'he-IL'
+            return html, address
+
+        with patch('importer.fetch_html', side_effect=fetch):
+            result = clean(import_url('https://example.org/'))
+        self.assertEqual(result['lang'], 'he-IL')
+        fallback = clean(from_html(html, '', header_language='he-IL, fr'))
+        self.assertEqual(fallback['lang'], 'en-GB')
