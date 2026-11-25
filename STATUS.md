@@ -67,7 +67,7 @@ node --check web/editor.js
 | 18 | Rank Tracker | Не начато |
 | 19 | Backlink Monitor | Не начато |
 | 20 | Content Refresh | Не начато |
-| 21 | Link Manager | Не начато |
+| 21 | Link Manager | Частично — список и редактирование ссылок всех страниц проекта |
 | 22 | Analytics Studio | Частично — отчёты Google и Яндекс, локальное сохранение и CSV |
 | 23 | Finance Studio | Частично — ручной журнал проекта, месячные итоги, ROI, EPC, импорт и экспорт CSV |
 | 24 | AI Agent | Не начато |
