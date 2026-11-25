@@ -13,6 +13,7 @@ import webbrowser
 from backup import LIMIT, MEDIA_LIMIT, make_backup, media_type, restore_backup, write_asset
 from importer import import_url
 from pages import change_page
+from block_catalog import editor_catalog
 from presets import TYPES, block, default_body, presets
 from render import WEB, asset_path, audit, export, mobile_audit, render
 from site_audit import check_site
@@ -171,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
             if path == '/api/library':
-                return self.json(dict(projects=store.list(), templates=[p['name'] for p in catalog], types=TYPES))
+                return self.json(dict(projects=store.list(), templates=[p['name'] for p in catalog], types=TYPES, variants=editor_catalog()))
             if path.startswith('/preview/'):
                 ident = path.removeprefix('/preview/')
                 html, _ = render(store.get(ident), directory, preview=True, slug=query.get('page', [''])[0])

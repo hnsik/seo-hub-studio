@@ -2,11 +2,16 @@
 from collections import defaultdict
 import re
 
+from block_catalog import LINK_LIST_TYPES, PAIR_TYPES, VARIANTS
 from keywords import tokens
-from render import pairs
+from render import ASSET, pairs
 from storage import Conflict, clean
 
-BODY_FIELDS = {'hero', 'text', 'features', 'facts', 'faq', 'steps', 'notice', 'image', 'video', 'footer'}
+BODY_FIELDS = {'hero', 'text', 'features', 'facts', 'faq', 'steps', 'notice', 'image', 'video', 'footer', 'rich_text', 'card', 'pros_cons', 'tabs'}
+
+def text_kind(kind):
+    return VARIANTS[kind].renderer if kind in VARIANTS else kind
+
 
 def pages(project):
     return [project, *project.get('pages', [])]
@@ -22,12 +27,18 @@ def review(project):
         for block in page['blocks']:
             kind = block['kind']
             body = block['body'].strip()
-            if kind in BODY_FIELDS and kind != 'footer':
+            if text_kind(kind) in BODY_FIELDS and kind != 'footer':
                 normalized = tokens(body)
                 words += len(normalized)
                 if len(normalized) >= 12:
                     repetitions[(language, ' '.join(normalized))].append((slug, label, block['title']))
-            if kind in {'faq', 'facts', 'features', 'links'}:
+            if kind in {'gallery', 'carousel'}:
+                invalid = [line for line in body.splitlines() if line.strip() and
+                           (not pairs(line) or not ASSET.fullmatch(pairs(line)[0][0].strip())
+                            or pairs(line)[0][0].strip().endswith('.mp4'))]
+                if invalid:
+                    warnings.append(dict(page=label, message=f'{block["title"] or kind}: неверных имён файлов — {len(invalid)}.'))
+            if kind in PAIR_TYPES:
                 missing = sum(1 for line in body.splitlines() if line.strip() and
                               (len(pairs(line)) != 1 or not all(part.strip() for part in pairs(line)[0])))
                 if missing:
@@ -91,9 +102,9 @@ def replace_text(project, options):
         for block in page['blocks']:
             for key, label in [('title', 'Заголовок блока'), ('alt', 'Описание изображения'), ('button', 'Текст кнопки')]:
                 change(block, key, label, page)
-            if block['kind'] == 'links':
+            if block['kind'] in LINK_LIST_TYPES:
                 change(block, 'body', 'Названия ссылок', page, link_captions)
-            elif block['kind'] in BODY_FIELDS:
+            elif text_kind(block['kind']) in BODY_FIELDS:
                 change(block, 'body', 'Текст блока', page)
     clean(project)
     return dict(total=total, changes=changes)

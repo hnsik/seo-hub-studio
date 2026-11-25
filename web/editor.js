@@ -107,7 +107,7 @@ function displayPagePicker() {
 function selectPage(slug) {
   state.slug = state.project.pages?.some((page) => page.slug === slug) ? slug : '';
   const page = activePage();
-  state.selected = page.blocks.find((block) => block.kind === 'hero')?.id ?? page.blocks[0]?.id;
+  state.selected = page.blocks.find((block) => (catalog.variants[block.kind]?.renderer ?? block.kind) === 'hero')?.id ?? page.blocks[0]?.id;
   displayPagePicker();
   updatePreview();
   displayBlocks();
@@ -396,7 +396,9 @@ function fields() {
   box.append(field(state.slug ? 'Название страницы' : 'Название проекта', page, 'name', { limit: 140 }));
   const block = page.blocks.find((row) => row.id === state.selected);
   if (!block) return;
-  const kind = block.kind;
+  const variant = catalog.variants[block.kind];
+  const kind = variant?.renderer ?? block.kind;
+  const media = variant?.media || ({hero: 'image', image: 'image', video: 'video', text: 'image'}[block.kind]);
   const index = page.blocks.indexOf(block);
   const controls = element('div', undefined, 'segments');
   for (const [text, delta] of [['↑', -1], ['↓', 1]]) {
@@ -422,26 +424,34 @@ function fields() {
     changed();
   };
   controls.append(remove);
-  if (!['divider', 'mobile_cta'].includes(kind)) box.append(field('Заголовок блока', block, 'title', { limit: 240 }));
-  if (!['divider', 'header', 'mobile_cta'].includes(kind)) {
+  if (!['divider', 'mobile_cta', 'spacer'].includes(kind)) box.append(field('Заголовок блока', block, 'title', { limit: 240 }));
+  if (!['divider', 'header', 'mobile_cta', 'spacer', 'contents', 'language_selector', 'button'].includes(kind)) {
     const hint = { facts: 'Одна строка — Параметр|Значение', faq: 'Одна строка — Вопрос|Ответ',
       features: 'Одна строка — Особенность|Описание', links: 'Одна строка — Название|URL',
       steps: 'Каждый шаг с новой строки', checklist: 'Каждый пункт с новой строки',
       glossary: 'Одна строка — Термин|Определение', timeline: 'Одна строка — Дата|Событие',
+      gallery: 'Одна строка — имя файла из медиатеки|альтернативный текст',
+      navigation: 'Одна строка — Название|URL', article_grid: 'Одна строка — Название статьи|URL',
+      tabs: 'Одна строка — Вкладка|Текст', pros_cons: 'Одна строка — Плюс или минус|Описание',
+      date: 'Формат даты — ГГГГ-ММ-ДД', rich_text: 'Разделяйте абзацы пустой строкой',
       comparison: 'Одна строка — Критерий|Вариант A|Вариант B', quote: 'Заголовок используется как подпись к цитате' }[kind];
     box.append(field('Текст', block, 'body', { multiline: true, limit: 12000 }));
     if (hint) box.append(element('small', hint));
   }
-  if (['hero', 'image', 'video', 'text'].includes(kind)) {
+  if (media) {
     const label = element('label', 'Загрузить медиа');
     const input = element('input');
     input.type = 'file';
-    input.accept = kind === 'video' ? 'video/mp4' : 'image/webp,image/jpeg,image/png';
+    input.accept = media === 'video' ? 'video/mp4' : 'image/webp,image/jpeg,image/png';
     input.onchange = action(async () => {
       if (!input.files.length) return;
       const result = await api('media', input.files[0], true);
       if (state.project !== project || !page.blocks.includes(block)) return;
-      block.image = result.name;
+      if (media === 'gallery') {
+        block.body = [block.body.trimEnd(), result.name + '|'].filter(Boolean).join('\n');
+      } else {
+        block.image = result.name;
+      }
       fields();
       changed();
     });
@@ -451,10 +461,10 @@ function fields() {
       const clear = element('button', 'Убрать медиа');
       clear.onclick = () => { block.image = ''; fields(); changed(); };
       box.append(clear);
-      if (kind !== 'video') box.append(field('Альтернативный текст', block, 'alt', { limit: 240 }));
+      if (media !== 'video') box.append(field('Альтернативный текст', block, 'alt', { limit: 240 }));
     }
   }
-  if (['header', 'hero', 'text', 'image', 'video', 'links', 'notice', 'footer', 'quote', 'contact', 'mobile_cta'].includes(kind)) {
+  if (['header', 'hero', 'text', 'image', 'video', 'links', 'notice', 'footer', 'quote', 'contact', 'mobile_cta', 'button', 'demo', 'card', 'rich_text'].includes(kind)) {
     box.append(field('Текст кнопки', block, 'button', { limit: 100 }),
       field('Ссылка кнопки', block, 'url', { placeholder: 'https://… или guide.html', limit: 2000 }));
   }

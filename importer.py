@@ -112,6 +112,10 @@ class Document(HTMLParser):
         self.link_href = ''
         self.link_text = []
         self.lists = []
+        self.details_depth = 0
+        self.in_summary = False
+        self.summary = []
+        self.answer = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -147,13 +151,24 @@ class Document(HTMLParser):
             address = attrs.get('src') or attrs.get('data-src') or ''
             if address:
                 self.images.append((address[:2000], (attrs.get('alt') or '')[:240]))
+        if not self.hidden and tag == 'details':
+            if not self.details_depth:
+                self.finish()
+                self.summary.clear()
+                self.answer.clear()
+            self.details_depth += 1
+        if not self.hidden and self.details_depth:
+            if self.details_depth == 1 and tag == 'summary':
+                self.in_summary = True
+            elif tag in {'p', 'br', 'li', 'div'}:
+                self.answer.append(' ')
         if not self.hidden:
             if tag in {'ol', 'ul'}:
                 self.lists.append(tag)
             if tag == 'a' and len(self.links) < 40:
                 self.link_href = (attrs.get('href') or '')[:2000]
                 self.link_text = []
-            if tag in BLOCKS:
+            if tag in BLOCKS and not self.details_depth:
                 self.finish()
                 self.current = self.lists[-1] if tag == 'li' and self.lists else tag
 
@@ -168,6 +183,19 @@ class Document(HTMLParser):
                 self.links.append((caption, self.link_href))
             self.link_href = ''
             self.link_text = []
+        if not self.hidden and self.details_depth:
+            if tag == 'summary' and self.details_depth == 1:
+                self.in_summary = False
+            elif tag == 'details':
+                self.details_depth -= 1
+                if not self.details_depth:
+                    label = ' '.join(''.join(self.summary).split()).replace('|', ' ')[:240]
+                    answer = ' '.join(''.join(self.answer).split())[:5700]
+                    if label and answer:
+                        self.rows.append(('accordion', label + '|' + answer))
+                    elif label or answer:
+                        self.rows.append(('p', label or answer))
+                    self.in_summary = False
         if self.current == tag or tag == 'li' and self.current in {'ol', 'ul'}:
             self.finish()
         if not self.hidden and self.lists and self.lists[-1] == tag:
@@ -176,8 +204,11 @@ class Document(HTMLParser):
     def handle_data(self, data):
         if self.in_title and len(self.title) < 240:
             self.title += data[:240]
-        if self.current and not self.hidden:
-            self.content.append(data)
+        if not self.hidden:
+            if self.details_depth:
+                (self.summary if self.in_summary else self.answer).append(data)
+            elif self.current:
+                self.content.append(data)
         if self.link_href and not self.hidden:
             self.link_text.append(data)
 
@@ -212,7 +243,8 @@ def from_html(html, source, assets=None):
 
     def flush_list():
         if items:
-            blocks.append(block('steps' if list_type == 'ol' else 'checklist', '', '\n'.join(items)[:12000]))
+            kind = {'ol': 'steps', 'ul': 'checklist', 'accordion': 'accordion'}[list_type]
+            blocks.append(block(kind, '', '\n'.join(items)[:12000]))
             items.clear()
 
     for index, (tag, value) in enumerate(doc.rows):
@@ -220,7 +252,7 @@ def from_html(html, source, assets=None):
             continue
         if len(blocks) >= 94:
             break
-        if tag in {'ol', 'ul'}:
+        if tag in {'ol', 'ul', 'accordion'}:
             flush_text()
             if list_type != tag:
                 flush_list()

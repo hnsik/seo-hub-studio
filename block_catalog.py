@@ -1,0 +1,60 @@
+"""Built-in block variants and their shared editing and rendering rules."""
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Variant:
+    label: str
+    renderer: str
+    media: str = ''
+
+
+VARIANTS = {
+    'sticky_header': Variant('Закреплённая шапка', 'header'),
+    'mobile_header': Variant('Мобильная шапка', 'header'),
+    'navigation': Variant('Навигация', 'navigation'),
+    'language_selector': Variant('Выбор языка', 'language_selector'),
+    'fullscreen_hero': Variant('Полноэкранный баннер', 'hero', 'image'),
+    'split_hero': Variant('Баннер в две колонки', 'hero', 'image'),
+    'image_banner': Variant('Баннер с изображением', 'hero', 'image'),
+    'video_banner': Variant('Видеобаннер', 'hero', 'video'),
+    'rich_text': Variant('Форматированный текст', 'rich_text'),
+    'gallery': Variant('Галерея изображений', 'gallery', 'gallery'),
+    'demo': Variant('Демонстрация по ссылке', 'demo'),
+    'button': Variant('Кнопка', 'button'),
+    'button_group': Variant('Группа кнопок', 'navigation'),
+    'feature_card': Variant('Карточка особенности', 'card'),
+    'feature_grid': Variant('Сетка особенностей', 'features'),
+    'icon_card': Variant('Карточка со значком', 'card', 'image'),
+    'info_card': Variant('Информационная карточка', 'card'),
+    'statistics': Variant('Статистика', 'facts'),
+    'pros_cons': Variant('Плюсы и минусы', 'pros_cons'),
+    'accordion': Variant('Аккордеон', 'faq'),
+    'tabs': Variant('Вкладки', 'tabs'),
+    'carousel': Variant('Карусель изображений', 'gallery', 'gallery'),
+    'breadcrumbs': Variant('Хлебные крошки', 'navigation'),
+    'contents': Variant('Оглавление', 'contents'),
+    'related_articles': Variant('Связанные статьи', 'links'),
+    'article_card': Variant('Карточка статьи', 'card', 'image'),
+    'article_grid': Variant('Сетка статей', 'article_grid'),
+    'author': Variant('Об авторе', 'card', 'image'),
+    'sources': Variant('Источники', 'links'),
+    'last_updated': Variant('Дата обновления', 'date'),
+    'warning': Variant('Предупреждение', 'notice'),
+    'age_restriction': Variant('Возрастное ограничение', 'notice'),
+    'responsible_gaming': Variant('Ответственная игра', 'notice'),
+    'affiliate_disclosure': Variant('Партнёрское раскрытие', 'notice'),
+    'legal_links': Variant('Правовые ссылки', 'links'),
+    'spacer': Variant('Отступ', 'spacer'),
+    'developer_info': Variant('Информация о разработчике', 'card'),
+}
+
+HERO_TYPES = {'hero', *(key for key, value in VARIANTS.items() if value.renderer == 'hero')}
+LINK_LIST_TYPES = {'links', *(key for key, value in VARIANTS.items()
+                              if value.renderer in {'links', 'navigation', 'article_grid'})}
+PAIR_TYPES = {'facts', 'faq', 'features', 'glossary', 'timeline', *LINK_LIST_TYPES,
+              *(key for key, value in VARIANTS.items() if value.renderer in {'facts', 'features', 'faq', 'pros_cons', 'tabs'})}
+
+
+def editor_catalog():
+    return {kind: {'renderer': spec.renderer, 'media': spec.media} for kind, spec in VARIANTS.items()}

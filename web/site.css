@@ -59,3 +59,40 @@ hr{border:0;border-top:1px solid #ffffff18}
   .mobile_cta .cta{min-height:44px;display:flex;align-items:center;justify-content:center;max-width:100%;
     overflow-wrap:anywhere;text-align:center}
 }
+
+.sticky_header{position:sticky;top:0;z-index:5}
+.mobile_header{display:none}
+@media(max-width:599px){.mobile_header{display:block}}
+.hero.fullscreen_hero .wrap{min-height:85svh;display:grid;align-content:center;justify-items:start}
+.hero.image_banner .wrap,.hero.video_banner .wrap{min-height:0}
+.hero.video_banner video{position:static;width:100%;height:auto;max-height:65svh}
+.hero.video_banner:after{content:none}
+@media(min-width:740px){
+  .hero.split_hero{display:grid;grid-template-columns:1fr 1fr;align-items:center}
+  .hero.split_hero:after{content:none}
+  .hero.split_hero img{position:static;grid-column:2;grid-row:1;z-index:auto}
+  .hero.split_hero .wrap{grid-column:1;grid-row:1}
+  .hero.split_hero p,.hero.video_banner p{max-width:none}
+}
+.navigation ul,.breadcrumbs ol{display:flex;flex-wrap:wrap;align-items:center;gap:12px;list-style:none;padding:0}
+.breadcrumbs li+li::before{content:"›";margin-inline-end:12px}
+.card article,.warning,.age_restriction,.responsible_gaming,.affiliate_disclosure{
+  padding:16px;border:1px solid #ffffff25;border-radius:12px;background:#ffffff08
+}
+.icon_card img,.author img{max-width:5rem;max-height:5rem;object-fit:contain}
+.pros_cons ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:16px;list-style:none;padding:0}
+.pros_cons li{border-inline-start:3px solid var(--accent);padding-inline-start:12px}
+.gallery .image-strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:12px}
+.gallery figure{margin:0}
+.gallery img{display:block;width:100%;border-radius:10px}
+.carousel .image-strip{display:grid;grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:min(85%,28rem);overflow:auto;scroll-snap-type:x mandatory}
+.carousel figure{scroll-snap-align:start}
+.tab-list{display:flex;flex-wrap:wrap;gap:8px}
+.tab-list>div{display:contents}
+.tab-list input{position:absolute;opacity:0;width:1px;height:1px}
+.tab-list label{cursor:pointer;display:inline-flex;align-items:center;min-height:44px;padding:8px 12px;border:1px solid #ffffff40;border-radius:8px}
+.tab-list input:checked+label{background:#ffffff24}
+.tab-list input:focus-visible+label{outline:2px solid var(--accent)}
+.tab-panel{display:none;flex:0 0 100%;order:1;padding:12px}
+.tab-list input:checked~.tab-panel{display:block}
+section.spacer{padding-block:24px}

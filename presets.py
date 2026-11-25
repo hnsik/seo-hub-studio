@@ -1,6 +1,8 @@
 from copy import deepcopy
 from uuid import uuid4
 
+from block_catalog import VARIANTS
+
 TYPES = {
     'header': 'Шапка', 'hero': 'Главный баннер', 'features': 'Карточки особенностей',
     'text': 'Текст', 'image': 'Изображение', 'video': 'Видео',
@@ -9,6 +11,7 @@ TYPES = {
     'footer': 'Подвал', 'divider': 'Разделитель',
     'quote': 'Цитата', 'glossary': 'Глоссарий', 'checklist': 'Чек-лист',
     'timeline': 'Хронология', 'comparison': 'Сравнение', 'contact': 'Контакты', 'mobile_cta': 'Закреплённая мобильная кнопка',
+    **{kind: spec.label for kind, spec in VARIANTS.items()},
 }
 
 def block(kind, title='', body='', image='', button='', url=''):

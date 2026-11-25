@@ -1,4 +1,5 @@
 """Inventory and revision-checked editing of authored links."""
+from block_catalog import HERO_TYPES, LINK_LIST_TYPES
 from render import external
 from storage import Conflict
 
@@ -7,7 +8,7 @@ def locations(project):
         for block in page['blocks']:
             if block['button'] and block['url']:
                 yield page, block, None, block['button'], block['url']
-            if block['kind'] == 'links':
+            if block['kind'] in LINK_LIST_TYPES:
                 for index, line in enumerate(block['body'].splitlines(keepends=True)):
                     caption, separator, url = line.rstrip('\r\n').partition('|')
                     if separator and url.strip():
@@ -37,8 +38,12 @@ def update(store, data):
         if (page.get('slug', '') != data.get('slug', '') or block['id'] != data.get('block')
                 or index != data.get('line')):
             continue
-        anchors = {'#top': 'hero', '#about': 'text'}
-        valid_anchor = url in anchors and any(item['kind'] == anchors[url] for item in page['blocks'])
+        anchors = {'#top': HERO_TYPES, '#about': {'text'}}
+        valid_anchor = any(
+            item['kind'] in anchors.get(url, ())
+            or (item['kind'] in {'text', 'rich_text'} and item['title'] and url == '#block-' + item['id'])
+            for item in page['blocks']
+        )
         if not (external(url) or url in pages or valid_anchor):
             raise ValueError('Выберите HTTP(S), существующую страницу или доступный якорь.')
         if old_url != data.get('previous'):

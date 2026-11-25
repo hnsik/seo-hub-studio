@@ -11,12 +11,17 @@ from storage import clean
 LIMIT = 45 * 1024 * 1024
 MEDIA_LIMIT = 15 * 1024 * 1024
 
+MAX_ARCHIVE_ENTRIES = 3133
+
 def make_backup(project, directory):
     result = BytesIO()
     total = 0
+    names = media_names(project)
+    if sum(len(name.split('.')[0]) == 64 for name in names) >= MAX_ARCHIVE_ENTRIES:
+        raise ValueError('Слишком много медиафайлов для резервной копии.')
     with ZipFile(result, 'w', ZIP_DEFLATED) as archive:
         archive.writestr('project.json', json.dumps({'format': 1, 'project': clean(project)}, ensure_ascii=False))
-        for name in sorted(media_names(project)):
+        for name in sorted(names):
             path = asset_path(name, directory)
             if not path:
                 raise ValueError(f'Файл проекта отсутствует: {name}.')
@@ -34,7 +39,7 @@ def restore_backup(raw, store):
         with ZipFile(BytesIO(raw)) as archive:
             entries = archive.infolist()
             names = [entry.filename for entry in entries]
-            if len(entries) > 3133 or len(names) != len(set(names)) or sum(e.file_size for e in entries) > LIMIT:
+            if len(entries) > MAX_ARCHIVE_ENTRIES or len(names) != len(set(names)) or sum(e.file_size for e in entries) > LIMIT:
                 raise ValueError('В архиве слишком много данных или повторяются имена файлов.')
             if 'project.json' not in names or archive.getinfo('project.json').file_size > 2 * 1024 * 1024:
                 raise ValueError('В архиве отсутствует корректный project.json.')

@@ -62,11 +62,16 @@ $('media-library').onclick = action(async () => {
     details.append(saveMetadata);
     panel.append(details);
     const assign = element('button', 'В выбранный блок');
-    assign.disabled = item.size === null || !selected || (item.kind === 'video'
-      ? selected.kind !== 'video' : !['hero', 'image', 'text'].includes(selected.kind));
+    const media = selected && (catalog.variants[selected.kind]?.media ||
+      ({hero: 'image', image: 'image', text: 'image', video: 'video'}[selected.kind]));
+    assign.disabled = item.size === null || !(item.kind === media || (item.kind === 'image' && media === 'gallery'));
     assign.onclick = () => {
       if (state.project !== project || !activePage().blocks.includes(selected)) return;
-      selected.image = item.filename;
+      if (media === 'gallery') {
+        selected.body = [selected.body.trimEnd(), item.filename + '|'].filter(Boolean).join('\n');
+      } else {
+        selected.image = item.filename;
+      }
       $('dialog').close();
       fields();
       changed();

@@ -4,7 +4,8 @@ from html.parser import HTMLParser
 import re
 from urllib.parse import unquote, urlsplit
 
-from render import asset_path, audit, pairs, page_data, render
+from block_catalog import LINK_LIST_TYPES
+from render import asset_path, block_images, audit, pairs, page_data, render
 
 class PageMarkup(HTMLParser):
     def __init__(self):
@@ -59,11 +60,12 @@ def check_site(project, directory):
         known_paths = set(pages)
         for block in page['blocks']:
             candidate_links = [block['url']] if block['button'] else []
-            if block['kind'] == 'links':
-                candidate_links += [value for _, value in pairs(block['body'])]
+            if block['kind'] in LINK_LIST_TYPES:
+                candidate_links += [value.strip() for _, value in pairs(block['body'])]
             for target in set(candidate_links):
                 if target.endswith('.html') and re.fullmatch(r'[a-z0-9-]+\.html', target) and target not in known_paths:
                     findings.append(dict(page=name, message=f'Указана отсутствующая страница: {target}', level='error'))
-            if block['image'] and not asset_path(block['image'], directory):
-                findings.append(dict(page=name, message=f'Недоступный медиафайл: {block["image"]}', level='error'))
+            for filename, _ in block_images(block):
+                if not asset_path(filename, directory):
+                    findings.append(dict(page=name, message=f'Недоступный медиафайл: {filename}', level='error'))
     return dict(pages=len(pages), findings=findings[:300], total=len(findings))

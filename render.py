@@ -1,3 +1,4 @@
+from datetime import date
 from html import escape
 from pathlib import Path
 import re
@@ -5,6 +6,7 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile, ZIP_DEFLATED
 from io import BytesIO
 
+from block_catalog import HERO_TYPES, VARIANTS
 from responsive import styles, visible
 
 WEB = Path(__file__).resolve().parent / 'web'
@@ -64,8 +66,16 @@ def all_blocks(project):
     for page in project.get('pages', []):
         yield from page['blocks']
 
+def block_images(block):
+    if block['kind'] in {'gallery', 'carousel'}:
+        yield from ((name.strip(), alt.strip()) for name, alt in pairs(block['body'])
+                    if ASSET.fullmatch(name.strip()) and not name.strip().endswith('.mp4'))
+    elif block['image']:
+        yield block['image'], block['alt']
+
+
 def media_names(project):
-    names = {item['image'] for item in all_blocks(project) if item['image']}
+    names = {name for block in all_blocks(project) for name, _ in block_images(block)}
     names.update(page['social_image'] for page in [project, *project.get('pages', [])] if page.get('social_image'))
     if project.get('favicon'):
         names.add(project['favicon'])
@@ -83,36 +93,51 @@ def render(project, directory, preview=False, slug=''):
     sections = []
     anchor = False
     top_anchor = False
-    available_anchors = {'#top'} if any(b['kind'] == 'hero' for b in page['blocks']) else set()
+    available_anchors = {'#top'} if any(b['kind'] in HERO_TYPES for b in page['blocks']) else set()
     if any(b['kind'] == 'text' for b in page['blocks']):
         available_anchors.add('#about')
+
+    headings = [(f'block-{block["id"]}', block['title']) for block in page['blocks']
+                if block['title'] and block['kind'] in {'text', 'rich_text'}]
+    available_anchors.update('#' + identifier for identifier, _ in headings)
 
     def page_link(value):
         if value.startswith('#') and value not in available_anchors:
             return ''
         return page_links.get(value) or link(value)
+    def language_menu():
+        links = []
+        for locale_slug, code in locales:
+            ref = (locale_slug or 'index') + '.html'
+            current = ' aria-current="page"' if locale_slug == slug else ''
+            links.append(f'<a href="{page_links[ref]}" lang="{escape(code)}"{current}>{escape(code)}</a>')
+        return '<nav class="language-links" aria-label="Languages">' + ''.join(links) + '</nav>' if links else ''
+
     sticky_button = False
     for b in page['blocks']:
-        kind = b['kind']
+        variant = VARIANTS.get(b['kind'])
+        kind = variant.renderer if variant else b['kind']
+        variant_class = f' {b["kind"]}' if variant and kind != b['kind'] else ''
         title, body = escape(b['title']), escape(b['body'])
         path = asset_path(b['image'], directory)
         media = ''
-        if path:
+        if path and kind != 'gallery':
             assets.add(path)
             source = ('/assets/' if preview else 'assets/') + path.name
             if path.suffix == '.mp4':
                 media = f'<video controls preload="none" src="{source}"></video>'
             else:
-                loading = 'eager' if kind == 'hero' else 'lazy'
+                loading = 'eager' if kind == 'hero' and not top_anchor else 'lazy'
                 media = f'<img src="{source}" alt="{escape(b["alt"] or b["title"])}" loading="{loading}">'
         href = page_link(b['url'])
         button = f'<a class="cta" href="{escape(href)}">{escape(b["button"])}</a>' if href and b['button'] else ''
         block_attr = f' data-block="{b["id"]}"'
-        prefix = f'<section class="{kind} wrap"{block_attr}'
+        prefix = f'<section class="{kind}{variant_class} wrap"{block_attr}'
         if kind == 'text' and not anchor:
             prefix += ' id="about"'
             anchor = True
-        heading = f'<h2>{title}</h2>' if title else ''
+        heading_id = f' id="block-{b["id"]}"' if kind in {'text', 'rich_text'} else ''
+        heading = f'<h2{heading_id}>{title}</h2>' if title else ''
         paragraph = f'<p>{body}</p>' if body else ''
         terms = [(escape(a), escape(v)) for a, v in pairs(b['body'])]
         if kind == 'header':
@@ -121,19 +146,13 @@ def render(project, directory, preview=False, slug=''):
             if extra:
                 entries = [('index.html', 'Главная')] + [(item['slug'] + '.html', item['name']) for item in extra if not item.get('translation_of')]
                 nav = ''.join(f'<a href="{page_links[ref]}">{escape(name)}</a>' for ref, name in entries)
-            languages = ''
-            if locales:
-                language_links = []
-                for locale_slug, code in locales:
-                    ref = (locale_slug or 'index') + '.html'
-                    current = ' aria-current="page"' if locale_slug == slug else ''
-                    language_links.append(f'<a href="{page_links[ref]}" lang="{escape(code)}"{current}>{escape(code)}</a>')
-                languages = '<nav class="language-links" aria-label="Languages">' + ''.join(language_links) + '</nav>'
-            sections.append(f'<header{block_attr}><div class="wrap"><strong>{title}</strong><nav>{nav}</nav>{languages}{button}</div></header>')
+            header_class = f' class="{b["kind"]}"' if variant else ''
+            sections.append(f'<header{header_class}{block_attr}><div class="wrap"><strong>{title}</strong>'
+                            f'<nav>{nav}</nav>{language_menu()}{button}</div></header>')
         elif kind == 'hero':
             hero_id = '' if top_anchor else ' id="top"'
             top_anchor = True
-            sections.append(f'<section class="hero"{hero_id}{block_attr}>{media}<div class="wrap"><h1>{title}</h1>{paragraph}{button}</div></section>')
+            sections.append(f'<section class="hero{variant_class}"{hero_id}{block_attr}>{media}<div class="wrap"><h1>{title}</h1>{paragraph}{button}</div></section>')
         elif kind == 'features':
             cards = ''.join(f'<article><span aria-hidden="true">◇</span><h3>{a}</h3><p>{v}</p></article>' for a,v in terms)
             sections.append(f'{prefix}>{heading}<div class="cards">{cards}</div></section>')
@@ -148,8 +167,60 @@ def render(project, directory, preview=False, slug=''):
             sections.append(f'{prefix}>{heading}<ol>{rows}</ol></section>')
         elif kind == 'links':
             links = ''.join(f'<li><a href="{escape(url)}">{escape(label)}</a></li>'
-                            for label, value in pairs(b['body']) if (url := page_link(value)))
+                            for label, value in pairs(b['body']) if (url := page_link(value.strip())))
             sections.append(f'{prefix}>{heading}<ul>{links}</ul>{button}</section>')
+        elif kind == 'navigation' or kind == 'article_grid':
+            links = [(escape(label), escape(url)) for label, value in pairs(b['body'])
+                     if (url := page_link(value.strip()))]
+            if kind == 'article_grid':
+                content = ''.join(f'<article><h3><a href="{url}">{label}</a></h3></article>'
+                                  for label, url in links)
+                sections.append(f'{prefix}>{heading}<div class="cards">{content}</div></section>')
+            else:
+                link_class = ' class="cta"' if b['kind'] == 'button_group' else ''
+                entries = ''.join(f'<li><a{link_class} href="{url}">{label}</a></li>' for label, url in links)
+                tag = 'ol' if b['kind'] == 'breadcrumbs' else 'ul'
+                sections.append(f'{prefix}>{heading}<nav aria-label="{title}"><{tag}>{entries}</{tag}></nav></section>')
+        elif kind == 'language_selector':
+            sections.append(f'{prefix}>{heading}{language_menu()}</section>')
+        elif kind == 'contents':
+            entries = ''.join(f'<li><a href="#{identifier}">{escape(label)}</a></li>' for identifier, label in headings)
+            sections.append(f'{prefix}>{heading}<nav aria-label="{title}"><ol>{entries}</ol></nav></section>')
+        elif kind == 'gallery':
+            images = []
+            for name, alt in block_images(b):
+                if path := asset_path(name, directory):
+                    assets.add(path)
+                    source = ('/assets/' if preview else 'assets/') + path.name
+                    images.append(f'<figure><img src="{source}" alt="{escape(alt)}" loading="lazy" decoding="async"></figure>')
+            sections.append(f'{prefix}>{heading}<div class="image-strip" tabindex="0">{"".join(images)}</div></section>')
+        elif kind == 'tabs':
+            panels = []
+            for index, (label, text) in enumerate(terms):
+                checked = ' checked' if index == 0 else ''
+                ident = f'tab-{b["id"]}-{index}'
+                panels.append(f'<div><input type="radio" id="{ident}" name="tabs-{b["id"]}"{checked}>'
+                              f'<label for="{ident}">{label}</label><div class="tab-panel"><p>{text}</p></div></div>')
+            sections.append(f'{prefix}>{heading}<div class="tab-list">{"".join(panels)}</div></section>')
+        elif kind == 'pros_cons':
+            columns = ''.join(f'<li><strong>{label}</strong><p>{text}</p></li>' for label, text in terms)
+            sections.append(f'{prefix}>{heading}<ul>{columns}</ul></section>')
+        elif kind == 'rich_text':
+            paragraphs = ''.join(f'<p>{escape(text.strip())}</p>' for text in b['body'].split('\n\n') if text.strip())
+            sections.append(f'{prefix}>{heading}{paragraphs}{button}</section>')
+        elif kind == 'date':
+            stamp = b['body'].strip()
+            try:
+                formatted = date.fromisoformat(stamp).isoformat()
+            except ValueError:
+                content = paragraph
+            else:
+                content = f'<time datetime="{formatted}">{formatted}</time>'
+            sections.append(f'{prefix}>{heading}{content}</section>')
+        elif kind == 'spacer':
+            sections.append(f'{prefix} aria-hidden="true"></section>')
+        elif kind == 'card':
+            sections.append(f'{prefix}><article>{heading}{media}{paragraph}{button}</article></section>')
         elif kind == 'mobile_cta':
             if button and not sticky_button and visible(b, 'mobile'):
                 sections.append(f'<aside class="mobile_cta"{block_attr}>{button}</aside>')
@@ -255,26 +326,28 @@ def audit(project, directory, slug=''):
     return [
         ('SEO-заголовок (рекомендуется 1–60 символов)', 0 < len(page['title'].strip()) <= 60),
         ('Описание (рекомендуется 1–160 символов)', 0 < len(page['description'].strip()) <= 160),
-        ('Один непустой H1', len([b for b in page['blocks'] if b['kind'] == 'hero']) == 1 and
-         any(b['kind'] == 'hero' and b['title'].strip() for b in page['blocks'])),
+        ('Один непустой H1', len([b for b in page['blocks'] if b['kind'] in HERO_TYPES]) == 1 and
+         any(b['kind'] in HERO_TYPES and b['title'].strip() for b in page['blocks'])),
         ('Canonical и sitemap: указан адрес сайта', bool(canonical(project))),
-        ('Все указанные медиа доступны', all(not b['image'] or asset_path(b['image'], directory)
-                                               for b in page['blocks']) and all(not name or asset_path(name, directory) for name in extra_media)),
-        ('Заполнен alt у изображений', all(not b['image'] or b['image'].endswith('.mp4') or b['alt'].strip()
-                                            for b in page['blocks'])),
+        ('Все указанные медиа доступны', all(asset_path(name, directory)
+                                               for b in page['blocks'] for name, _ in block_images(b))
+         and all(not name or asset_path(name, directory) for name in extra_media)),
+        ('Заполнен alt у изображений', all(name.endswith('.mp4') or alt.strip()
+                                            for b in page['blocks'] for name, alt in block_images(b))),
         ('Язык документа указан', bool(LANG.fullmatch(page['lang']))),
     ]
 
 def mobile_audit(project, directory, slug=''):
     page = page_data(project, slug)
     blocks = [block for block in page['blocks'] if visible(block, 'mobile')]
-    heroes = [block for block in blocks if block['kind'] == 'hero']
-    images = [block for block in blocks if block['image'] and not block['image'].endswith('.mp4')]
-    media = {path for block in page['blocks'] if block['image'] and (path := asset_path(block['image'], directory))}
-    missing = any(block['image'] and not asset_path(block['image'], directory) for block in blocks)
+    heroes = [block for block in blocks if block['kind'] in HERO_TYPES]
+    images = [(name, alt) for block in blocks for name, alt in block_images(block)]
+    media = {path for block in page['blocks'] for name, _ in block_images(block)
+             if (path := asset_path(name, directory))}
+    missing = any(not asset_path(name, directory) for name, _ in images)
     report = [
         ('Один видимый непустой H1 на смартфоне', len(heroes) == 1 and bool(heroes[0]['title'].strip())),
-        ('Видимые изображения имеют alt', all(block['alt'].strip() for block in images)),
+        ('Видимые изображения имеют alt', all(name.endswith('.mp4') or alt.strip() for name, alt in images)),
         ('Мобильные медиа доступны', not missing),
         ('Общий вес медиа страницы до 2 МБ', sum(path.stat().st_size for path in media) <= 2_000_000),
         ('Страница содержит видимые блоки', bool(blocks)),

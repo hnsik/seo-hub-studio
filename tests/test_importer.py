@@ -71,3 +71,12 @@ class StructuredImportTests(unittest.TestCase):
         self.assertEqual(contents['checklist'], 'Option')
         self.assertEqual(contents['quote'], 'Original quote')
         self.assertEqual(contents['links'], 'Official rules|https://example.org/rules')
+
+    def test_details_become_editable_accordion(self):
+        markup = ('<h1>Guide</h1><details><summary>Rules <b>FAQ</b></summary>'
+                  '<p>Read <b>the rules</b>.</p><script>ignore()</script><p>Play safely.</p></details>'
+                  '<details><summary>Another question</summary>Another answer</details><p>End.</p>')
+        blocks = clean(from_html(markup, 'https://example.org/guide'))['blocks']
+        self.assertEqual(blocks[2]['kind'], 'accordion')
+        self.assertEqual(blocks[2]['body'], 'Rules FAQ|Read the rules. Play safely.\nAnother question|Another answer')
+        self.assertEqual(blocks[3]['body'], 'End.')
