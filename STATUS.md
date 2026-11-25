@@ -51,9 +51,9 @@ node --check web/editor.js
 | 2 | Trend Finder | Не начато |
 | 3 | Keyword Research | Не начато |
 | 4 | Keyword Clustering | Частично — локальная группировка данных GEO, удаление дублей и экспорт кластеров |
-| 5 | Competitor Scanner | Не начато |
+| 5 | Competitor Scanner | Частично — сравнение статического HTML публичной страницы и локального проекта |
 | 6 | SERP Analyzer | Не начато |
-| 7 | Content Gap | Не начато |
+| 7 | Content Gap | Частично — список повторяющихся слов публичной страницы для ручной проверки |
 | 8 | Domain Finder | Не начато |
 | 9 | Expired Domain Analyzer | Не начато |
 | 10 | Site Builder | Частично — конструктор с отдельными страницами |
@@ -72,13 +72,13 @@ node --check web/editor.js
 | 23 | Finance Studio | Не начато |
 | 24 | AI Agent | Не начато |
 | 25 | Compliance Monitor | Не начато |
-| 26 | Reference Analyzer | Не начато |
+| 26 | Reference Analyzer | Частично — метаданные, заголовки, текстовые блоки, ссылки и изображения |
 | 27 | Fast Site Builder | Не начато |
 | 28 | Block Editor | Частично — 13 типов блоков |
 | 29 | AI Website Wizard | Не начато |
 | 30 | Media Library | Частично — общий каталог, поиск, файлы проекта и записи об источниках и правах |
 | 31 | Theme Manager | Частично — фон и акцент |
-| 32 | Game Database | Каталог, источники, CSV, черновики проектов и опциональный контекст AI |
+| 32 | Game Database | Частично — каталог, источники, CSV, черновики проектов и опциональный контекст AI |
 | 33 | Hosting Manager | Частично — Vercel Preview и Production, Cloudflare Pages Preview, история деплоев |
 | 34 | Content Quality Checker | Не начато |
 | 35 | Duplicate Content Checker | Не начато |
@@ -126,7 +126,7 @@ node --check web/editor.js
 | 77 | Game Trend Monitor | Не начато |
 | 78 | GEO Comparison | Частично — мультифильтр GEO для данных CSV |
 | 79 | Low Competition Finder | Не начато |
-| 80 | Competitor Change Monitor | Не начато |
+| 80 | Competitor Change Monitor | Частично — сравнение сохранённых снимков после ручного запуска |
 | 81 | SERP Screenshot | Не начато |
 | 82 | Search Intent Analyzer | Частично — классификация по словам в запросе с указанием основания |
 | 83 | SEO Forecast | Не начато |

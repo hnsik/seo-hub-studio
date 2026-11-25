@@ -20,6 +20,7 @@ from storage import Conflict, Store, clean
 import ai_content
 import analytics
 import cloudflare_pages
+import competitors
 import games
 import media_library
 import mcp_proposals
@@ -136,7 +137,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/site.css'}:
+            if path in {'/', '/editor.css', '/editor.js', '/research.js', '/publishing.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/site.css'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -272,6 +273,16 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 game = games.lookup(db, data.get('game'))
             return self.json(store.create(games.make_project(game, data.get('template'))))
+        if path == '/api/competitors/scan':
+            project = store.get(data.get('id'))
+            address, report = competitors.capture(project, directory, data)
+            with store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                return self.json(competitors.store_snapshot(db, project['id'], address, report))
+        if path == '/api/competitors/history':
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                return self.json(competitors.search(db, project['id'], data.get('url', '')))
         if path == '/api/new':
             index = data.get('index')
             if type(index) is not int or not 0 <= index < len(catalog):
@@ -318,6 +329,7 @@ def make_server(root, port=0):
         cloudflare_pages.create_tables(db)
         media_library.create_tables(db)
         games.create_tables(db)
+        competitors.create_tables(db)
     server.catalog = presets()
     return server
 
