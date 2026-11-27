@@ -281,7 +281,7 @@ function open(project, slug = '', record = false) {
     edits.current = current;
   }
   rememberContext();
-  for (const id of ['duplicate', 'rank-tracker', 'analytics', 'site-health', 'preview-edit-mode',
+  for (const id of ['duplicate', 'history', 'rank-tracker', 'analytics', 'site-health', 'preview-edit-mode',
     'backlinks', 'serp-archive']) $(id).disabled = false;
   status('✓ Открыт');
 }

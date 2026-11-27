@@ -1,25 +1,26 @@
 """Capture two offline documents through a short-lived Chromium profile."""
-from base64 import b64decode, b64encode
+from base64 import b64decode
 from contextlib import contextmanager
 from dataclasses import dataclass
 from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import mimetypes
 import os
 from pathlib import Path
 import re
+from secrets import token_hex
 from shutil import which
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Event, Lock, Thread
 from time import monotonic, sleep
 from urllib.parse import urlsplit
 
 from render import WEB, render
 from site_fonts import MIME as FONT_MIME
 
-ORIGIN = 'http://studio-snapshot.invalid'
 PROFILES = {390: 844, 768: 1024, 1366: 900}
 MAX_RESOURCE = 16 * 1024 * 1024
 WORKER = BoundedSemaphore(1)
@@ -123,7 +124,7 @@ def isolated_chromium(program):
             args = [program, '--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
                     f'--user-data-dir={profile}', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
                     '--disable-component-update', '--disable-extensions', '--disable-sync', '--no-proxy-server',
-                    '--disable-breakpad', '--disable-crash-reporter', '--host-resolver-rules=MAP * ~NOTFOUND',
+                    '--disable-breakpad', '--disable-crash-reporter', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
                     '--force-color-profile=srgb', '--hide-scrollbars', 'about:blank']
             process = launch_browser(args)
             try:
@@ -163,13 +164,73 @@ class Resource:
             return stream.read(MAX_RESOURCE + 1)
 
 
+@contextmanager
+def snapshot_origin(resources):
+    remaining = 40 * 1024 * 1024
+    guard = Lock()
+    over_budget = Event()
+    unavailable = Event()
+
+    class Snapshots(BaseHTTPRequestHandler):
+        timeout = 3
+
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            nonlocal remaining
+            if self.headers.get('Host') != address or self.path not in resources:
+                self.send_error(404)
+                return
+            resource = resources[self.path]
+            try:
+                payload = resource.payload()
+            except OSError:
+                unavailable.set()
+                self.send_error(404)
+                return
+            with guard:
+                allowed = len(payload) <= min(remaining, MAX_RESOURCE)
+                if allowed:
+                    remaining -= len(payload)
+            if not allowed:
+                over_budget.set()
+                self.send_error(413)
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', resource.mime)
+            self.send_header('Content-Length', str(len(payload)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Referrer-Policy', 'no-referrer')
+            if resource.policy:
+                self.send_header('Content-Security-Policy', resource.policy)
+            self.end_headers()
+            try:
+                self.wfile.write(payload)
+            except ConnectionError:
+                pass
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Snapshots) as server:
+        address = f'127.0.0.1:{server.server_port}'
+        worker = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
+        worker.start()
+        try:
+            yield 'http://' + address
+            if over_budget.is_set():
+                raise ValueError('Размер ресурсов проекта превышает предел захвата.')
+            if unavailable.is_set():
+                raise ValueError('Файл проекта недоступен для захвата.')
+        finally:
+            server.shutdown()
+            worker.join()
+
+
 class BrowserSession:
     def __init__(self, socket):
         self.socket = socket
         self.serial = 0
         self.deadline = monotonic() + 24
-        self.resources = {}
-        self.remaining = 28 * 1024 * 1024
         self.phase = 'настройка браузера'
 
     def send(self, method, **parameters):
@@ -177,45 +238,18 @@ class BrowserSession:
         self.socket.send(json.dumps({'id': self.serial, 'method': method, 'params': parameters}))
         return self.serial
 
-    def receive(self):
-        message = json.loads(self.socket.recv(timeout=max(0, self.deadline - monotonic())))
-        if message.get('method') == 'Fetch.requestPaused':
-            self.serve(message['params'])
-        return message
-
     def call(self, method, **parameters):
         request = self.send(method, **parameters)
         while True:
-            reply = self.receive()
+            reply = json.loads(self.socket.recv(timeout=max(0, self.deadline - monotonic())))
             if reply.get('id') == request:
                 if 'error' in reply:
                     raise ValueError('Chromium не смог подготовить страницу для снимка.')
                 return reply.get('result', {})
 
-    def serve(self, event):
-        request = event['request']
-        resource = self.resources.get(request['url']) if request['method'] == 'GET' else None
-        request_id = event['requestId']
-        if resource:
-            payload = resource.payload()
-            if len(payload) <= min(self.remaining, MAX_RESOURCE):
-                self.remaining -= len(payload)
-                headers = [{'name': 'Content-Type', 'value': resource.mime},
-                           {'name': 'Cache-Control', 'value': 'no-store'},
-                           {'name': 'X-Content-Type-Options', 'value': 'nosniff'}]
-                if resource.policy:
-                    headers.append({'name': 'Content-Security-Policy', 'value': resource.policy})
-                self.send('Fetch.fulfillRequest', requestId=request_id, responseCode=200, responseHeaders=headers,
-                          body=b64encode(payload).decode('ascii'))
-                return
-            raise ValueError('Размер ресурсов проекта превышает предел захвата.')
-        self.send('Fetch.failRequest', requestId=request_id, errorReason='BlockedByClient')
-
-    def photograph(self, path, resources, width, height):
-        self.resources = {ORIGIN + name: item for name, item in resources.items()}
-        self.remaining = 28 * 1024 * 1024
+    def photograph(self, url, width, height):
         self.phase = 'переход к локальному снимку'
-        navigation = self.call('Page.navigate', url=ORIGIN + path)
+        navigation = self.call('Page.navigate', url=url)
         if navigation.get('errorText') or not navigation.get('loaderId'):
             raise ValueError('Страница не открылась для захвата.')
         self.phase = 'ожидание документа'
@@ -223,7 +257,7 @@ class BrowserSession:
         while True:
             state = self.call('Runtime.evaluate', returnByValue=True,
                               expression='[location.href, document.readyState]').get('result', {}).get('value')
-            if state == [ORIGIN + path, 'complete']:
+            if state == [url, 'complete']:
                 break
             if monotonic() >= deadline:
                 raise ValueError('Документ Chromium не загрузился для захвата.')
@@ -272,22 +306,22 @@ def take_pair(source, source_policy, project, directory, width):
         raise ValueError('Дождитесь завершения другого захвата.')
     try:
         height = PROFILES[width]
-        html, assets = render(project, directory, preview=True)
-        origin_resources = {'/source': Resource(source, 'text/html; charset=utf-8', source_policy)}
-        rebuilt_resources = {'/project': Resource(html.encode(), 'text/html; charset=utf-8', REBUILT_POLICY),
-                             '/site.css': Resource(WEB / 'site.css', 'text/css; charset=utf-8')}
+        prefix = f'/{token_hex(16)}/'
+        html, assets = render(project, directory, preview=True, preview_resources=prefix)
+        resources = {prefix + 'source': Resource(source, 'text/html; charset=utf-8', source_policy),
+                     prefix + 'project': Resource(html.encode(), 'text/html; charset=utf-8', REBUILT_POLICY),
+                     prefix + 'site.css': Resource(WEB / 'site.css', 'text/css; charset=utf-8')}
         for asset in assets:
             mime = {'.avif': 'image/avif'}.get(asset.suffix) or FONT_MIME.get(asset.suffix) or mimetypes.guess_type(asset.name)[0]
             if mime and (mime.startswith('image/') or mime.startswith('font/')):
-                rebuilt_resources['/assets/' + asset.name] = Resource(asset, mime)
-        with isolated_chromium(program) as browser:
+                resources[prefix + 'assets/' + asset.name] = Resource(asset, mime)
+        with snapshot_origin(resources) as origin, isolated_chromium(program) as browser:
             browser.call('Page.enable')
-            browser.call('Fetch.enable', patterns=[{'urlPattern': '*'}])
             browser.call('Emulation.setScriptExecutionDisabled', value=True)
             browser.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-reduced-motion', 'value': 'reduce'}])
             browser.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=False)
-            original = browser.photograph('/source', origin_resources, width, height)
-            reconstructed = browser.photograph('/project', rebuilt_resources, width, height)
+            original = browser.photograph(origin + prefix + 'source', width, height)
+            reconstructed = browser.photograph(origin + prefix + 'project', width, height)
         return dict(original=original, reconstructed=reconstructed, width=width, height=height,
                     difference=pixel_difference(original, reconstructed, width, height))
     finally:
