@@ -32,8 +32,15 @@ sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
     python -m PyInstaller --noconfirm --clean --windowed --onedir --name SEOHubStudio @desktopInputs --hidden-import brotli --hidden-import PIL.AvifImagePlugin --hidden-import PIL.WebPImagePlugin --collect-submodules fontTools.ttLib desktop.py
     python -m PyInstaller --noconfirm --clean --console --onefile --name SEOHubStudio-MCP --add-data "web/assets:web/assets" mcp_server.py
     Copy-Item dist/SEOHubStudio-MCP.exe dist/SEOHubStudio/SEOHubStudio-MCP.exe
-    $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
-    if (-not (Test-Path $compiler)) { throw 'Inno Setup 6 is required.' }
+    $compiler = foreach ($folder in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+        if (-not $folder) { continue }
+        foreach ($version in @('6', '7')) {
+            $candidate = Join-Path $folder "Inno Setup $version\ISCC.exe"
+            if (Test-Path -LiteralPath $candidate -PathType Leaf) { $candidate }
+        }
+    }
+    $compiler = $compiler | Select-Object -First 1
+    if (-not $compiler) { throw 'Install Inno Setup 6 or 7 in its standard directory.' }
     & $compiler "/DStudioVersion=$appVersion" SEOHubStudio.iss
     if (-not (Test-Path installer/SEOHubStudio-Setup-x64.exe)) { throw 'Installer missing.' }
 } finally {

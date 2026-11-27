@@ -364,7 +364,7 @@ python -m unittest discover -s tests -v
 
 ## Сборка Windows x64
 
-Используйте PowerShell 7, Python 3.12 x64 и Inno Setup 6 в стандартной папке установки. Из корня репозитория:
+Используйте PowerShell 7, Python 3.12 x64 и Inno Setup 6 или 7 в стандартной папке установки. Из корня репозитория:
 
 ```powershell
 pwsh -File ./build-windows.ps1
