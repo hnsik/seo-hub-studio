@@ -22,7 +22,7 @@ WEB = Path(__file__).resolve().parent / 'web'
 HEX = re.compile(r'#[0-9a-fA-F]{6}\Z')
 SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*\Z')
 LANG = re.compile(r'[a-z]{2,3}(?:-[A-Za-z]{4}-(?:[A-Za-z]{2}|[0-9]{3})|-[A-Za-z0-9]{2,8})?\Z')
-ASSET = re.compile(r'(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg|mp4|svg)\Z')
+ASSET = re.compile(r'(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg|avif|mp4|svg)\Z')
 
 def external(value):
     if not value or any(c.isspace() or ord(c) < 32 for c in value) or '\\' in value:

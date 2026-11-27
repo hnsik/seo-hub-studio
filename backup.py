@@ -89,9 +89,15 @@ def media_type(raw):
             return suffix
     if raw[:4] == b'RIFF' and raw[8:12] == b'WEBP':
         return 'webp'
+    if raw[4:8] == b'ftyp':
+        end = int.from_bytes(raw[:4], 'big')
+        if 16 <= end <= min(len(raw), 4096) and end % 4 == 0:
+            brands = [raw[8:12], *(raw[index:index + 4] for index in range(16, end, 4))]
+            if b'avif' in brands or b'avis' in brands:
+                return 'avif'
     if raw[4:8] == b'ftyp' and raw[8:12] in {b'isom', b'mp41', b'mp42', b'avc1', b'iso2'}:
         return 'mp4'
-    raise ValueError('Поддерживаются PNG, JPEG, WebP и MP4 до 15 МБ.')
+    raise ValueError('Поддерживаются PNG, JPEG, WebP, AVIF и MP4 до 15 МБ.')
 
 
 def prepare_media(raw):

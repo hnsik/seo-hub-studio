@@ -43,6 +43,30 @@ function Stop-Studio {
     if (-not $program.HasExited) { $program.Kill($true); $program.WaitForExit() }
 }
 
+function Test-InstalledImageProcessing {
+    $connection = Get-NetTCPConnection -OwningProcess $program.Id -State Listen |
+        Where-Object LocalAddress -eq '127.0.0.1' | Select-Object -First 1
+    if (-not $connection) { throw 'The installed editor is not listening on loopback.' }
+    $origin = 'http://127.0.0.1:' + $connection.LocalPort
+    $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
+    $headers = @{ Origin = $origin; 'X-Studio' = '1' }
+    $body = @{
+        id = $library.projects[0].id; files = @('avia.webp'); format = 'avif'; ratio = 'square';
+        anchor = 'center'; long_edge = 64; quality = 80
+    } | ConvertTo-Json -Compress
+    $result = Invoke-RestMethod -Method Post -Uri "$origin/api/media-library/transform" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 20
+    $copy = $result.items[0]
+    if ($copy.filename -notmatch '^[a-f0-9]{64}\.avif$' -or $copy.width -ne 64 -or $copy.height -ne 64) {
+        throw 'The installed encoder did not create a 64 × 64 AVIF image.'
+    }
+    $asset = Invoke-WebRequest -Uri "$origin/assets/$($copy.filename)" -TimeoutSec 10
+    if ($asset.Headers['Content-Type'] -notcontains 'image/avif' -or $asset.RawContentLength -ne $copy.size) {
+        throw 'The installed editor returned an invalid AVIF asset.'
+    }
+    return Join-Path (Split-Path $database) ('assets\' + $copy.filename)
+}
+
 $executable = Join-Path $installDirectory 'SEOHubStudio.exe'
 $fixture = @'
 from base64 import b64decode
@@ -93,11 +117,13 @@ try {
     } else {
         python -c $fixture $database create
     }
+    $convertedImage = Test-InstalledImageProcessing
     Stop-Studio
     $uninstall = Start-Process -FilePath (Join-Path $installDirectory 'unins000.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -PassThru
     Wait-Setup $uninstall 'Uninstaller'
     if (Test-Path $executable) { throw 'Uninstaller did not remove the program.' }
     if (-not (Test-Path $database)) { throw 'Uninstaller removed the user database.' }
+    if (-not (Test-Path $convertedImage)) { throw 'Uninstaller removed the processed user image.' }
     python -c $fixture $database check
 } finally {
     $env:LOCALAPPDATA = $previousLocal

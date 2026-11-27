@@ -4,20 +4,32 @@ $('media-library').onclick = action(async () => {
   if (!state.project) return;
   const project = state.project;
   const selected = activePage().blocks.find((block) => block.id === state.selected);
+  const processing = catalog.imageProcessing;
+  const marked = new Set();
   const query = element('input');
   query.type = 'search';
   query.placeholder = 'Название, источник или права';
   const scope = element('select');
   const file = element('input');
   file.type = 'file';
-  file.accept = 'image/jpeg,image/png,image/webp,image/svg+xml,video/mp4';
+  file.accept = 'image/jpeg,image/png,image/webp,image/avif,image/svg+xml,video/mp4';
   const search = element('button', 'Найти');
   const upload = element('button', 'Импортировать файл');
   const results = element('div', undefined, 'media-grid');
   const navigation = element('div', undefined, 'segments');
   const info = element('p');
   info.setAttribute('role', 'status');
+  const batch = element('details');
+  const batchTitle = element('summary');
+  const controls = element('div', undefined, 'geo-fields');
+  const transform = element('button', 'Сохранить обработанные копии');
+  const clear = element('button', 'Очистить выбор');
+  const batchStatus = element('p');
+  batchStatus.setAttribute('role', 'status');
   let offset = 0;
+  let busy = false;
+  let listed = [];
+  const active = () => state.project === project && $('dialog').open && results.isConnected;
   for (const [key, name] of Object.entries({all: 'Все', project: 'Этот проект', image: 'Изображения', video: 'Видео'})) {
     scope.add(new Option(name, key));
   }
@@ -26,6 +38,36 @@ $('media-library').onclick = action(async () => {
     label.append(control);
     return label;
   }
+  function select(options) {
+    const control = element('select');
+    for (const [key, label] of Object.entries(options)) control.add(new Option(label, key));
+    return control;
+  }
+  function number(min, max, value) {
+    const control = element('input');
+    Object.assign(control, {type: 'number', min, max, value, required: true});
+    return control;
+  }
+  const format = select(processing.formats);
+  const ratio = select({original: 'Без обрезки', square: '1 × 1', landscape: '16 × 9', portrait: '4 × 5'});
+  const anchor = select({center: 'Центр', top: 'Верх', bottom: 'Низ', left: 'Слева', right: 'Справа'});
+  const longEdge = number(1, 4096, 1200);
+  const quality = number(1, 100, 80);
+
+  function updateBatch() {
+    batchTitle.textContent = `Обработка изображений · ${marked.size} из ${processing.batchLimit}`;
+    transform.disabled = busy || !marked.size;
+    clear.disabled = busy || !marked.size;
+    format.disabled = ratio.disabled = longEdge.disabled = busy;
+    anchor.disabled = busy || ratio.value === 'original';
+    quality.disabled = busy || format.value === 'png';
+    for (const checkbox of results.querySelectorAll('[data-media-selection]')) {
+      checkbox.checked = marked.has(checkbox.dataset.mediaSelection);
+      checkbox.disabled = busy;
+    }
+  }
+  format.onchange = ratio.onchange = updateBatch;
+  clear.onclick = () => { marked.clear(); updateBatch(); };
 
   function card(item) {
     const panel = element('div', undefined, 'media-card');
@@ -39,7 +81,25 @@ $('media-library').onclick = action(async () => {
       panel.append(element('p', item.size === null ? 'Файл отсутствует' : 'Видео MP4'));
     }
     panel.append(element('strong', item.title || item.filename));
-    if (item.size !== null) panel.append(element('small', Math.ceil(item.size / 1024) + ' КБ'));
+    if (item.original) {
+      const size = bytes => (bytes / 1024).toLocaleString('ru', {maximumFractionDigits: 1});
+      panel.append(element('small', `${item.width} × ${item.height} px · ${size(item.original_size)} → ${size(item.size)} КиБ`));
+    } else if (item.size !== null) {
+      panel.append(element('small', Math.ceil(item.size / 1024) + ' КБ'));
+    }
+    if (item.size !== null && Object.hasOwn(processing.formats, item.filename.split('.').at(-1))) {
+      const choice = element('input');
+      choice.type = 'checkbox';
+      choice.dataset.mediaSelection = item.filename;
+      choice.onchange = () => {
+        batchStatus.textContent = '';
+        if (!choice.checked) marked.delete(item.filename);
+        else if (marked.size < processing.batchLimit) marked.add(item.filename);
+        else batchStatus.textContent = `Выберите до ${processing.batchLimit} изображений.`;
+        updateBatch();
+      };
+      panel.append(labelled('Выбрать для обработки', choice));
+    }
     const details = element('details');
     details.append(element('summary', 'Источник и данные о правах'));
     const inputs = {};
@@ -56,7 +116,9 @@ $('media-library').onclick = action(async () => {
       try {
         await api('media-library/metadata', { filename: item.filename, ...Object.fromEntries(
           Object.entries(inputs).map(([key, control]) => [key, control.value])) });
-        await refresh();
+        Object.assign(item, Object.fromEntries(Object.entries(inputs).map(([key, control]) => [key, control.value.trim()])));
+        if (listed.some(row => row.original)) show(listed);
+        else await refresh();
       } catch (error) { info.textContent = error.message; }
     };
     details.append(saveMetadata);
@@ -81,10 +143,16 @@ $('media-library').onclick = action(async () => {
     return panel;
   }
 
+  function show(items) {
+    listed = items;
+    results.replaceChildren(...items.map(card));
+    updateBatch();
+  }
   async function refresh() {
     const params = new URLSearchParams({ query: query.value, scope: scope.value, offset: String(offset) });
     const result = await api('media-library/' + project.id + '?' + params);
-    results.replaceChildren(...result.items.map(card));
+    if (!active()) return;
+    show(result.items);
     info.textContent = result.total ? `Файлы ${offset + 1}–${offset + result.items.length} из ${result.total}` : 'Файлы не найдены.';
     navigation.replaceChildren();
     for (const [title, delta, disabled] of [['Назад', -24, !offset], ['Далее', 24, offset + 24 >= result.total]]) {
@@ -94,6 +162,24 @@ $('media-library').onclick = action(async () => {
       navigation.append(button);
     }
   }
+  transform.onclick = async () => {
+    if (!longEdge.reportValidity() || !quality.reportValidity()) return;
+    const options = {id: project.id, files: [...marked], format: format.value, ratio: ratio.value,
+      anchor: anchor.value, long_edge: longEdge.valueAsNumber, quality: quality.valueAsNumber};
+    busy = true;
+    batchStatus.textContent = 'Обрабатываются изображения…';
+    updateBatch();
+    try {
+      const result = await api('media-library/transform', options);
+      if (!active()) return;
+      marked.clear();
+      navigation.replaceChildren();
+      show(result.items);
+      info.textContent = `Обработано изображений — ${result.items.length}.`;
+      batchStatus.textContent = '';
+    } catch (error) { batchStatus.textContent = error.message; }
+    finally { busy = false; if (active()) updateBatch(); }
+  };
   search.onclick = () => { offset = 0; refresh().catch((error) => { info.textContent = error.message; }); };
   scope.onchange = search.onclick;
   upload.onclick = async () => {
@@ -117,7 +203,11 @@ $('media-library').onclick = action(async () => {
   filters.append(labelled('Поиск', query), labelled('Показать', scope), search);
   const uploader = element('div', undefined, 'geo-fields');
   uploader.append(labelled('Файл с компьютера', file), upload);
-  dialog('Медиатека', [filters, uploader, info, results, navigation]);
+  controls.append(labelled('Формат копии', format), labelled('Пропорции обрезки', ratio),
+    labelled('Фокус обрезки', anchor), labelled('Длинная сторона, px', longEdge), labelled('Качество', quality), transform, clear);
+  batch.append(batchTitle, controls, batchStatus);
+  updateBatch();
+  dialog('Медиатека', [filters, uploader, batch, info, results, navigation]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => $('dialog').classList.remove('geo-dialog'), { once: true });
   await refresh();

@@ -44,7 +44,7 @@ def clean(data):
     if logo:
         asset = logo.get('asset', '')
         if asset and (not ASSET.fullmatch(asset) or asset.endswith('.mp4')):
-            raise ValueError('Для логотипа выберите локальное изображение PNG, JPEG, WebP или SVG.')
+            raise ValueError('Для логотипа выберите локальное изображение PNG, JPEG, WebP, AVIF или SVG.')
         result['logo'] = logo
     organization = data.get('organization', {})
     if not isinstance(organization, dict):
@@ -72,7 +72,7 @@ def clean(data):
         for key, limit in [('social_title', 240), ('social_description', 700),
                            ('social_image', 80), ('social_alt', 240)]:
             value = field(source, key, limit)
-            if key == 'social_image' and value and (not ASSET.fullmatch(value) or value.endswith(('.mp4', '.svg'))):
+            if key == 'social_image' and value and (not ASSET.fullmatch(value) or not value.endswith(('.png', '.jpg', '.webp'))):
                 raise ValueError('Для карточки соцсетей выберите PNG, JPEG или WebP.')
             if value:
                 target[key] = value
@@ -141,7 +141,7 @@ def clean(data):
                 image = settings.get('image')
                 if image and (row['kind'] not in ADAPTIVE_IMAGE_TYPES or row['image'].endswith('.mp4')
                               or not ASSET.fullmatch(image) or image.endswith('.mp4')):
-                    raise ValueError('Для адаптивного изображения выберите PNG, JPEG, WebP или SVG.')
+                    raise ValueError('Для адаптивного изображения выберите PNG, JPEG, WebP, AVIF или SVG.')
             seen.add(row['id'])
             if layout:
                 row['layout'] = layout

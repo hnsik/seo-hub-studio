@@ -1,5 +1,9 @@
 """Local media catalog with source and rights metadata."""
+from backup import write_asset
 from render import ASSET, WEB, asset_path, media_names
+
+METADATA = ('title', 'source', 'rights')
+
 
 def create_tables(db):
     db.execute('''CREATE TABLE IF NOT EXISTS media_metadata (
@@ -21,13 +25,32 @@ def catalog(db, project, directory, query='', scope='all', offset=0):
                 or scope == 'video' and not video):
             continue
         entry = metadata.get(name, {})
-        values = {k: entry.get(k, '') for k in ('title', 'source', 'rights')}
+        values = {k: entry.get(k, '') for k in METADATA}
         if query.casefold() not in ' '.join((name, *values.values())).casefold():
             continue
         path = asset_path(name, directory)
         found.append(dict(values, filename=name, kind='video' if video else 'image',
                           project=name in used, size=path.stat().st_size if path else None))
     return dict(total=len(found), items=found[offset:offset + 24])
+
+
+def store_copies(db, directory, project, copies):
+    used = media_names(project)
+    results = []
+    for copy, raw in copies:
+        name, original = copy['filename'], copy['original']
+        if name != original:
+            source = db.execute('SELECT title, source, rights FROM media_metadata WHERE filename=?', (original,)).fetchone()
+            title, origin, rights = source if source else ('', '', '')
+            extension = 'JPEG' if name.endswith('.jpg') else name.rsplit('.', 1)[-1].upper()
+            copy_title = f'{(title or original)[:180 - len(extension) - 3]} · {extension}'
+            db.execute('INSERT OR IGNORE INTO media_metadata VALUES (?,?,?,?)',
+                       (name, copy_title, origin or original, rights))
+            write_asset(directory, name, raw)
+        values = db.execute('SELECT title, source, rights FROM media_metadata WHERE filename=?', (name,)).fetchone()
+        results.append(dict(copy, **(dict(values) if values else dict.fromkeys(METADATA, '')),
+                            kind='image', project=name in used))
+    return results
 
 def update(db, raw, directory):
     name = raw.get('filename', '')

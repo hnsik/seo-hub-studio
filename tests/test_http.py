@@ -262,6 +262,41 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(found['total'], 1)
         self.assertEqual(found['items'][0]['source'], 'Original')
 
+    def test_media_conversion_validates_batch_and_reuses_copies(self):
+        from test_image_processing import raster_fixture
+
+        _, data = self.request('/api/library')
+        project = data['projects'][0]
+        raw = raster_fixture()
+        status, uploaded = self.request('/api/media', raw)
+        self.assertEqual(status, 200)
+        original = uploaded['name']
+        _, _ = self.request('/api/media-library/metadata', dict(filename=original, title='Shape', source='Author',
+                                                               rights='Permission to publish'))
+        options = dict(id=project['id'], files=[original], format='avif', ratio='square', anchor='right',
+                       long_edge=40, quality=90)
+        assets = self.server.store.assets
+        before = set(assets.iterdir())
+        status, _ = self.request('/api/media-library/transform', dict(options, files=[original, '0' * 64 + '.jpg']))
+        self.assertEqual(status, 400)
+        self.assertEqual(set(assets.iterdir()), before)
+        status, result = self.request('/api/media-library/transform', options)
+        self.assertEqual(status, 200)
+        copy, = result['items']
+        self.assertEqual((copy['width'], copy['height'], copy['source'], copy['rights']),
+                         (40, 40, 'Author', 'Permission to publish'))
+        self.assertEqual((assets / original).read_bytes(), raw)
+        name = copy['filename']
+        self.assertTrue(name.endswith('.avif'))
+        self.request('/api/media-library/metadata', dict(filename=name, title='Edited copy', rights='Updated rights'))
+        _, result = self.request('/api/media-library/transform', options)
+        self.assertEqual(result['items'][0]['filename'], name)
+        self.assertEqual(result['items'][0]['rights'], 'Updated rights')
+        asset, = set(assets.iterdir()) - before
+        self.assertEqual(asset.name, name)
+        status, reused = self.request('/api/media', asset.read_bytes())
+        self.assertEqual((status, reused), (200, {'name': name, 'existed': True}))
+
     def test_cloudflare_history_stores_no_token(self):
         _, data = self.request('/api/library')
         project = data['projects'][0]

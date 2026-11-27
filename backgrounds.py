@@ -12,7 +12,7 @@ NUMBERS = {'opacity': (0, 100, 100), 'angle': (0, 360, 135), 'scale': (100, 180,
            'depth': (0, 64, 24), 'duration': (1500, 20000, 5000), 'blur': (0, 16, 0),
            'brightness': (25, 175, 100), 'contrast': (25, 175, 100), 'saturation': (0, 175, 100)}
 MAX_LAYERS = 5
-IMAGE = re.compile(r'(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg|svg)\Z')
+IMAGE = re.compile(r'(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg|avif|svg)\Z')
 VIDEO = re.compile(r'[a-f0-9]{64}\.mp4\Z')
 HEX = re.compile(r'#[0-9a-fA-F]{6}\Z')
 PRESETS = {

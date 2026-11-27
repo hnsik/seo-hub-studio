@@ -53,6 +53,72 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_media_library_batch_crops_and_exports_avif_copies(self):
+        from test_image_processing import raster_fixture
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            origin = f'http://127.0.0.1:{server.server_port}'
+            page.goto(origin)
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_label('Тип блока').select_option('image')
+            page.locator('#add').click()
+            page.get_by_role('button', name='Медиатека', exact=True).click()
+            modal = page.get_by_role('dialog', name='Медиатека')
+            source_file = modal.get_by_label('Файл с компьютера')
+            first = raster_fixture()
+            for name, raw in [('first.png', first), ('second.png', raster_fixture((0, 192, 60, 210)))]:
+                source_file.set_input_files({'name': name, 'mimeType': 'image/png', 'buffer': raw})
+                modal.get_by_role('button', name='Импортировать файл').click()
+                card = modal.locator('.media-card').filter(has_text=name)
+                expect(card).to_be_visible()
+                card.get_by_label('Выбрать для обработки').check()
+                if name == 'first.png':
+                    card.get_by_text('Источник и данные о правах').click()
+                    card.get_by_label('Источник').fill('Studio artist')
+                    card.get_by_label('Права использования').fill('Public export permitted')
+                    card.get_by_role('button', name='Сохранить сведения').click()
+                    expect(card.locator('details')).not_to_have_attribute('open', '')
+            modal.get_by_text('Обработка изображений · 2 из 8', exact=True).click()
+            modal.get_by_label('Формат копии').select_option('avif')
+            modal.get_by_label('Пропорции обрезки').select_option('square')
+            modal.get_by_label('Фокус обрезки').select_option('right')
+            modal.get_by_label('Длинная сторона, px').fill('40')
+            modal.get_by_role('button', name='Сохранить обработанные копии').click()
+            expect(modal.get_by_text('Обработано изображений — 2.', exact=True)).to_be_visible()
+            expect(modal.locator('.media-card')).to_have_count(2)
+            copy = modal.locator('.media-card').filter(has_text='first.png · AVIF')
+            expect(copy).to_contain_text('40 × 40 px')
+            copy.get_by_text('Источник и данные о правах').click()
+            expect(copy.get_by_label('Источник')).to_have_value('Studio artist')
+            expect(copy.get_by_label('Права использования')).to_have_value('Public export permitted')
+            asset = copy.get_by_role('img').get_attribute('src')
+            relative_asset = asset.removeprefix('/')
+            self.assertTrue(asset.endswith('.avif'))
+            response = page.request.get(origin + asset)
+            self.assertEqual(response.headers['content-type'], 'image/avif')
+            raw = response.body()
+            self.assertEqual((server.store.assets / (sha256(first).hexdigest() + '.png')).read_bytes(), first)
+            copy.get_by_role('button', name='В выбранный блок').click()
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(download.value.path()) as website:
+                self.assertEqual(website.read(relative_asset), raw)
+            exported = open_exported_page(browser, download.value.path(), 390)
+            preview = exported.locator(f'img[src="{relative_asset}"]')
+            load = 'async el => { el.parentElement.scrollIntoView(); await el.decode(); return el.naturalWidth; }'
+            self.assertEqual(preview.evaluate(load), 40)
+            page.reload()
+            self.assertEqual(page.frame_locator('#preview').locator(f'img[src="{asset}"]').evaluate(load), 40)
+            with page.expect_download() as backup:
+                page.get_by_role('button', name='Резервная копия').click()
+            page.locator('#backup-file').set_input_files({'name': 'avif-backup.zip', 'mimeType': 'application/zip',
+                                                          'buffer': Path(backup.value.path()).read_bytes()})
+            expect(page.locator('#name')).to_have_text('Aviamasters — восстановлен')
+            self.assertEqual(page.frame_locator('#preview').locator(f'img[src="{asset}"]').evaluate(load), 40)
+            browser.close()
+
     def test_svg_media_import_assignment_backup_and_export(self):
         from test_svg_media import DRAWING
         from svg_media import canonical_svg

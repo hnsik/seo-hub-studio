@@ -44,6 +44,7 @@ import internal_links
 import link_checks
 import games
 import media_library
+import image_processing
 import mcp_proposals
 import keywords
 import cluster_plans
@@ -131,7 +132,7 @@ class Handler(BaseHTTPRequestHandler):
     def file(self, path):
         if not path or not path.is_file():
             raise KeyError('Файл не найден.')
-        content_type = ('image/svg+xml' if path.suffix == '.svg' else
+        content_type = ({'.svg': 'image/svg+xml', '.avif': 'image/avif'}.get(path.suffix) or
                         FONT_MIME.get(path.suffix) or mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
         self.reply(path.read_bytes(), content_type)
 
@@ -270,7 +271,7 @@ class Handler(BaseHTTPRequestHandler):
                                       types=TYPES, variants=editor_catalog(), fixedOrderTypes=sorted(FIXED_ORDER_TYPES),
                                       maxContainerDepth=MAX_CONTAINER_DEPTH, icons=icon_catalog(),
                                       animations=animations.catalog(), backgrounds=backgrounds.catalog(),
-                                      googleFonts=google_fonts.catalog()))
+                                      googleFonts=google_fonts.catalog(), imageProcessing=image_processing.catalog()))
             if path == '/code-lab':
                 return self.reply((WEB / 'code-lab.html').read_bytes(), 'text/html; charset=utf-8', code_lab=True)
             if path.startswith('/preview/'):
@@ -532,6 +533,13 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 media_library.update(db, data, directory)
             return self.json({'saved': True})
+        if path == '/api/media-library/transform':
+            project = store.get(data.get('id'))
+            copies = image_processing.prepare(data, directory)
+            with store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                items = media_library.store_copies(db, directory, project, copies)
+            return self.json({'items': items})
         if path == '/api/games/save':
             with store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')

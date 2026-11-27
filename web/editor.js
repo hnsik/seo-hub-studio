@@ -861,14 +861,14 @@ function editLogo(project) {
   clearImage.onclick = () => { delete settings.asset; redrawImage(); };
   const upload = element('input');
   upload.type = 'file';
-  upload.accept = 'image/png,image/jpeg,image/webp,image/svg+xml';
+  upload.accept = 'image/png,image/jpeg,image/webp,image/avif,image/svg+xml';
   upload.onchange = action(async () => {
     if (!upload.files.length) return;
     apply.disabled = true;
     try {
       const result = await api('media', upload.files[0], true);
       if (!form.isConnected || !$('dialog').open || state.project !== project) return;
-      if (!/\.(webp|jpg|png|svg)$/.test(result.name)) throw Error('Выберите изображение PNG, JPEG, WebP или SVG.');
+      if (!/\.(webp|jpg|png|avif|svg)$/.test(result.name)) throw Error('Выберите изображение PNG, JPEG, WebP, AVIF или SVG.');
       settings.asset = result.name;
       redrawImage();
     } finally {
@@ -1075,12 +1075,12 @@ function responsiveFields(box, page) {
     const project = state.project;
     const input = element('input');
     input.type = 'file';
-    input.accept = 'image/png,image/jpeg,image/webp,image/svg+xml';
+    input.accept = 'image/png,image/jpeg,image/webp,image/avif,image/svg+xml';
     input.onchange = action(async () => {
       if (!input.files.length) return;
       const result = await api('media', input.files[0], true);
       if (project !== state.project || !page.blocks.includes(block)) return;
-      if (result.name.endsWith('.mp4')) throw Error('Выберите PNG, JPEG, WebP или SVG.');
+      if (result.name.endsWith('.mp4')) throw Error('Выберите PNG, JPEG, WebP, AVIF или SVG.');
       block.layout ??= {};
       block.layout[device] ??= {};
       block.layout[device].image = result.name;
@@ -1662,14 +1662,14 @@ function backgroundFields(box, project, page) {
         const video = layer.kind === 'video';
         const input = element('input');
         input.type = 'file';
-        input.accept = video ? 'video/mp4' : 'image/webp,image/jpeg,image/png,image/svg+xml';
+        input.accept = video ? 'video/mp4' : 'image/webp,image/jpeg,image/png,image/avif,image/svg+xml';
         input.onchange = action(async () => {
           if (!input.files.length) return;
           const kind = layer.kind;
           const file = await api('media', input.files[0], true);
           if (!stack.isConnected || !layers.includes(layer) || layer.kind !== kind) return;
-          if (video ? !file.name.endsWith('.mp4') : !/\.(webp|jpg|png|svg)$/.test(file.name)) {
-            throw Error(video ? 'Выберите видео MP4.' : 'Выберите изображение PNG, JPEG, WebP или SVG.');
+          if (video ? !file.name.endsWith('.mp4') : !/\.(webp|jpg|png|avif|svg)$/.test(file.name)) {
+            throw Error(video ? 'Выберите видео MP4.' : 'Выберите изображение PNG, JPEG, WebP, AVIF или SVG.');
           }
           update('asset', file.name, true);
         });
@@ -1869,7 +1869,7 @@ function fields() {
     const label = element('label', 'Загрузить медиа');
     const input = element('input');
     input.type = 'file';
-    input.accept = media === 'video' ? 'video/mp4' : 'image/webp,image/jpeg,image/png,image/svg+xml';
+    input.accept = media === 'video' ? 'video/mp4' : 'image/webp,image/jpeg,image/png,image/avif,image/svg+xml';
     input.onchange = action(async () => {
       if (!input.files.length) return;
       if (comparisonFull(block)) throw Error('Удалите одну строку перед добавлением изображения.');
@@ -1877,7 +1877,7 @@ function fields() {
       if (state.project !== project || !page.blocks.includes(block)) return;
       if (comparisonFull(block)) return;
       if ((media === 'video') !== result.name.endsWith('.mp4')) {
-        throw Error(media === 'video' ? 'Выберите MP4.' : 'Выберите PNG, JPEG, WebP или SVG.');
+        throw Error(media === 'video' ? 'Выберите MP4.' : 'Выберите PNG, JPEG, WebP, AVIF или SVG.');
       }
       if (media === 'gallery') {
         block.body = [block.body.trimEnd(), result.name + '|'].filter(Boolean).join('\n');
@@ -1980,7 +1980,7 @@ function iconFields(box, block, project) {
 
 function comparisonFull(block) {
   return block?.kind === 'image_comparison' && block.body.split(/\r?\n/)
-    .filter((line) => /^(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg|svg)\s*\|/.test(line.trim())).length >= 2;
+    .filter((line) => /^(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg|avif|svg)\s*\|/.test(line.trim())).length >= 2;
 }
 
 function dialog(title, items) {
