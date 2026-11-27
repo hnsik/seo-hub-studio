@@ -74,6 +74,18 @@ def target_socket(profile, process):
     raise ValueError('Chromium не открыл сеанс для снимков.')
 
 
+def external_environment(bundle):
+    environment = os.environ.copy()
+    root = os.path.normcase(os.path.normpath(bundle))
+    kept = []
+    for entry in environment.get('PATH', '').split(os.pathsep):
+        location = os.path.normcase(os.path.normpath(entry.strip('"')))
+        if location != root and not location.startswith(root + os.sep):
+            kept.append(entry)
+    environment['PATH'] = os.pathsep.join(kept)
+    return environment
+
+
 def launch_browser(args):
     options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
@@ -82,7 +94,9 @@ def launch_browser(args):
 
     from ctypes import WinDLL, WinError, get_last_error, wintypes
 
-    # The PyInstaller bootloader adds its internal DLL folder to child processes.
+    # The bootloader sets the DLL directory and the Qt runtime hook prepends it to PATH.
+    bundle = sys._MEIPASS
+    options['env'] = external_environment(bundle)
     set_directory = WinDLL('kernel32', use_last_error=True).SetDllDirectoryW
     set_directory.argtypes = [wintypes.LPCWSTR]
     set_directory.restype = wintypes.BOOL
@@ -91,7 +105,7 @@ def launch_browser(args):
     try:
         return subprocess.Popen(args, **options)
     finally:
-        set_directory(sys._MEIPASS)
+        set_directory(bundle)
 
 
 @contextmanager

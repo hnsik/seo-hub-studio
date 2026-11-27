@@ -1,15 +1,28 @@
 from base64 import b64decode, b64encode
 from io import BytesIO
 import json
+import os
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from PIL import Image
 
-from site_screenshots import BrowserSession, ORIGIN, Resource, pixel_difference
+from site_screenshots import BrowserSession, ORIGIN, Resource, external_environment, pixel_difference
 
 
 class ScreenshotTests(TestCase):
+    def test_external_browser_receives_a_path_without_packaged_libraries(self):
+        bundle = str(Path.cwd() / 'Studio' / '_internal')
+        browser = str(Path.cwd() / 'Browser')
+        unrelated = bundle + '-unrelated'
+        original = os.pathsep.join((f'"{bundle}"', str(Path(bundle) / 'PySide6'), browser, unrelated))
+        with patch.dict(os.environ, PATH=original, STUDIO_CAPTURE_CHROMIUM='custom-browser'):
+            isolated = external_environment(bundle)
+            self.assertEqual(isolated['PATH'], os.pathsep.join((browser, unrelated)))
+            self.assertEqual(isolated['STUDIO_CAPTURE_CHROMIUM'], 'custom-browser')
+            self.assertEqual(os.environ['PATH'], original)
+
     def test_capture_waits_for_new_document_instead_of_previous_page(self):
         session = BrowserSession(Mock())
         session.call = Mock(side_effect=[{'loaderId': 'new'},

@@ -47,18 +47,30 @@ class BlockCatalogTests(unittest.TestCase):
             restored = store.restore(saved['id'], original['revision'], saved['revision'])
             self.assertEqual(restored['blocks'], original['blocks'])
 
-    def test_every_variant_survives_save_and_appears_in_export(self):
+    def test_required_catalog_and_extra_variants_survive_save_and_export(self):
+        # The required entries follow the order in §20 of FINAL V2.0.
+        required = (
+            'header', 'sticky_header', 'mobile_header', 'navigation', 'language_selector',
+            'hero', 'fullscreen_hero', 'split_hero', 'image_banner', 'video_banner',
+            'text', 'rich_text', 'image', 'gallery', 'video', 'demo', 'button', 'button_group',
+            'feature_card', 'feature_grid', 'icon_card', 'info_card', 'statistics', 'facts',
+            'comparison', 'pros_cons', 'steps', 'timeline', 'accordion', 'faq', 'tabs',
+            'carousel', 'breadcrumbs', 'contents', 'related_articles', 'article_card', 'article_grid',
+            'author', 'sources', 'last_updated', 'warning', 'age_restriction', 'responsible_gaming',
+            'affiliate_disclosure', 'contact', 'footer', 'legal_links', 'divider', 'spacer', 'custom_html',
+        )
         with TemporaryDirectory() as folder:
             store = Store(folder)
-            self.assertGreaterEqual(len(TYPES), 50)
-            blocks = [block(kind, label) for kind, label in TYPES.items()]
+            self.assertEqual(len(set(required)), 50)
+            self.assertLessEqual(set(required), set(TYPES))
+            blocks = [block(kind, label, 'Sample content') for kind, label in TYPES.items()]
             ident = store.create(project('Catalog', 'Description', '#000000', '#ffffff', blocks))['id']
             saved = store.get(ident)
             self.assertEqual(saved['blocks'], blocks)
             with ZipFile(BytesIO(export(saved, store.assets))) as archive:
                 html = archive.read('index.html').decode()
             for item in blocks:
-                if item['kind'] in VARIANTS:
+                if item['kind'] in required or item['kind'] in VARIANTS:
                     marker = ' data-block="' + item['id'] + '"'
                     self.assertEqual(html.count(marker), 1, item['kind'])
 
