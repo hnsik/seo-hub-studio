@@ -78,6 +78,150 @@ async function measureSourcePage(options, signal, local = false) {
   }
 }
 
+async function reconstructionImage(file) {
+  if (file.size > 15 * 1024 * 1024 || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+    throw Error('Выберите PNG, JPEG или WebP размером до 15 МБ.');
+  }
+  const image = await createImageBitmap(file);
+  try {
+    if (image.width * image.height > 24_000_000) throw Error('Снимок превышает 24 мегапикселя.');
+    const canvas = element('canvas');
+    const scale = Math.min(1, 1536 / Math.max(image.width, image.height));
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const drawing = canvas.getContext('2d', {alpha: false});
+    drawing.fillStyle = '#fff';
+    drawing.fillRect(0, 0, canvas.width, canvas.height);
+    drawing.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.84).split(',')[1];
+  } finally {
+    image.close();
+  }
+}
+
+function openDesignReconstruction(initialUrl) {
+  const from = comparisonSelect('Референс', [['URL страницы', 'url'], ['Локальный снимок', 'screenshot']]);
+  const provider = comparisonSelect('Провайдер', [['OpenAI', 'openai'], ['Google Gemini', 'gemini'], ['Anthropic Claude', 'anthropic']]);
+  const link = element('input');
+  link.type = 'url';
+  link.value = initialUrl;
+  const file = element('input');
+  file.type = 'file';
+  file.accept = 'image/png,image/jpeg,image/webp';
+  const model = element('input');
+  model.maxLength = 150;
+  model.required = true;
+  const key = element('input');
+  key.type = 'password';
+  key.autocomplete = 'off';
+  key.required = true;
+  const language = element('input');
+  language.value = state.project ? activePage().lang : 'ru';
+  language.maxLength = 24;
+  language.required = true;
+  const goal = element('textarea');
+  goal.maxLength = 2000;
+  goal.required = true;
+  const consent = element('input');
+  consent.type = 'checkbox';
+  consent.required = true;
+  const confirmation = element('label');
+  const consentText = document.createTextNode('');
+  confirmation.append(consentText, consent);
+  const generate = element('button', 'Подготовить проект');
+  const saveDraft = element('button', 'Создать редактируемый проект', 'primary');
+  const saveTemplate = element('button', 'Сохранить как шаблон');
+  saveDraft.disabled = saveTemplate.disabled = true;
+  const actions = element('div', undefined, 'segments');
+  actions.append(saveDraft, saveTemplate);
+  const feedback = element('p');
+  feedback.setAttribute('role', 'status');
+  const review = element('div');
+  const controller = new AbortController();
+  $('dialog').addEventListener('close', () => controller.abort(), {once: true});
+  let draft;
+
+  function label(text, control) {
+    const field = element('label', text);
+    field.append(control);
+    return field;
+  }
+  const urlField = label('URL референса', link);
+  const fileField = label('Снимок страницы', file);
+  urlField.classList.add('reconstruction-source');
+  fileField.classList.add('reconstruction-source');
+  from.input.onchange = () => {
+    const screenshot = from.input.value === 'screenshot';
+    urlField.hidden = screenshot;
+    fileField.hidden = !screenshot;
+    link.required = !screenshot;
+    file.required = screenshot;
+    consent.checked = false;
+    consentText.data = screenshot
+      ? 'Разрешаю отправить уменьшенную копию снимка и задание провайдеру. Запрос может быть платным.'
+      : 'Разрешаю отправить характеристики блоков и палитры страницы и задание провайдеру. Запрос может быть платным.';
+  };
+  generate.onclick = async () => {
+    const screenshot = from.input.value === 'screenshot';
+    if (![screenshot ? file : link, goal, model, key, language, consent].every(field => field.reportValidity())) return;
+    const payload = {provider: provider.input.value, model: model.value, key: key.value,
+      goal: goal.value, language: language.value, max_tokens: 2000, confirmed: true};
+    draft = undefined;
+    generate.disabled = saveDraft.disabled = saveTemplate.disabled = true;
+    review.replaceChildren();
+    consent.checked = false;
+    feedback.textContent = 'Готовим референс и черновик…';
+    try {
+      if (screenshot) payload.screenshot = await reconstructionImage(file.files[0]);
+      else {
+        const source = await measureSourcePage({url: link.value}, controller.signal);
+        Object.assign(payload, {token: source.token, styles: source.styles});
+      }
+      controller.signal.throwIfAborted();
+      const result = await api('design-reconstruction/draft', payload);
+      if (controller.signal.aborted) return;
+      draft = result.draft;
+      const frame = element('iframe', undefined, 'template-preview');
+      frame.title = 'Черновик нового сайта';
+      frame.setAttribute('sandbox', '');
+      frame.src = '/design-reconstruction/' + draft;
+      const blocks = element('ul');
+      for (const item of result.blocks) blocks.append(element('li', item.title || catalog.types[item.kind]));
+      review.append(element('h3', result.name), element('p', result.description), frame, blocks);
+      feedback.textContent = 'Проверьте черновик перед созданием проекта.';
+      saveDraft.disabled = saveTemplate.disabled = false;
+    } catch (error) {
+      if (!controller.signal.aborted) feedback.textContent = error.message;
+    } finally {
+      generate.disabled = false;
+    }
+  };
+  async function complete(event) {
+    saveDraft.disabled = saveTemplate.disabled = generate.disabled = true;
+    try {
+      if (event.currentTarget === saveTemplate) {
+        await api('design-reconstruction/create', {draft, template: true});
+        if (!controller.signal.aborted) feedback.textContent = 'Шаблон сохранён в разделе «Мои шаблоны».';
+      } else {
+        await create('design-reconstruction/create', {draft});
+        if (!controller.signal.aborted) $('dialog').close();
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) feedback.textContent = error.message;
+      saveDraft.disabled = saveTemplate.disabled = false;
+    } finally {
+      generate.disabled = false;
+    }
+  }
+  saveDraft.onclick = saveTemplate.onclick = complete;
+  $('dialog-title').textContent = 'Реконструкция с AI';
+  $('dialog-body').replaceChildren(from.field, urlField, fileField, label('Тема и назначение нового сайта', goal),
+    label('Код языка', language), provider.field, label('Модель', model), label('Ключ API', key), confirmation,
+    generate, feedback, review, actions);
+  from.input.onchange();
+  from.input.focus();
+}
+
 async function chooseImportedComponent(source, project, slug, signal) {
   const device = comparisonSelect('Профиль исходного макета', comparisonDevices);
   const picker = comparisonSelect('Секция исходного макета', []);

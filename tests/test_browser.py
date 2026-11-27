@@ -1746,7 +1746,10 @@ class BrowserTests(unittest.TestCase):
                 'buffer': b'<html lang="en"><h1>Original title</h1><p>Article text.</p></html>',
             })
             page.get_by_role('button', name='Импортировать файл').click()
-            page.get_by_role('dialog', name='Результат импорта').get_by_role('button', name='Закрыть').click()
+            imported = page.get_by_role('dialog', name='Результат импорта')
+            imported.get_by_role('button', name='Сохранить импорт как шаблон').click()
+            expect(imported.get_by_role('status')).to_contain_text('Шаблон сохранён')
+            imported.get_by_role('button', name='Закрыть').click()
             project_frame = page.frame_locator('#preview')
             expect(project_frame.locator('h1')).to_have_text('Original title')
             page.get_by_label('Заголовок блока').fill('Edited title')
@@ -2018,6 +2021,64 @@ class BrowserTests(unittest.TestCase):
                 self.assertIn(f'id="{destination}"', markup)
                 self.assertIn(f'href="#{destination}">Jump to imported detail', markup)
                 self.assertEqual(rebuilt['container_layout'][group[0]['containers'][0]]['mobile']['columns'], 1)
+            browser.close()
+
+    def test_screenshot_reconstruction_previews_and_saves_editable_blocks(self):
+        import json
+        from test_image_processing import raster_fixture
+
+        candidate = {'name': 'Garden workshop', 'description': 'Learn about local plants', 'background': '#204030',
+                     'accent': '#98d080', 'text_color': '#ffffff',
+                     'blocks': [{'kind': 'hero', 'title': 'Garden workshop', 'body': 'Bring a notebook.', 'align': 'center'},
+                                {'kind': 'features', 'title': 'Course topics', 'body': 'Soil|Basics\nDesign|Your plot',
+                                 'columns': 3}]}
+        with (TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools,
+              patch('design_reconstruction.ai_content.generate', return_value=json.dumps(candidate)) as generate):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 950}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}', wait_until='networkidle')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_role('button', name='Импорт HTML').click()
+            page.get_by_role('button', name='Реконструкция с AI').click()
+            modal = page.get_by_role('dialog', name='Реконструкция с AI')
+            modal.get_by_label('Референс', exact=True).select_option('screenshot')
+            expect(modal.get_by_label('URL референса', exact=True)).to_be_hidden()
+            modal.get_by_label('Снимок страницы').set_input_files(
+                {'name': 'reference.png', 'mimeType': 'image/png', 'buffer': raster_fixture()})
+            modal.get_by_label('Тема и назначение нового сайта').fill('Plant workshop and garden design')
+            modal.get_by_label('Код языка').fill('en')
+            modal.get_by_label('Модель', exact=True).fill('test-vision')
+            modal.get_by_label('Ключ API').fill('synthetickey')
+            modal.get_by_role('button', name='Подготовить проект').click()
+            generate.assert_not_called()
+            modal.get_by_role('checkbox').check()
+            modal.get_by_role('button', name='Подготовить проект').click()
+            preview = modal.frame_locator('iframe[title="Черновик нового сайта"]')
+            expect(preview.get_by_role('heading', name='Garden workshop')).to_be_visible()
+            self.assertEqual(len(server.store.list()), 3)
+            self.assertTrue(generate.call_args.kwargs['image'].startswith(b'\xff\xd8\xff'))
+            modal.get_by_role('button', name='Сохранить как шаблон').click()
+            expect(modal.get_by_role('status')).to_contain_text('Шаблон сохранён')
+            self.assertEqual(len(server.store.list()), 3)
+            modal.get_by_role('checkbox').check()
+            modal.get_by_role('button', name='Подготовить проект').click()
+            expect(preview.get_by_role('heading', name='Garden workshop')).to_be_visible()
+            modal.get_by_role('button', name='Создать редактируемый проект').click()
+            expect(page.locator('#name')).to_have_text('Garden workshop')
+            expect(modal).to_be_hidden()
+            page.reload(wait_until='networkidle')
+            page.locator('#projects').get_by_role('button', name='Garden workshop', exact=True).click()
+            expect(page.locator('#name')).to_have_text('Garden workshop')
+            page.locator('#blocks').get_by_text('Course topics').click()
+            page.get_by_label('Заголовок блока', exact=True).fill('Edited topics')
+            page.locator('#save').click()
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            exported = open_exported_page(browser, download.value.path(), 390)
+            expect(exported.get_by_role('heading', name='Garden workshop')).to_be_visible()
+            expect(exported.get_by_role('heading', name='Edited topics')).to_be_visible()
+            self.assertEqual(exported.locator('.cards').evaluate(
+                '(element) => getComputedStyle(element).gridTemplateColumns.split(" ").length'), 1)
             browser.close()
 
     def test_template_library_edit_preview_and_exchange(self):
@@ -2942,16 +3003,20 @@ class BrowserTests(unittest.TestCase):
                 result.get_by_role('button', name='Сравнить с исходным макетом').click()
                 live = page.get_by_role('dialog', name='Сравнение после импорта')
                 live.get_by_label('Профиль', exact=True).select_option('390')
-                live.get_by_role('button', name='Снять PNG для сравнения').click()
                 images = page.get_by_role('dialog', name='PNG-снимки после импорта')
                 for width, height in ((390, 844), (768, 1024), (1366, 900)):
-                    if width != 390:
-                        images.get_by_label('Профиль снимков').select_option(str(width))
-                        images.get_by_role('button', name='Снять PNG выбранного профиля').click()
+                    with page.expect_response('**/api/import-capture/screenshots', timeout=45000) as captured:
+                        if width == 390:
+                            live.get_by_role('button', name='Снять PNG для сравнения').click()
+                        else:
+                            images.get_by_label('Профиль снимков').select_option(str(width))
+                            images.get_by_role('button', name='Снять PNG выбранного профиля').click()
+                    if not captured.value.ok:
+                        self.fail(f'Chromium capture on {width}px: {captured.value.json()["error"]}')
                     source = images.get_by_role('img', name='Снимок — Исходный сайт')
                     rebuilt = images.get_by_role('img', name='Снимок — Реконструированный сайт')
                     for canvas in (source, rebuilt):
-                        expect(canvas).to_be_visible(timeout=45000)
+                        expect(canvas).to_be_visible()
                         expect(canvas).to_have_js_property('width', width)
                         expect(canvas).to_have_js_property('height', height)
                     expected_background = [153, 187, 221, 255] if width == 390 else [170, 204, 238, 255]

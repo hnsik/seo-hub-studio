@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 from shutil import which
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 from time import monotonic, sleep
@@ -73,6 +74,26 @@ def target_socket(profile, process):
     raise ValueError('Chromium не открыл сеанс для снимков.')
 
 
+def launch_browser(args):
+    options = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+    if os.name != 'nt' or not getattr(sys, 'frozen', False):
+        return subprocess.Popen(args, **options)
+
+    from ctypes import WinDLL, WinError, get_last_error, wintypes
+
+    # The PyInstaller bootloader adds its internal DLL folder to child processes.
+    set_directory = WinDLL('kernel32', use_last_error=True).SetDllDirectoryW
+    set_directory.argtypes = [wintypes.LPCWSTR]
+    set_directory.restype = wintypes.BOOL
+    if not set_directory(None):
+        raise WinError(get_last_error())
+    try:
+        return subprocess.Popen(args, **options)
+    finally:
+        set_directory(sys._MEIPASS)
+
+
 @contextmanager
 def isolated_chromium(program):
     try:
@@ -90,8 +111,7 @@ def isolated_chromium(program):
                     '--disable-component-update', '--disable-extensions', '--disable-sync', '--no-proxy-server',
                     '--disable-breakpad', '--disable-crash-reporter', '--host-resolver-rules=MAP * ~NOTFOUND',
                     '--force-color-profile=srgb', '--hide-scrollbars', 'about:blank']
-            process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                       creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            process = launch_browser(args)
             try:
                 endpoint = target_socket(profile, process)
                 phase = 'подключение к локальному браузеру'
@@ -134,7 +154,6 @@ class BrowserSession:
         self.socket = socket
         self.serial = 0
         self.deadline = monotonic() + 24
-        self.loaded = set()
         self.resources = {}
         self.remaining = 28 * 1024 * 1024
         self.phase = 'настройка браузера'
@@ -148,8 +167,6 @@ class BrowserSession:
         message = json.loads(self.socket.recv(timeout=max(0, self.deadline - monotonic())))
         if message.get('method') == 'Fetch.requestPaused':
             self.serve(message['params'])
-        elif message.get('method') == 'Page.lifecycleEvent' and message['params']['name'] == 'load':
-            self.loaded.add(message['params']['loaderId'])
         return message
 
     def call(self, method, **parameters):
@@ -183,12 +200,20 @@ class BrowserSession:
     def photograph(self, path, resources, width, height):
         self.resources = {ORIGIN + name: item for name, item in resources.items()}
         self.remaining = 28 * 1024 * 1024
-        self.phase = 'открытие страницы'
+        self.phase = 'переход к локальному снимку'
         navigation = self.call('Page.navigate', url=ORIGIN + path)
         if navigation.get('errorText') or not navigation.get('loaderId'):
             raise ValueError('Страница не открылась для захвата.')
-        while navigation['loaderId'] not in self.loaded:
-            self.receive()
+        self.phase = 'ожидание документа'
+        deadline = monotonic() + 8
+        while True:
+            state = self.call('Runtime.evaluate', returnByValue=True,
+                              expression='[location.href, document.readyState]').get('result', {}).get('value')
+            if state == [ORIGIN + path, 'complete']:
+                break
+            if monotonic() >= deadline:
+                raise ValueError('Документ Chromium не загрузился для захвата.')
+            sleep(0.08)
         self.phase = 'проверка готовности ресурсов'
         deadline = monotonic() + 3
         while True:
@@ -243,7 +268,6 @@ def take_pair(source, source_policy, project, directory, width):
                 rebuilt_resources['/assets/' + asset.name] = Resource(asset, mime)
         with isolated_chromium(program) as browser:
             browser.call('Page.enable')
-            browser.call('Page.setLifecycleEventsEnabled', enabled=True)
             browser.call('Fetch.enable', patterns=[{'urlPattern': '*'}])
             browser.call('Emulation.setScriptExecutionDisabled', value=True)
             browser.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-reduced-motion', 'value': 'reduce'}])

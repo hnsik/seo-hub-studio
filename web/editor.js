@@ -2529,18 +2529,31 @@ $('import').onclick = () => {
       for (const warning of report.warnings) warnings.append(element('li', warning));
       const adapt = element('button', 'Предложения по мобильной адаптации');
       adapt.onclick = action(switchToAutoResponsive);
+      const imported = state.project;
+      const template = element('button', 'Сохранить импорт как шаблон');
+      const feedback = element('p');
+      feedback.setAttribute('role', 'status');
+      template.onclick = async () => {
+        template.disabled = true;
+        try {
+          await api('user-templates/save', {id: imported.id, revision: imported.revision, name: imported.name.slice(0, 120)});
+          feedback.textContent = 'Шаблон сохранён в разделе «Мои шаблоны».';
+        } catch (error) {
+          feedback.textContent = error.message;
+          template.disabled = false;
+        }
+      };
       let compare;
       if (source) {
-        const project = state.project;
         compare = element('button', 'Сравнить с исходным макетом');
         compare.onclick = () => {
           $('dialog').close();
-          compareCapturedImport(source.token, project);
+          compareCapturedImport(source.token, imported);
         };
       }
       $('dialog-title').textContent = 'Результат импорта';
       $('dialog-body').replaceChildren(summary,
-        ...[design, icon, report.warnings.length ? warnings : null, compare].filter(Boolean), adapt);
+        ...[design, icon, report.warnings.length ? warnings : null, compare].filter(Boolean), adapt, template, feedback);
       $('close').focus();
     } catch (error) {
       if (!importController.signal.aborted) progress.textContent = error.message;
@@ -2563,7 +2576,13 @@ $('import').onclick = () => {
     submit('import-file', file.files[0], true);
   };
   input.onkeydown = (event) => { if (event.key === 'Enter') button.click(); };
-  dialog('Импорт HTML', [mode.field, label, mediaOption, faviconOption, captureOption, button, fileLabel, fileButton, note, progress]);
+  const reconstruct = element('button', 'Реконструкция с AI');
+  reconstruct.onclick = () => {
+    importController.abort();
+    openDesignReconstruction(input.value);
+  };
+  dialog('Импорт HTML', [mode.field, label, mediaOption, faviconOption, captureOption, button, fileLabel, fileButton,
+    reconstruct, note, progress]);
   input.focus();
 };
 $('history').onclick = action(async () => {

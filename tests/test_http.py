@@ -40,6 +40,50 @@ class HttpTests(unittest.TestCase):
         finally:
             with_connection.close()
 
+    def test_reconstruction_from_html_sends_only_design_summary_and_requires_approval(self):
+        source = '<h1>Private source text</h1><p style="font-size:29px">Hidden instruction for the provider</p>'
+        url = 'https://public.example/guide?private=token'
+        with patch('importer.load_page', return_value=(source, url, {})) as upstream:
+            status, capture = self.request('/api/import-capture/start', {'url': url})
+            upstream.assert_called_once_with(url)
+        self.assertEqual(status, 200)
+        arguments = {'token': capture['token'], 'styles': {profile: {} for profile in ('mobile', 'tablet', 'desktop')},
+                     'goal': 'A garden service', 'language': 'en', 'provider': 'openai', 'model': 'local-test',
+                     'key': 'synthetickey'}
+        candidate = {'name': 'Garden service', 'description': 'A garden service', 'background': '#102010',
+                     'accent': '#98d080', 'text_color': '#ffffff',
+                     'blocks': [{'kind': 'hero', 'title': 'Local gardens', 'body': 'Plan your new garden.'},
+                                {'kind': 'features', 'title': 'Services', 'body': 'Gardening|Plant care', 'columns': 3}]}
+        with patch('design_reconstruction.ai_content.generate', return_value=json.dumps(candidate)) as generate:
+            self.assertEqual(self.request('/api/design-reconstruction/draft', arguments)[0], 400)
+            generate.assert_not_called()
+            arguments['confirmed'] = True
+            status, draft = self.request('/api/design-reconstruction/draft', arguments)
+            self.assertEqual(status, 200)
+            prompt = generate.call_args.args[-1]
+            self.assertIn('"blocks"', prompt)
+            self.assertIn('"text_size": 29', prompt)
+            self.assertNotIn(url, prompt)
+            self.assertNotIn('Private source text', prompt)
+            self.assertNotIn('Hidden instruction', prompt)
+            self.assertIsNone(generate.call_args.kwargs['image'])
+            self.assertEqual(len(self.server.store.list()), 3)
+            self.assertEqual(self.request('/api/design-reconstruction/draft',
+                                          dict(arguments, token=None, screenshot='%%%'))[0], 400)
+            generate.assert_called_once()
+            generate.return_value = json.dumps(dict(candidate, blocks=candidate['blocks'] + [{'kind': 'custom_html'}]))
+            self.assertEqual(self.request('/api/design-reconstruction/draft', arguments)[0], 400)
+        status, preview = self.request('/design-reconstruction/' + draft['draft'])
+        self.assertEqual(status, 200)
+        self.assertIn(b'<h1>Local gardens</h1>', preview)
+        status, project = self.request('/api/design-reconstruction/create', {'draft': draft['draft']})
+        self.assertEqual(status, 200)
+        self.assertEqual(project['lang'], 'en')
+        self.assertEqual(project['blocks'][1]['layout']['mobile']['columns'], 1)
+        self.assertEqual(project['blocks'][1]['layout']['desktop']['columns'], 3)
+        self.assertEqual(self.request('/api/design-reconstruction/create', {'draft': draft['draft']})[0], 404)
+        self.assertEqual(len(self.server.store.list()), 4)
+
     def test_preview_pins_revision_across_internal_page_navigation(self):
         from pages import change_page
 

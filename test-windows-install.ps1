@@ -129,6 +129,12 @@ Path(sys.argv[1]).write_bytes(example_font())
     if (-not $inserted.first -or $inserted.project.revision -ne ($imported.revision + 1)) {
         throw 'The installed editor could not insert the saved component.'
     }
+    $body = @{ token = $source.token; styles = @{ mobile = @{}; tablet = @{}; desktop = @{} };
+        provider = 'openai'; model = 'test-no-send'; key = 'synthetickey'; goal = 'Test garden'; language = 'en';
+        confirmed = $false } | ConvertTo-Json -Depth 4 -Compress
+    $blocked = Invoke-WebRequest -Method Post -Uri "$origin/api/design-reconstruction/draft" -Headers $headers `
+        -Body $body -ContentType 'application/json' -SkipHttpErrorCheck -TimeoutSec 10
+    if ($blocked.StatusCode -ne 400) { throw 'The installed editor did not enforce reconstruction consent.' }
     $body = @{ token = $source.token; width = 390 } | ConvertTo-Json -Compress
     $pair = Invoke-RestMethod -Method Post -Uri "$origin/api/import-capture/screenshots" -Headers $headers `
         -Body $body -ContentType 'application/json' -TimeoutSec 50

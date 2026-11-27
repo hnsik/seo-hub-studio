@@ -2,7 +2,7 @@ from base64 import b64decode, b64encode
 from io import BytesIO
 import json
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -10,6 +10,19 @@ from site_screenshots import BrowserSession, ORIGIN, Resource, pixel_difference
 
 
 class ScreenshotTests(TestCase):
+    def test_capture_waits_for_new_document_instead_of_previous_page(self):
+        session = BrowserSession(Mock())
+        session.call = Mock(side_effect=[{'loaderId': 'new'},
+                                        {'result': {'value': [ORIGIN + '/source', 'complete']}},
+                                        {'result': {'value': [ORIGIN + '/project', 'interactive']}},
+                                        {'result': {'value': [ORIGIN + '/project', 'complete']}},
+                                        {'result': {'value': True}}, {'data': 'image'}])
+        with patch('site_screenshots.sleep'):
+            self.assertEqual(session.photograph('/project', {}, 390, 844), 'image')
+        self.assertEqual([call.args[0] for call in session.call.call_args_list],
+                         ['Page.navigate', 'Runtime.evaluate', 'Runtime.evaluate', 'Runtime.evaluate',
+                          'Runtime.evaluate', 'Page.captureScreenshot'])
+
     def test_opencv_counts_pixels_with_any_color_channel_changed(self):
         def png(image):
             output = BytesIO()

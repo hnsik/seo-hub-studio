@@ -172,6 +172,7 @@ dialog::backdrop{background:#05070bbb}
 .import-comparison-report ul{margin-block:6px;padding-inline-start:24px}
 
 .template-preview{display:block;width:100%;height:48vh;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+.reconstruction-source[hidden]{display:none}
 
 .rank-results{overflow-x:auto}
 .rank-results table{width:100%;border-collapse:collapse}

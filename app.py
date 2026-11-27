@@ -31,6 +31,7 @@ from site_audit import check_site
 from storage import Conflict, Store, clean
 import ai_content
 import ai_images
+import design_reconstruction
 import analytics
 import traffic_analytics
 import cloudflare_pages
@@ -305,6 +306,10 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith('/import-capture/'):
                 capture = self.server.import_captures.get(path.removeprefix('/import-capture/'))
                 return self.reply(capture.document, 'text/html; charset=utf-8', capture=True)
+            if path.startswith('/design-reconstruction/'):
+                project = self.server.design_drafts.get(path.removeprefix('/design-reconstruction/'))
+                html, _ = render(project, directory, preview=True)
+                return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)
             if path == '/api/page-source':
                 project = store.get(query.get('id', [''])[0])
                 html, _ = render(project, directory, slug=query.get('page', [''])[0])
@@ -773,6 +778,15 @@ class Handler(BaseHTTPRequestHandler):
             project = store.snapshot(*source.project, include_current=True)
             return self.json(site_screenshots.take_pair(source.document, import_capture.CAPTURE_POLICY,
                                                        project, directory, data.get('width')))
+        if path == '/api/design-reconstruction/draft':
+            reference = None
+            if data.get('token') is not None:
+                capture = self.server.import_captures.get(data['token'])
+                styles = import_capture.validate_measurements(data.get('styles'), capture.probes)
+                reference = design_reconstruction.source_structure(capture, styles)
+            return self.json(self.server.design_drafts.generate(data, reference))
+        if path == '/api/design-reconstruction/create':
+            return self.json(self.server.design_drafts.create(store, data.get('draft'), as_template=data.get('template') is True))
         if path == '/api/duplicate':
             project = store.get(data.get('id'))
             project['name'] = project['name'][:130] + ' — копия'
@@ -921,6 +935,7 @@ def make_server(root, port=0):
     server.ai_image_drafts = ai_images.Drafts()
     server.mobile_loads = mobile_load.Runs()
     server.import_captures = import_capture.Captures()
+    server.design_drafts = design_reconstruction.Drafts()
     with server.store.connect() as db:
         research.create_tables(db)
         cluster_plans.create_tables(db)
