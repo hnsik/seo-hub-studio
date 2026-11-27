@@ -962,6 +962,7 @@ function responsiveFields(box, page) {
   }
   const devices = { mobile: 'Смартфон', tablet: 'Планшет', desktop: 'Десктоп' };
   const choices = element('select');
+  choices.setAttribute('aria-label', 'Устройство');
   Object.entries(devices).forEach(([key, caption]) => choices.add(new Option(caption, key)));
   choices.value = responsiveDevice;
   choices.onchange = () => {
@@ -1153,6 +1154,8 @@ function responsiveFields(box, page) {
       if (device === responsiveDevice && block.id === state.selected && state.tab === 'responsive') fields();
     });
     box.append(wrap('Изображение для устройства', input),
+      selection('crop_ratio', 'Пропорции кадра', {square: 'Квадрат · 1:1', landscape: 'Горизонтальный · 16:9',
+        portrait: 'Портрет · 4:5', vertical: 'Вертикальный · 9:16'}),
       selection('crop', 'Фокус кадрирования', {center:'По центру', top:'Сверху', bottom:'Снизу', left:'Слева', right:'Справа'}));
     if (device === 'mobile' && (layout.image || block.image)) {
       const optimize = element('button', 'Создать облегчённую WebP-копию');
@@ -2458,7 +2461,7 @@ $('import').onclick = () => {
   input.placeholder = 'https://example.com/';
   const label = element('label', 'Адрес публичной страницы');
   label.append(input);
-  const note = element('small', 'Заголовки, текст и метаданные станут редактируемыми блоками. Используются стили редактора.');
+  const note = element('small', 'Заголовки, текст и метаданные станут редактируемыми блоками. Поддерживаемые встроенные стили и варианты главного изображения можно изменить после импорта.');
   const mediaOption = element('label', 'Изображения с разрешением на использование');
   const media = element('select');
   media.add(new Option('Пропустить изображения', 'none'));
@@ -2487,13 +2490,17 @@ $('import').onclick = () => {
       const report = await create(endpoint, payload, raw);
       if (!$('dialog').open || !button.isConnected) return;
       const summary = element('p', `Блоков: ${report.blocks} · Ссылок: ${report.links} · Изображений: ${report.images}`);
+      const adapted = [report.responsive_images ? `Адаптивных версий изображения: ${report.responsive_images}` : '',
+        report.styled_blocks ? `Блоков с перенесённым оформлением: ${report.styled_blocks}` : '',
+        report.containers ? `Контейнеров с раскладкой: ${report.containers}` : ''].filter(Boolean);
+      const design = adapted.length ? element('p', adapted.join(' · ')) : null;
       const icon = report.favicon ? element('p', 'Значок сайта перенесён.') : null;
       const warnings = element('ul');
       for (const warning of report.warnings) warnings.append(element('li', warning));
       const adapt = element('button', 'Предложения по мобильной адаптации');
       adapt.onclick = action(switchToAutoResponsive);
       $('dialog-title').textContent = 'Результат импорта';
-      $('dialog-body').replaceChildren(summary, ...[icon, report.warnings.length ? warnings : null].filter(Boolean), adapt);
+      $('dialog-body').replaceChildren(summary, ...[design, icon, report.warnings.length ? warnings : null].filter(Boolean), adapt);
       $('close').focus();
     } catch (error) {
       progress.textContent = error.message;

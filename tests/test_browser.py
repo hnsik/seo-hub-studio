@@ -1772,6 +1772,93 @@ class BrowserTests(unittest.TestCase):
                 self.assertIn('<h1>Edited title</h1>', archive.read('index.html').decode())
             browser.close()
 
+    def test_url_import_preserves_mobile_images_and_editable_inline_appearance(self):
+        from io import BytesIO
+        from PIL import Image
+
+        html = b'''<html lang="en"><head><meta property="og:image" content="/social.webp"></head>
+        <body style="background-color:#eef; color:#17223c">
+        <h1 style="font-size:38px">Reference article</h1>
+        <picture>
+          <source media="(max-width: 599px)" type="image/avif" srcset="/phone.avif">
+          <source media="(min-width: 600px) and (max-width: 1023px)" srcset="/tablet.webp">
+          <img src="/desktop.webp" alt="Article cover">
+        </picture>
+        <section style="background:linear-gradient(90deg,#def,#edf); padding:24px; border-radius:12px">
+          <h2 style="font-size:28px">Details</h2><p style="font-size:18px">Readable info.</p>
+        </section><section style="display:grid;grid-template-columns:1fr 1fr;gap:18px">
+          <article><h2>One card</h2><p>Alpha</p></article><article><h2>Another card</h2><p>Beta</p></article>
+        </section></body></html>'''
+        fixtures = Path(__file__).resolve().parents[1] / 'web/assets'
+        phone = BytesIO()
+        Image.new('RGB', (160, 120), '#3274ab').save(phone, 'AVIF')
+        samples = {key: (fixtures / name).read_bytes() for key, name in {
+            'tablet.webp': 'crash.webp', 'desktop.webp': 'pickaxe.webp', 'social.webp': 'avia.webp'}.items()}
+        samples['phone.avif'] = phone.getvalue()
+        filenames = {key: sha256(payload).hexdigest() + '.' + key.rsplit('.', 1)[-1] for key, payload in samples.items()}
+
+        def fetch(url, types, _limit, **_kwargs):
+            if url == 'https://example.org/reference' and 'text/html' in types:
+                return html, url, 'utf-8'
+            return samples[url.rsplit('/', 1)[-1]], url, 'utf-8'
+
+        with (TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools,
+              patch('importer.fetch_resource', side_effect=fetch) as requests):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 950}, accept_downloads=True)
+            origin = f'http://127.0.0.1:{server.server_port}'
+            page.goto(origin, wait_until='networkidle')
+            page.get_by_role('button', name='Импорт HTML').click()
+            page.get_by_label('Адрес публичной страницы').fill('https://example.org/reference')
+            page.get_by_label('Изображения с разрешением на использование').select_option('hero')
+            page.get_by_role('button', name='Импортировать URL').click()
+            report = page.get_by_role('dialog', name='Результат импорта')
+            expect(report).to_contain_text('Адаптивных версий изображения: 2')
+            expect(report).to_contain_text('Блоков с перенесённым оформлением: 2')
+            expect(report).to_contain_text('Контейнеров с раскладкой: 1')
+            report.get_by_role('button', name='Закрыть', exact=True).click()
+            preview = page.frame_locator('#preview')
+            expect(preview.locator('h1')).to_have_css('font-size', '38px')
+            expect(preview.locator('h2', has_text='Details')).to_have_css('font-size', '28px')
+            expect(preview.get_by_text('Readable info.')).to_have_css('font-size', '18px')
+            expect(preview.locator('.text', has_text='Readable info.')).to_have_css('border-radius', '12px')
+            page.get_by_label('Заголовок блока').fill('Edited reference')
+            expect(preview.locator('h1')).to_have_text('Edited reference')
+            page.get_by_role('button', name='Смартфон', exact=True).click()
+            page.get_by_role('button', name='Адаптивность', exact=True).click()
+            for device, ratio in (('mobile', 'square'), ('tablet', 'portrait'), ('desktop', 'landscape')):
+                page.get_by_label('Устройство', exact=True).select_option(device)
+                page.get_by_label('Пропорции кадра').select_option(ratio)
+            expect(preview.get_by_alt_text('Article cover')).to_have_css('aspect-ratio', '16 / 9')
+            page.reload(wait_until='networkidle')
+            page.get_by_role('button', name='Reference article', exact=True).click()
+            expect(preview.locator('h1')).to_have_text('Edited reference')
+            saved = next(item for item in server.store.list() if item['name'] == 'Reference article')
+            self.assertEqual(server.store.get(saved['id'])['social_image'], filenames['social.webp'])
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(download.value.path()) as archive:
+                for filename in filenames.values():
+                    self.assertIn('assets/' + filename, archive.namelist())
+            for width, variant, ratio in ((390, 'phone.avif', '1 / 1'), (768, 'tablet.webp', '4 / 5'),
+                                          (1366, 'desktop.webp', '16 / 9')):
+                exported = open_exported_page(browser, download.value.path(), width)
+                cover = exported.get_by_alt_text('Article cover')
+                expect(cover).to_have_js_property('currentSrc', 'https://export.example/assets/' + filenames[variant])
+                expect(cover).to_have_css('aspect-ratio', ratio)
+                expect(cover).to_have_css('object-fit', 'cover')
+                dimensions = cover.bounding_box()
+                horizontal, vertical = map(int, ratio.split(' / '))
+                self.assertAlmostEqual(dimensions['width'] / dimensions['height'], horizontal / vertical, places=2)
+                expect(exported.get_by_role('heading', level=1)).to_have_text('Edited reference')
+                grid = exported.locator('[data-container]')
+                expect(grid).to_have_css('gap', '18px')
+                self.assertEqual(grid.evaluate('(node) => getComputedStyle(node).gridTemplateColumns.split(" ").length'),
+                                 1 if width < 600 else 2)
+                exported.close()
+            self.assertEqual(requests.call_count, 5)
+            browser.close()
+
     def test_template_library_edit_preview_and_exchange(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

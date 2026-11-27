@@ -3,7 +3,7 @@ import re
 
 from animations import animation_css, clean_animation
 from backgrounds import clean_layers
-from block_catalog import FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH
+from block_catalog import FIXED_ORDER_TYPES, HERO_TYPES, MAX_CONTAINER_DEPTH
 
 DEVICES = ('mobile', 'tablet', 'desktop')
 QUERIES = {
@@ -14,6 +14,7 @@ QUERIES = {
 ALIGNMENTS = ('left', 'center', 'right')
 PLACEMENTS = {'left': 'start', 'center': 'center', 'right': 'end'}
 CROPS = ('center', 'top', 'bottom', 'left', 'right')
+CROP_RATIOS = {'square': '1/1', 'landscape': '16/9', 'portrait': '4/5', 'vertical': '9/16'}
 FONTS = {'system': 'system-ui,sans-serif', 'serif': 'Georgia,serif', 'mono': 'ui-monospace,monospace'}
 SHADOWS = {'none': 'none', 'soft': '0 4px 16px #0004', 'strong': '0 10px 28px #0008'}
 COLORS = ('button_color', 'text_color', 'background_color', 'border_color', 'gradient_from', 'gradient_to',
@@ -89,7 +90,7 @@ def clean_layout(raw):
     if not isinstance(raw, dict) or set(raw) - set(DEVICES):
         raise ValueError('Некорректные настройки адаптивности.')
     result = {}
-    keys = {*NUMERIC, *COLORS, *FLAGS, 'align', 'image', 'crop', 'placement', 'font', 'shadow', 'weight',
+    keys = {*NUMERIC, *COLORS, *FLAGS, 'align', 'image', 'crop', 'crop_ratio', 'placement', 'font', 'shadow', 'weight',
             'position', 'animation', 'background', 'table_phone'}
     for device, entry in raw.items():
         if not isinstance(entry, dict) or set(entry) - keys:
@@ -116,7 +117,8 @@ def clean_layout(raw):
                 raise ValueError('Некорректный переключатель адаптивности.')
             if value:
                 settings[key] = True
-        for key, choices in (('align', ALIGNMENTS), ('crop', CROPS), ('placement', ALIGNMENTS)):
+        for key, choices in (('align', ALIGNMENTS), ('crop', CROPS), ('crop_ratio', tuple(CROP_RATIOS)),
+                             ('placement', ALIGNMENTS)):
             value = entry.get(key, '')
             if value not in ('', *choices):
                 raise ValueError('Некорректное выравнивание или кадрирование.')
@@ -361,6 +363,11 @@ def styles(blocks):
                 rules.append(f'{selector} video{{width:{settings["video_width"]}%}}')
             if 'crop' in settings:
                 rules.append(f'{selector} img{{object-position:{settings["crop"]}}}')
+            if 'crop_ratio' in settings:
+                ratio = CROP_RATIOS[settings['crop_ratio']]
+                width = '' if block['kind'] in HERO_TYPES else 'width:100%;'
+                fit = 'contain' if settings.get('fit_media') else 'cover'
+                rules.append(f'{selector} img{{{width}height:auto;aspect-ratio:{ratio};object-fit:{fit}}}')
             if settings.get('calm'):
                 rules.append(f'.motion {selector} img,.motion {selector} .cta,.motion {selector}::before'
                              '{animation:none;transition:none}')

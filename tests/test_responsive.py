@@ -62,6 +62,7 @@ class ResponsiveTests(unittest.TestCase):
                        {'mobile': {'max_width': '280;display:none'}}, {'desktop': {'line_height': 99}},
                        {'tablet': {'text_color': '#123456;display:none'}}, {'mobile': {'font': 'serif;display:none'}},
                        {'desktop': {'shadow': 'url(https://example.com)'}}, {'mobile': {'weight': '900'}},
+                       {'mobile': {'crop_ratio': '1 / 1;display:none'}},
                        {'mobile': {'position': 'fixed'}}, {'mobile': {'gradient_angle': 361}},
                        {'tablet': {'gradient_from': 'red;display:none'}},
                        {'mobile': {'link_focus_color': '#00ffaa;outline:none'}}):
@@ -120,8 +121,8 @@ class ResponsiveTests(unittest.TestCase):
         name = sha256(content).hexdigest() + '.webp'
         hero = self.project['blocks'][1]
         hero['layout'] = {
-            'mobile': {'image': name, 'crop': 'top', 'heading_size': 32, 'calm': True},
-            'tablet': {'image': 'avia.webp', 'heading_size': 48},
+            'mobile': {'image': name, 'crop': 'top', 'crop_ratio': 'square', 'heading_size': 32, 'calm': True},
+            'tablet': {'image': 'avia.webp', 'crop_ratio': 'portrait', 'heading_size': 48},
         }
         with TemporaryDirectory() as source, TemporaryDirectory() as destination:
             store = Store(source)

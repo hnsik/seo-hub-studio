@@ -1,4 +1,5 @@
 """Import a public HTML document as editable blocks."""
+from dataclasses import dataclass
 from hashlib import sha256
 from html import escape
 from html.parser import HTMLParser
@@ -9,24 +10,38 @@ import socket
 import ssl
 from time import monotonic
 from urllib.parse import quote, unquote, urldefrag, urljoin, urlsplit
+from uuid import uuid4
 
 from backup import media_type, write_asset
+from block_catalog import MAX_CONTAINER_DEPTH
 from block_markup import table_body, table_cell_attributes, table_rows
+from import_media import IMAGE_TYPES, Image, image_url, picture_image
+from import_styles import box_appearance, container_appearance, page_appearance, text_appearance
 from presets import block, project
 from render import HEX, LANG, external
+from responsive import DEVICES
 
 MAX_BYTES = 1_500_000
 HTML_TYPES = {'text/html', 'application/xhtml+xml'}
-IMAGE_TYPES = {'image/webp', 'image/png', 'image/jpeg'}
 ICON_LIMIT = 256 * 1024
-SKIP = {'script', 'style', 'template', 'noscript', 'svg', 'iframe', 'head'}
+SKIP = {'script', 'style', 'template', 'noscript', 'svg', 'iframe', 'head', 'form', 'object'}
 HEADING_CONTAINERS = {'section', 'article'}
+LAYOUT_CONTAINERS = HEADING_CONTAINERS | {'div'}
 HEADINGS = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
 BLOCKS = {*HEADINGS, 'p', 'li', 'blockquote', 'summary', 'figcaption'}
 
 
 class RedirectOutsideOrigin(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class Section:
+    tag: str
+    appearance: dict
+    path: tuple
+    serial: int
+    owns_layout: bool
 
 
 def resolve_public(host, port):
@@ -144,11 +159,13 @@ class Document(HTMLParser):
         self.description = ''
         self.accent = '#8b5cf6'
         self.background = '#101827'
+        self.theme = {}
         self.in_title = False
         self.in_body = False
         self.hidden = []
         self.current = None
         self.current_id = ''
+        self.current_appearance = ({}, {})
         self.heading_ids = {}
         self.heading_containers = []
         self.pending_container_ids = []
@@ -157,9 +174,14 @@ class Document(HTMLParser):
         self.navigation_depth = 0
         self.content = []
         self.rows = []
+        self.appearances = {}
+        self.placements = {}
+        self.container_layouts = {}
+        self.sections_seen = 0
         self.social = {'og': {}, 'twitter': {}}
         self.source_noindex = False
         self.images = []
+        self.picture = None
         self.icons = []
         self.links = []
         self.link_href = ''
@@ -177,6 +199,14 @@ class Document(HTMLParser):
         self.table_cell = None
         self.table_nested = False
         self.omitted = set()
+
+    def append_row(self, tag, value):
+        if self.heading_containers:
+            section = self.heading_containers[-1]
+            if section.path:
+                child = ('row', len(self.rows)) if section.owns_layout else ('section', section.serial)
+                self.placements[len(self.rows)] = section.path, child
+        self.rows.append((tag, value))
 
     def start_table(self, tag, attrs):
         if tag == 'table':
@@ -220,7 +250,7 @@ class Document(HTMLParser):
         has_header = bool(self.table) and all(tag == 'th' for tag, _, _ in self.table[0])
         mixed_headers = any(tag == 'th' for row in self.table[int(has_header):] for tag, _, _ in row)
         if not (self.table_nested or has_attributes or mixed_headers) and len(body) <= 12000 and table_rows(body):
-            self.rows.append(('data_table' if has_header else 'data_table_plain', body))
+            self.append_row('data_table' if has_header else 'data_table_plain', body)
             return
         if not self.table_nested and any(any(row) for row in values):
             markup = ['<table>']
@@ -230,21 +260,22 @@ class Document(HTMLParser):
             markup.append('</table>')
             fragment = '\n'.join(markup)
             if len(fragment) <= 12000:
-                self.rows.append(('custom_html', fragment))
+                self.append_row('custom_html', fragment)
                 return
         if self.table:
             self.omitted.add('tables')
         for row in values:
             text = ' · '.join(value for value in row if value)[:6000]
             if text:
-                self.rows.append(('p', text))
+                self.append_row('p', text)
 
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        style = attrs.get('style') or ''
         if tag in {'script', 'form', 'button', 'iframe', 'video', 'audio', 'object', 'embed', 'canvas'}:
             self.omitted.add('interactive')
-        if tag == 'style' or attrs.get('style') or (tag == 'link' and 'stylesheet' in (attrs.get('rel') or '').lower().split()):
+        if tag == 'style' or style or (tag == 'link' and 'stylesheet' in (attrs.get('rel') or '').lower().split()):
             self.omitted.add('styles')
         if tag == 'html' and not self.lang:
             self.lang = source_language(attrs.get('lang') or '') or source_language(attrs.get('xml:lang') or '')
@@ -252,16 +283,7 @@ class Document(HTMLParser):
             self.in_body = True
             self.hidden.clear()
             self.in_title = False
-            # Extract a single literal color without importing or evaluating CSS.
-            declarations = (attrs.get('style') or '').split(';')
-            for declaration in declarations:
-                key, separator, value = declaration.partition(':')
-                color = value.strip()
-                if separator and key.strip().lower() in {'background', 'background-color'} and HEX.fullmatch(color):
-                    channels = [int(color[index:index + 2], 16) for index in (1, 3, 5)]
-                    # Keep the imported background compatible with the fixed light text theme.
-                    if sum(channel * weight for channel, weight in zip(channels, (0.213, 0.715, 0.072))) <= 75:
-                        self.background = color.lower()
+            self.background, self.theme = page_appearance(style, self.background)
         if tag == 'meta':
             name, content = (attrs.get('name') or '').lower(), attrs.get('content') or ''
             property_name = (attrs.get('property') or '').lower()
@@ -291,10 +313,17 @@ class Document(HTMLParser):
             self.in_title = True
         if tag in SKIP and (tag != 'head' or not self.in_body):
             self.hidden.append(tag)
-        if not self.hidden and tag == 'img' and len(self.images) < 8:
-            address = attrs.get('src') or attrs.get('data-src') or ''
-            if address:
-                self.images.append((address[:2000], (attrs.get('alt') or '')[:240]))
+        if not self.hidden:
+            if tag == 'picture':
+                self.picture = []
+            elif tag == 'source' and self.picture is not None and len(self.picture) < 8:
+                query, kind, srcset = (attrs.get(key) or '' for key in ('media', 'type', 'srcset'))
+                srcset = srcset or attrs.get('data-srcset') or ''
+                if len(query) <= 300 and srcset:
+                    self.picture.append((query, kind.strip().lower(), srcset[:8000]))
+            elif (tag == 'img' and len(self.images) < 8 and (self.picture or any(
+                    attrs.get(key) for key in ('src', 'data-src', 'srcset', 'data-srcset')))):
+                self.images.append((attrs, tuple(self.picture or ())))
         if not self.hidden and tag == 'nav':
             self.navigation_depth += 1
         if not self.hidden and tag == 'a' and len(self.links) < 40:
@@ -320,15 +349,11 @@ class Document(HTMLParser):
             elif tag in {'p', 'br', 'li', 'div'}:
                 self.answer.append(' ')
         if not self.hidden:
-            if tag in HEADING_CONTAINERS and not self.details_depth:
-                self.heading_containers.append(tag)
-                if attrs.get('id'):
-                    entry = (len(self.heading_containers), attrs['id'])
-                    self.pending_container_ids.append(entry)
-                    self.pending_text_ids.append(entry)
+            if tag in LAYOUT_CONTAINERS and not self.details_depth:
+                self.start_section(tag, style, attrs.get('id'))
             if tag == 'hr' and not self.details_depth:
                 self.finish()
-                self.rows.append(('hr', ''))
+                self.append_row('hr', '')
             if tag in {'ol', 'ul'}:
                 self.lists.append(tag)
             if tag in BLOCKS and not self.details_depth and not (self.navigation_depth and tag == 'li'):
@@ -336,12 +361,39 @@ class Document(HTMLParser):
                 self.current = self.lists[-1] if tag == 'li' and self.lists else tag
                 if tag in HEADINGS or tag in {'p', 'figcaption'}:
                     self.current_id = attrs.get('id') or ''
+                    box = self.heading_containers[-1].appearance if self.heading_containers else {}
+                    self.current_appearance = (box, text_appearance(style, tag in HEADINGS) if style else {})
+
+    def start_section(self, tag, style, anchor):
+        parent = self.heading_containers[-1] if self.heading_containers else None
+        path = parent.path if parent else ()
+        layout = container_appearance(style) if style and len(path) < MAX_CONTAINER_DEPTH else {}
+        if len(self.container_layouts) >= 100:
+            layout = {}
+        if tag not in HEADING_CONTAINERS and not (path or layout):
+            return
+        if layout or path:
+            self.finish()
+        if layout:
+            ident = uuid4().hex
+            self.container_layouts[ident] = layout
+            path += (ident,)
+        appearance = box_appearance(style) | text_appearance(style) if style else {}
+        self.sections_seen += 1
+        self.heading_containers.append(Section(tag, appearance or (parent.appearance if parent else {}),
+                                               path, self.sections_seen, bool(layout)))
+        if anchor:
+            entry = (len(self.heading_containers), anchor)
+            self.pending_container_ids.append(entry)
+            self.pending_text_ids.append(entry)
 
     def handle_endtag(self, tag):
         if tag == 'title':
             self.in_title = False
         if self.hidden and self.hidden[-1] == tag:
             self.hidden.pop()
+        if not self.hidden and tag == 'picture':
+            self.picture = None
         if not self.hidden and tag == 'a':
             caption = ' '.join((''.join(self.link_text).strip() or self.link_label).split())[:180]
             if caption and self.link_href and len(self.links) < 40:
@@ -372,15 +424,15 @@ class Document(HTMLParser):
                     label = ' '.join(''.join(self.summary).split()).replace('|', ' ')[:240]
                     answer = ' '.join(''.join(self.answer).split())[:5700]
                     if label and answer:
-                        self.rows.append(('accordion', label + '|' + answer))
+                        self.append_row('accordion', label + '|' + answer)
                     elif label or answer:
-                        self.rows.append(('p', label or answer))
+                        self.append_row('p', label or answer)
                     self.in_summary = False
         if self.current == tag or tag == 'li' and self.current in {'ol', 'ul'}:
             self.finish()
-        if not self.hidden and not self.details_depth and tag in HEADING_CONTAINERS:
+        if not self.hidden and not self.details_depth and tag in LAYOUT_CONTAINERS:
             for index in range(len(self.heading_containers) - 1, -1, -1):
-                if self.heading_containers[index] == tag:
+                if self.heading_containers[index].tag == tag:
                     self.finish()
                     del self.heading_containers[index:]
                     for pending in (self.pending_container_ids, self.pending_text_ids):
@@ -422,9 +474,12 @@ class Document(HTMLParser):
                     identifiers.append(self.current_id)
                 if identifiers:
                     self.text_ids[len(self.rows)] = identifiers
-            self.rows.append((self.current, value[:6000]))
+            if any(self.current_appearance):
+                self.appearances[len(self.rows)] = self.current_appearance
+            self.append_row(self.current, value[:6000])
         self.current = None
         self.current_id = ''
+        self.current_appearance = ({}, {})
         self.content.clear()
 
 def from_html(html, source, assets=None, include_gallery=False, report=None, *, source_robots='', header_language='', favicon_assets=None):
@@ -453,34 +508,63 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
     hero = block('hero', headline, description)
     blocks = [block('header', headline), hero]
     heading, heading_ids, paragraphs, items = '', (), [], []
+    section_appearance, heading_appearance, paragraph_appearance = {}, {}, {}
+    placement = ((), None)
     anchors, fallback_anchors = {}, {}
     paragraph_ids = []
     for identifier in doc.heading_ids.get(first_h1, ()):
         anchors[identifier] = '#top'
     list_type = ''
 
+    def apply_appearance(item, settings):
+        if item['kind'] == 'hero':
+            layers = []
+            if settings.get('gradient'):
+                layers.append({'kind': 'gradient', 'color': settings['gradient_from'], 'end': settings['gradient_to'],
+                               'angle': settings['gradient_angle']})
+            elif 'background_color' in settings:
+                layers.append({'kind': 'solid', 'color': settings['background_color']})
+            for key in ('gradient', 'gradient_from', 'gradient_to', 'gradient_angle', 'background_color',
+                        'padding_inline', 'max_width', 'border_radius'):
+                settings.pop(key, None)
+            if layers:
+                settings['background'] = layers
+        if settings:
+            item['layout'] = {device: settings.copy() for device in DEVICES}
+
+    box, typography = doc.appearances.get(first_h1, ({}, {}))
+    apply_appearance(hero, box | typography)
+
     def block_text(value):
         if len(value) > 12000:
             doc.omitted.add('limits')
         return value[:12000]
 
+    def append(item):
+        path, _ = placement
+        if path:
+            item['containers'] = list(path)
+        blocks.append(item)
+
     def flush_text():
-        nonlocal heading, heading_ids
+        nonlocal heading, heading_ids, section_appearance, heading_appearance, paragraph_appearance
         if heading or paragraphs:
             text = block('text', heading, block_text('\n\n'.join(paragraphs)))
-            blocks.append(text)
+            apply_appearance(text, section_appearance | heading_appearance | paragraph_appearance)
+            append(text)
             for identifier in heading_ids:
                 anchors.setdefault(identifier, '#block-' + text['id'])
             for identifier in paragraph_ids:
                 fallback_anchors.setdefault(identifier, '#block-' + text['id'])
         heading, heading_ids = '', ()
+        section_appearance, heading_appearance, paragraph_appearance = {}, {}, {}
         paragraphs.clear()
         paragraph_ids.clear()
 
     def flush_list():
         if items:
             kind = {'ol': 'steps', 'ul': 'checklist', 'accordion': 'accordion'}[list_type]
-            blocks.append(block(kind, '', block_text('\n'.join(items))))
+            append(block(kind, '', block_text('\n'.join(items))))
             items.clear()
 
     for index, (tag, value) in enumerate(doc.rows):
@@ -489,6 +573,11 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         if len(blocks) >= 93:
             doc.omitted.add('limits')
             break
+        location = doc.placements.get(index, ((), None))
+        if location != placement:
+            flush_list()
+            flush_text()
+            placement = location
         if tag in {'ol', 'ul', 'accordion'}:
             flush_text()
             if list_type != tag:
@@ -497,20 +586,24 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             items.append(value)
             continue
         flush_list()
+        box, typography = doc.appearances.get(index, ({}, {}))
         if tag in HEADINGS:
             flush_text()
             heading = value[:240]
             heading_ids = doc.heading_ids.get(index, ())
+            section_appearance, heading_appearance = box, typography
         elif tag == 'hr':
             flush_text()
-            blocks.append(block('divider'))
+            append(block('divider'))
         elif tag in {'blockquote', 'data_table', 'data_table_plain', 'custom_html'}:
             flush_text()
-            blocks.append(block('quote' if tag == 'blockquote' else tag, '', value))
+            append(block('quote' if tag == 'blockquote' else tag, '', value))
         else:
             identifiers = doc.text_ids.get(index, ())
-            if identifiers and paragraphs:
+            if ((heading or paragraphs) and section_appearance != box
+                    or paragraphs and (identifiers or paragraph_appearance != typography)):
                 flush_text()
+            section_appearance, paragraph_appearance = box, typography
             paragraphs.append(value)
             paragraph_ids.extend(identifiers)
     flush_list()
@@ -565,28 +658,30 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         blocks.append(block('links', 'Ссылки исходной страницы', '\n'.join(references)))
     if source:
         blocks.append(block('links', 'Источник', button='Открыть исходную страницу', url=source))
-    candidates = []
+    styled_blocks = sum(bool(item.get('layout')) for item in blocks)
+    containers = {ident for item in blocks for ident in item.get('containers', ())}
+    card_images = []
+    has_images = bool(doc.images)
     for card in cards:
         secure = card.get('image:secure_url', '')
         image_references = [secure] if secure.startswith('https://') else []
         image_references.extend(card.get(key, '') for key in ('image', 'image:url'))
-        candidates.extend((reference, card.get('image:alt', ''), True)
-                          for reference in image_references if reference)
-    candidates.extend((reference, alt, False) for reference, alt in doc.images)
+        has_images |= any(image_references)
+        for reference in image_references:
+            if url := image_url(source, reference):
+                alt = ' '.join(card.get('image:alt', '').split())
+                card_images.append(Image(url, alt, is_card=True))
+    page_images = [image for attrs, picture in doc.images if (image := picture_image(source, attrs, picture))]
     images = []
+    responsive_count = 0
     if assets is not None:
-        images, failed = collect_images(candidates, source, assets, include_gallery)
-        if failed or (candidates and not images):
+        images, responsive_count, failed = import_images(assets, page_images, card_images, include_gallery, hero, social)
+        if failed or (has_images and not images):
             doc.omitted.add('images_failed')
-        if images:
-            name, alt, is_card = images[0]
-            hero.update(image=name, alt=alt)
-            if is_card:
-                social.update(social_image=name, social_alt=alt)
         if len(images) > 1:
-            rows = [f'{name}|{alt}' for name, alt, _ in images[1:]]
+            rows = [f'{name}|{alt}' for name, alt in images[1:]]
             blocks.append(block('gallery', 'Изображения исходной страницы', '\n'.join(rows)))
-    elif candidates:
+    elif has_images:
         doc.omitted.add('images_skipped')
     favicon = ''
     if favicon_assets is not None and doc.icons:
@@ -602,7 +697,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         if doc.source_noindex or detect_noindex(source_robots):
             doc.omitted.add('noindex')
         messages = {
-            'styles': 'Использованы стили редактора. Исходные CSS-стили перенесены только как поддерживаемые цвета.',
+            'styles': 'Поддерживаемые встроенные CSS-свойства преобразованы в настройки редактора. Таблицы стилей и остальные свойства требуют ручной настройки.',
             'interactive': 'Скрипты, формы и интерактивные вставки требуют ручной настройки.',
             'tables': 'Вложенные или слишком большие таблицы упрощены до текста.',
             'limits': 'Часть контента пропущена из-за ограничения размера или числа блоков.',
@@ -616,50 +711,87 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             'images_skipped': 'Изображения пропущены. Их можно добавить в редакторе.',
             'images_failed': 'Некоторые изображения не удалось загрузить в поддерживаемом формате.',
         }
-        report.update(blocks=len(blocks), images=len(images), favicon=bool(favicon),
+        report.update(blocks=len(blocks), images=len(images), responsive_images=responsive_count,
+                      styled_blocks=styled_blocks, containers=len(containers), favicon=bool(favicon),
                       links=len(navigation) + len(actions) + len(references),
                       warnings=[message for key, message in messages.items() if key in doc.omitted])
     data = project(headline[:140], description, doc.background, doc.accent, blocks)
     if favicon:
         data['favicon'] = favicon
+    if doc.theme:
+        data['theme_style'] = doc.theme
+    if containers:
+        data['container_layout'] = {ident: layout for ident, layout in doc.container_layouts.items() if ident in containers}
     return dict(data, title=title, lang=language or 'ru', motion=False, **social)
 
-def collect_images(candidates, source, assets, include_gallery):
-    limit = 4 if include_gallery else 1
-    attempts = 6 if include_gallery else 2
-    per_request = 4 if include_gallery else 7
-    deadline = monotonic() + (16 if include_gallery else 14)
-    seen_urls, seen_files, result = set(), set(), []
+def import_images(assets, page_images, card_images, include_gallery, hero, social):
+    adaptive = bool(page_images and page_images[0].variants)
+    attempts = (6 if include_gallery else 2) + (3 if adaptive else 0)
+    per_request = 4 if include_gallery or adaptive else 7
+    deadline = monotonic() + (16 if include_gallery or adaptive else 14)
+    downloaded = {}
     failed = False
-    for reference, alt, is_card in candidates:
-        try:
-            url = urljoin(source, reference)
-        except ValueError:
-            continue
-        if url in seen_urls or not external(url):
-            continue
+
+    def fetch(url):
+        nonlocal failed
+        if url in downloaded:
+            return downloaded[url]
         remaining = deadline - monotonic()
-        if len(seen_urls) >= attempts or remaining <= 0:
-            break
-        seen_urls.add(url)
+        if len(downloaded) >= attempts or remaining <= 0:
+            failed = True
+            return ''
+        downloaded[url] = ''
         try:
             payload, _, _ = fetch_resource(url, IMAGE_TYPES, MAX_BYTES, time_limit=min(per_request, remaining))
-            ext = media_type(payload)
+            extension = media_type(payload)
+            if extension not in {'webp', 'png', 'jpg', 'avif'}:
+                raise ValueError('Unsupported image.')
         except ValueError:
             failed = True
-            continue
-        if ext not in {'webp', 'png', 'jpg'}:
-            failed = True
-            continue
-        name = f'{sha256(payload).hexdigest()}.{ext}'
-        if name in seen_files:
-            continue
+            return ''
+        name = f'{sha256(payload).hexdigest()}.{extension}'
         write_asset(assets, name, payload)
-        seen_files.add(name)
-        result.append((name, ' '.join(alt.split()), is_card))
-        if len(result) == limit:
+        downloaded[url] = name
+        return name
+
+    lead = page_images[0] if adaptive else None
+    name = fetch(lead.url) if lead else ''
+    if not name and lead:
+        # Keep a visible image even when the desktop candidate is unavailable.
+        name = next((filename for url in lead.variants.values() if (filename := fetch(url))), '')
+    variants = 0
+    if name:
+        hero.update(image=name, alt=lead.alt)
+        for device, url in lead.variants.items():
+            alternate = fetch(url)
+            if alternate and alternate != name:
+                hero.setdefault('layout', {}).setdefault(device, {})['image'] = alternate
+                variants += 1
+        for image in card_images:
+            if card_name := fetch(image.url):
+                social.update(social_image=card_name, social_alt=image.alt)
+                break
+        images = [(name, lead.alt)]
+        candidates = page_images[1:]
+    else:
+        images = []
+        candidates = card_images + page_images
+
+    limit = 4 if include_gallery else 1
+    seen_names = {filename for filename, _ in images}
+    for image in candidates:
+        if len(images) >= limit:
             break
-    return result, failed
+        filename = fetch(image.url)
+        if not filename or filename in seen_names:
+            continue
+        if not images:
+            hero.update(image=filename, alt=image.alt)
+            if image.is_card:
+                social.update(social_image=filename, social_alt=image.alt)
+        seen_names.add(filename)
+        images.append((filename, image.alt))
+    return images, variants, failed
 
 
 def collect_favicon(icons, source, assets):

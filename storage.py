@@ -149,6 +149,8 @@ def clean(data):
                 if image and (row['kind'] not in ADAPTIVE_IMAGE_TYPES or row['image'].endswith('.mp4')
                               or not ASSET.fullmatch(image) or image.endswith('.mp4')):
                     raise ValueError('Для адаптивного изображения выберите PNG, JPEG, WebP, AVIF или SVG.')
+                if settings.get('crop_ratio') and (row['kind'] not in ADAPTIVE_IMAGE_TYPES or row['image'].endswith('.mp4')):
+                    raise ValueError('Пропорции кадра доступны для блока с изображением.')
             seen.add(row['id'])
             if layout:
                 row['layout'] = layout

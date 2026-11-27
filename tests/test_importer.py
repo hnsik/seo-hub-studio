@@ -1,9 +1,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from importer import from_html, import_url, resolve_public
+from importer import fetch_html, from_html, import_url, resolve_public
 from storage import clean
 
 class ImportTests(unittest.TestCase):
@@ -47,6 +47,34 @@ class ImportTests(unittest.TestCase):
         ]), self.assertRaises(ValueError):
             resolve_public('example.org', 443)
 
+    def test_url_redirect_is_revalidated_before_a_new_connection(self):
+        connection = Mock()
+        connection.getresponse.return_value = Mock(status=302, getheader=Mock(return_value='https://127.0.0.1/page'))
+        with (patch('importer.HTTPSConnection', return_value=connection) as open_https,
+              patch('importer.socket.getaddrinfo', side_effect=[
+                  [(2, 1, 6, '', ('1.1.1.1', 443))], [(2, 1, 6, '', ('127.0.0.1', 443))],
+              ]), self.assertRaisesRegex(ValueError, 'публичные IP')):
+            fetch_html('https://example.org/')
+        open_https.assert_called_once()
+        connection.close.assert_called_once()
+
+    def test_url_rejects_wrong_content_type_and_oversized_html(self):
+        from importer import MAX_BYTES
+
+        for mime, payload, message in (
+            ('text/css', b'', 'неподдерживаемый тип файла'),
+            ('text/html; charset=utf-8', b'x' * (MAX_BYTES + 1), 'Размер файла'),
+        ):
+            with self.subTest(mime=mime):
+                connection = Mock()
+                connection.getresponse.return_value = Mock(
+                    status=200, getheader=Mock(return_value=mime), read1=Mock(side_effect=[payload, b'']))
+                with (patch('importer.HTTPSConnection', return_value=connection),
+                      patch('importer.resolve_public', return_value='1.1.1.1'),
+                      self.assertRaisesRegex(ValueError, message)):
+                    fetch_html('https://example.org/')
+                connection.close.assert_called_once()
+
 if __name__ == '__main__':
     unittest.main()
 
@@ -59,7 +87,65 @@ class ColorImportTests(unittest.TestCase):
             result = from_html(html, 'https://example.org')
             self.assertEqual(result['background'], expected)
 
+    def test_translates_inline_theme_and_distinct_paragraph_styles(self):
+        markup = '''<body style="background-color:#edf; color:rgb(20 30 45); font-family: Test, serif">
+          <section style="background:#def"><h1 style="font-size:40px; text-align:center">Imported</h1></section>
+          <section style="background:linear-gradient(45deg,#abc,#def); padding:24px; border-radius:12px">
+          <h2 style="font-size:28px">Section</h2>
+          <p style="font-size:18px; line-height:1.5; letter-spacing:1px">Readable copy.</p>
+          <p style="font-weight:bold; background:url(https://example.org/no-fetch)">Another paragraph.</p></section>
+          <form><p>Private form example</p></form></body>'''
+        report = {}
+        with patch('importer.fetch_resource') as fetch:
+            page = clean(from_html(markup, '', report=report))
+        fetch.assert_not_called()
+        self.assertEqual(page['background'], '#eeddff')
+        self.assertEqual(page['theme_style'], {'text_color': '#141e2d', 'paragraph_color': '#141e2d', 'font': 'serif'})
+        _, hero, section, paragraph = page['blocks']
+        self.assertEqual(hero['layout']['desktop']['heading_size'], 40)
+        self.assertEqual(hero['layout']['desktop']['background'][0]['color'], '#ddeeff')
+        self.assertEqual(section['body'], 'Readable copy.')
+        self.assertEqual(section['layout']['tablet'], {
+            'text_size': 18, 'heading_size': 28, 'line_height': 150, 'letter_spacing': 1, 'padding': 24,
+            'padding_inline': 24, 'border_radius': 12, 'gradient': True, 'gradient_angle': 45,
+            'gradient_from': '#aabbcc', 'gradient_to': '#ddeeff',
+        })
+        self.assertEqual(paragraph['body'], 'Another paragraph.')
+        self.assertEqual(paragraph['layout']['mobile']['weight'], '700')
+        self.assertEqual(report['styled_blocks'], 3)
+        self.assertNotIn('Private form example', str(page))
+
+    def test_rejects_unsupported_styles_and_preserves_important_values(self):
+        markup = ('<h1 style="font-size:40px !important; font-size:90px; color:var(--x); '
+                  'text-align:center; background-image:url(file:///private)">Page</h1>'
+                  '<p style="font-size:9999px; line-height:2em; letter-spacing:-10px">Copy</p>')
+        page = clean(from_html(markup, ''))
+        self.assertEqual(page['blocks'][1]['layout']['mobile'], {'heading_size': 40, 'align': 'center'})
+        self.assertNotIn('layout', page['blocks'][2])
+
 class StructuredImportTests(unittest.TestCase):
+    def test_simple_nested_grid_and_flex_become_editable_containers(self):
+        markup = ('<h1>Page</h1><section style="display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px">'
+                  '<article><h2>First card</h2><p>Alpha</p></article>'
+                  '<div style="display:flex; flex-direction:row; gap:8px; align-items:center">'
+                  '<div><h2>Second card</h2><p>Beta</p></div><div><h2>Third card</h2><p>Gamma</p></div></div>'
+                  '<article><p>Last card</p></article></section><p>Outside</p>')
+        report = {}
+        page = clean(from_html(markup, '', report=report))
+        first, second, third, fourth, outside = page['blocks'][2:]
+        grid = first['containers'][0]
+        flex = second['containers'][1]
+        self.assertEqual(first['body'], 'Alpha')
+        self.assertEqual(second['containers'], [grid, flex])
+        self.assertEqual(third['containers'], [grid, flex])
+        self.assertEqual(fourth['containers'], [grid])
+        self.assertNotIn('containers', outside)
+        self.assertEqual(report['containers'], 2)
+        self.assertEqual(page['container_layout'][grid]['mobile']['columns'], 1)
+        self.assertEqual(page['container_layout'][grid]['desktop'], dict(mode='grid', gap=16, align='stretch', columns=3))
+        self.assertEqual(page['container_layout'][flex]['mobile']['direction'], 'column')
+        self.assertEqual(page['container_layout'][flex]['desktop'], dict(mode='flex', gap=8, align='center', direction='row'))
+
     def test_lists_quotes_and_public_links_remain_editable(self):
         markup = """<h1>Guide</h1><ol><li>First</li><li>Next</li></ol>
         <ul><li>Option</li></ul><blockquote>Original quote</blockquote>
@@ -113,6 +199,48 @@ class StructuredImportTests(unittest.TestCase):
 
 
 class GalleryImportTests(unittest.TestCase):
+    def test_srcset_uses_width_and_density_and_rejects_unsupported_candidates(self):
+        from import_media import picture_image
+
+        image = picture_image('https://example.org/page', {'src': '/fallback.png', 'srcset':
+                              'data:image/png;base64,UNTRUSTED 200w, /small.png 390w, /large.png 1200w'}, ())
+        self.assertEqual(image.url, 'https://example.org/large.png')
+        self.assertEqual(image.variants, {'mobile': 'https://example.org/small.png'})
+        image = picture_image('https://example.org/page', {'src': '/one.png',
+                              'srcset': '/retina.png 2x'}, ())
+        self.assertEqual(image.url, 'https://example.org/one.png')
+        self.assertFalse(image.variants)
+        image = picture_image('https://example.org/page', {'src': '/base.png'}, (
+            ('(orientation: portrait)', 'image/png', '/orientation.png'),
+            ('(max-width: 599px)', 'image/svg+xml', '/unsafe.svg'),
+            ('screen and (min-width: 600px) and (max-width: 1023px)', 'image/png', '/tablet.png'),
+        ))
+        self.assertEqual(image.variants, {'tablet': 'https://example.org/tablet.png'})
+
+    def test_picture_falls_back_to_imported_avif_when_desktop_download_fails(self):
+        from io import BytesIO
+        from PIL import Image as Raster
+
+        output = BytesIO()
+        Raster.new('RGB', (12, 8), '#224466').save(output, 'AVIF')
+        payload = output.getvalue()
+        markup = ('<h1>Page</h1><picture><source media="(max-width:599px)" type="image/avif" '
+                  'srcset="/phone.avif"><img src="/missing.webp" alt="Original photo"></picture>')
+        report = {}
+        with TemporaryDirectory() as directory, patch('importer.fetch_resource', side_effect=[
+            ValueError('Missing'), (payload, 'https://example.org/phone.avif', 'utf-8'),
+        ]) as fetch:
+            assets = Path(directory)
+            page = clean(from_html(markup, 'https://example.org/', assets, report=report))
+            hero = page['blocks'][1]
+            self.assertTrue(hero['image'].endswith('.avif'))
+            self.assertEqual((assets / hero['image']).read_bytes(), payload)
+            self.assertEqual(hero['alt'], 'Original photo')
+            self.assertNotIn('layout', hero)
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(report['images'], 1)
+            self.assertTrue(any('не удалось загрузить' in warning for warning in report['warnings']))
+
     def test_gallery_deduplicates_content_and_skips_failed_resources(self):
         html = ('<meta property="og:image" content="/first.webp"><h1>Gallery</h1>'
                 '<img src="/copy.webp"><img src="/missing.webp">'
