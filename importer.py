@@ -856,12 +856,15 @@ def collect_favicon(icons, source, assets):
     return ''
 
 
-def import_file(raw, report=None):
+def decode_html_file(raw):
     try:
-        html = raw.decode('utf-8-sig')
+        return raw.decode('utf-8-sig')
     except UnicodeDecodeError as exc:
         raise ValueError('Сохраните HTML-файл в кодировке UTF-8.') from exc
-    return from_html(html, '', report=report)
+
+
+def import_file(raw, report=None):
+    return from_html(decode_html_file(raw), '', report=report)
 
 
 def load_page(url):

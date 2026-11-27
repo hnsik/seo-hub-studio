@@ -55,8 +55,8 @@ function openSourceFrame(frame, token, signal) {
   });
 }
 
-async function measureSourcePage(options, signal) {
-  const {token} = await api('import-capture/start', options);
+async function measureSourcePage(options, signal, local = false) {
+  const {token} = await api(local ? 'import-capture/file' : 'import-capture/start', options, local);
   const frame = element('iframe', undefined, 'mobile-audit-probe');
   frame.title = 'Измерение исходного макета';
   frame.setAttribute('aria-hidden', 'true');
@@ -138,6 +138,14 @@ function showCaptureComparison(report, originals, rebuilt) {
 
 function compareCapturedImport(token, project) {
   const device = comparisonSelect('Профиль', comparisonDevices);
+  const capture = element('button', 'Снять PNG для сравнения');
+  const controls = element('div', undefined, 'comparison-controls');
+  controls.append(device.field, capture);
+  capture.onclick = () => {
+    const width = device.input.value;
+    comparisonDialog.addEventListener('close', () => compareImages(token, width), {once: true});
+    comparisonDialog.close();
+  };
   const grid = element('div', undefined, 'comparison-grid');
   const sources = [['Исходный макет', '/import-capture/' + token, 'allow-same-origin'],
     ['Импортированный проект', '/preview/' + project.id + '?version=' + project.revision, 'allow-same-origin']];
@@ -185,7 +193,7 @@ function compareCapturedImport(token, project) {
   const observer = new ResizeObserver(fit);
   observer.observe(grid);
   device.input.onchange = fit;
-  openComparison('Сравнение после импорта', [device.field, element('small',
+  openComparison('Сравнение после импорта', [controls, element('small',
     'Исходный макет доступен 10 минут. В нём показаны разрешённые изображения, которые удалось загрузить.'),
   grid, report], () => { cancelAnimationFrame(pending); observer.disconnect(); });
   fit();

@@ -2495,8 +2495,8 @@ $('import').onclick = () => {
     progress.textContent = raw ? 'Читаем HTML-файл…' : 'Загружаем страницу…';
     try {
       let source;
-      if (endpoint === 'import-url' && capture.checked) {
-        source = await measureSourcePage(payload, importController.signal);
+      if (capture.checked) {
+        source = await measureSourcePage(payload, importController.signal, raw);
         importController.signal.throwIfAborted();
         progress.textContent = 'Преобразуем стили трёх размеров экрана…';
       }

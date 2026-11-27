@@ -246,7 +246,7 @@ def snapshot(html, source, approved=None):
             remaining = deadline - monotonic()
             try:
                 url = urljoin(source, fragment.url)
-                if origin(url) != origin(source) or fetched >= CSS_COUNT or remaining <= 0:
+                if not source or origin(url) != origin(source) or fetched >= CSS_COUNT or remaining <= 0:
                     raise ValueError('Stylesheet outside the snapshot budget.')
                 fetched += 1
                 payload, _, encoding = importer.fetch_resource(url, {'text/css'}, CSS_LIMIT,
@@ -281,6 +281,7 @@ class Capture:
     skipped: int
     deadline: float
     claimed: bool = False
+    project: tuple[str, int] | None = None
 
     def create_project(self, store, profiles):
         directory = store.assets
@@ -303,14 +304,17 @@ class Captures:
         self.lock = Lock()
         self.active = 0
 
-    def start(self, data, directory=None):
+    def start(self, data, directory=None, *, html_file=None):
         with self.lock:
             self.entries = {key: entry for key, entry in self.entries.items() if entry.deadline > monotonic()}
             if self.active >= 2:
                 raise ValueError('Дождитесь завершения подготовки другого исходного макета.')
             self.active += 1
         try:
-            html, source, observation = importer.load_page(data.get('url'))
+            if html_file is not None:
+                html, source, observation = importer.decode_html_file(html_file), '', {}
+            else:
+                html, source, observation = importer.load_page(data.get('url'))
             gallery = data.get('include_gallery') is True
             options = dict(images=gallery or data.get('include_image') is True, gallery=gallery,
                            favicon=data.get('include_favicon') is True)
@@ -346,11 +350,14 @@ class Captures:
             profiles = validate_measurements(measurements, entry.probes)
             entry.claimed = True
         try:
-            return entry.create_project(store, profiles)
+            result = entry.create_project(store, profiles)
         except Exception:
             with self.lock:
                 entry.claimed = False
             raise
+        with self.lock:
+            entry.project = result['id'], result['revision']
+        return result
 
 
 def validate_measurements(measurements, probes):

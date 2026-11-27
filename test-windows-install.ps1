@@ -104,6 +104,28 @@ Path(sys.argv[1]).write_bytes(example_font())
     if ($woff2.file -notmatch '^[a-f0-9]{64}\.woff2$' -or $woff2.bytes -ge $woff2.original_bytes) {
         throw 'The installed editor could not create a smaller WOFF2 font.'
     }
+    $htmlPath = Join-Path $testerRoot 'screenshot-fixture.html'
+    [System.IO.File]::WriteAllText($htmlPath, '<style>body{background:#aabbcc}</style><h1>Screenshot fixture</h1>')
+    $source = Invoke-RestMethod -Method Post -Uri "$origin/api/import-capture/file" -Headers $headers `
+        -InFile $htmlPath -ContentType 'application/octet-stream' -TimeoutSec 10
+    $body = @{ token = $source.token; styles = @{ mobile = @{}; tablet = @{}; desktop = @{} } } |
+        ConvertTo-Json -Depth 4 -Compress
+    $imported = Invoke-RestMethod -Method Post -Uri "$origin/api/import-capture/finish" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    if ($imported.name -ne 'Screenshot fixture') { throw 'The installed editor could not import the local snapshot.' }
+    $body = @{ token = $source.token; width = 390 } | ConvertTo-Json -Compress
+    $pair = Invoke-RestMethod -Method Post -Uri "$origin/api/import-capture/screenshots" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 50
+    if ($pair.difference.total -ne (390 * 844) -or $pair.difference.different -le 0) {
+        throw 'The installed editor could not compare the PNG pair.'
+    }
+    foreach ($encoded in @($pair.original, $pair.reconstructed)) {
+        $png = [System.Convert]::FromBase64String($encoded)
+        if ($png.Length -lt 24 -or ($png[0..7] -join ',') -ne '137,80,78,71,13,10,26,10' -or
+            ($png[16..23] -join ',') -ne '0,0,1,134,0,0,3,76') {
+            throw 'The installed screenshot service did not return a 390 x 844 PNG.'
+        }
+    }
     return Join-Path (Split-Path $database) ('assets\' + $copy.filename)
 }
 
@@ -117,7 +139,7 @@ import sqlite3
 import sys
 
 with sqlite3.connect(sys.argv[1]) as db:
-    assert db.execute('SELECT count(*) FROM projects').fetchone()[0] == (3 if sys.argv[2] == 'create' else 4)
+    assert db.execute('SELECT count(*) FROM projects').fetchone()[0] == {'create': 3, 'check': 4, 'capture': 5}[sys.argv[2]]
     project_id = 'abc123' + '0' * 26
     title = 'User project retained through upgrade'
     image = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKY0AAAAASUVORK5CYII=')
@@ -137,6 +159,9 @@ with sqlite3.connect(sys.argv[1]) as db:
         assert name == project['name'] == title
         assert revision == 7
         assert project['blocks'][1]['image'] == filename and asset.read_bytes() == image
+        if sys.argv[2] == 'capture':
+            captured, = db.execute('SELECT body FROM projects WHERE name=?', ('Screenshot fixture',)).fetchone()
+            assert json.loads(captured)['blocks'][1]['title'] == 'Screenshot fixture'
 '@
 
 try {
@@ -164,7 +189,7 @@ try {
     if (Test-Path $executable) { throw 'Uninstaller did not remove the program.' }
     if (-not (Test-Path $database)) { throw 'Uninstaller removed the user database.' }
     if (-not (Test-Path $convertedImage)) { throw 'Uninstaller removed the processed user image.' }
-    python -c $fixture $database check
+    python -c $fixture $database capture
 } finally {
     $env:LOCALAPPDATA = $previousLocal
     if ($program -and -not $program.HasExited) { $program.Kill($true); $program.WaitForExit() }

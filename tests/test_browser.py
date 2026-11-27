@@ -2853,6 +2853,61 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(requests, [])
             browser.close()
 
+    def test_imported_html_pngs_feed_overlay_difference_and_download_on_three_profiles(self):
+        from PIL import Image
+
+        html = b'''<html lang="en"><style>
+        body { background:#aaccee; color:#102030; }
+        @media (max-width:599px) { body { background:#99bbdd; } }
+        h1 { font-size:28px; }
+        </style><body><h1>Captured document</h1><p>Local capture sample.</p></body></html>'''
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            executable = os.environ.get('STUDIO_CHROMIUM')
+            worker = os.environ.get('STUDIO_CAPTURE_CHROMIUM') or executable or tools.chromium.executable_path
+            browser = tools.chromium.launch(executable_path=executable)
+            with patch.dict(os.environ, STUDIO_CAPTURE_CHROMIUM=worker), patch('importer.fetch_resource') as network:
+                page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+                origin = f'http://127.0.0.1:{server.server_port}'
+                page.goto(origin, wait_until='networkidle')
+                page.get_by_role('button', name='Импорт HTML').click()
+                page.get_by_label('Локальный HTML-файл').set_input_files(
+                    {'name': 'capture.html', 'mimeType': 'text/html', 'buffer': html})
+                page.get_by_label('Измерить оформление в браузере').check()
+                page.get_by_role('button', name='Импортировать файл').click()
+                result = page.get_by_role('dialog', name='Результат импорта')
+                result.get_by_role('button', name='Сравнить с исходным макетом').click()
+                live = page.get_by_role('dialog', name='Сравнение после импорта')
+                live.get_by_label('Профиль', exact=True).select_option('390')
+                live.get_by_role('button', name='Снять PNG для сравнения').click()
+                images = page.get_by_role('dialog', name='PNG-снимки после импорта')
+                for width, height in ((390, 844), (768, 1024), (1366, 900)):
+                    if width != 390:
+                        images.get_by_label('Профиль снимков').select_option(str(width))
+                        images.get_by_role('button', name='Снять PNG выбранного профиля').click()
+                    source = images.get_by_role('img', name='Снимок — Исходный сайт')
+                    rebuilt = images.get_by_role('img', name='Снимок — Реконструированный сайт')
+                    for canvas in (source, rebuilt):
+                        expect(canvas).to_be_visible(timeout=45000)
+                        expect(canvas).to_have_js_property('width', width)
+                        expect(canvas).to_have_js_property('height', height)
+                    expected_background = [153, 187, 221, 255] if width == 390 else [170, 204, 238, 255]
+                    color = source.evaluate('(canvas) => Array.from(canvas.getContext("2d").getImageData(1, 1, 1, 1).data)')
+                    self.assertEqual(color, expected_background)
+                mode = images.get_by_label('Режим', exact=True)
+                mode.select_option('overlay')
+                expect(images.get_by_role('img', name='Наложение снимков')).to_be_visible()
+                mode.select_option('difference')
+                expect(images.get_by_role('img', name='Различия снимков')).to_be_visible()
+                expect(images.get_by_role('status')).to_contain_text('пикселей.')
+                mode.select_option('side')
+                with page.expect_download() as download:
+                    images.get_by_role('button', name='Скачать снимок · Реконструированный сайт').click()
+                self.assertEqual(download.value.suggested_filename, 'studio-project-1366.png')
+                with Image.open(download.value.path()) as png:
+                    self.assertEqual((png.format, png.size), ('PNG', (1366, 900)))
+                network.assert_not_called()
+            browser.close()
+
     def test_responsive_order_updates_dom_and_keyboard_order(self):
         from presets import block, project
 

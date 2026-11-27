@@ -1,0 +1,242 @@
+"""Capture two offline documents through a short-lived Chromium profile."""
+from base64 import b64decode, b64encode
+from contextlib import contextmanager
+from dataclasses import dataclass
+from http.client import HTTPConnection
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+from shutil import which
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import BoundedSemaphore
+from time import monotonic, sleep
+from urllib.parse import urlsplit
+
+from render import WEB, render
+from site_fonts import MIME as FONT_MIME
+
+ORIGIN = 'http://studio-snapshot.invalid'
+PROFILES = {390: 844, 768: 1024, 1366: 900}
+MAX_RESOURCE = 16 * 1024 * 1024
+WORKER = BoundedSemaphore(1)
+REBUILT_POLICY = ("default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; "
+                  "form-action 'none'; base-uri 'none'")
+
+
+def browser_program():
+    configured = os.environ.get('STUDIO_CAPTURE_CHROMIUM') or os.environ.get('STUDIO_CHROMIUM', '')
+    if configured:
+        path = Path(configured)
+        return str(path) if path.is_absolute() and path.is_file() else ''
+    if os.name == 'nt':
+        for variable in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'):
+            folder = os.environ.get(variable)
+            if not folder or not Path(folder).is_absolute():
+                continue
+            for browser in ('Microsoft/Edge/Application/msedge.exe', 'Google/Chrome/Application/chrome.exe'):
+                path = Path(folder) / browser
+                if path.is_file():
+                    return str(path)
+    else:
+        for browser in ('chromium', 'chromium-browser', 'google-chrome', 'microsoft-edge'):
+            if path := which(browser):
+                return str(Path(path).resolve())
+    return ''
+
+
+def target_socket(profile, process):
+    deadline = monotonic() + 9
+    while monotonic() < deadline:
+        if process.poll() is not None:
+            raise ValueError('Chromium завершился до подготовки снимков.')
+        port_file = profile / 'DevToolsActivePort'
+        try:
+            port = int(port_file.read_text(encoding='utf-8').splitlines()[0])
+            if not 1 <= port <= 65535:
+                raise ValueError
+            connection = HTTPConnection('127.0.0.1', port, timeout=1)
+            try:
+                connection.request('GET', '/json/list')
+                targets = json.loads(connection.getresponse().read(32768))
+            finally:
+                connection.close()
+            for target in targets:
+                endpoint = urlsplit(target.get('webSocketDebuggerUrl', ''))
+                if target.get('type') == 'page' and re.fullmatch(r'/devtools/page/[a-fA-F0-9]+', endpoint.path):
+                    return f'ws://127.0.0.1:{port}{endpoint.path}'
+        except (OSError, ValueError, IndexError):
+            pass
+        sleep(0.08)
+    raise ValueError('Chromium не открыл сеанс для снимков.')
+
+
+@contextmanager
+def isolated_chromium(program):
+    try:
+        from websockets.sync.client import connect
+        from websockets.exceptions import WebSocketException
+    except ImportError as exc:
+        raise ValueError('Для захвата снимков установите зависимости из requirements-code.txt.') from exc
+    try:
+        with TemporaryDirectory(prefix='seo-studio-screenshots-') as directory:
+            profile = Path(directory)
+            args = [program, '--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
+                    f'--user-data-dir={profile}', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
+                    '--disable-component-update', '--disable-extensions', '--disable-sync', '--no-proxy-server',
+                    '--disable-breakpad', '--disable-crash-reporter', '--host-resolver-rules=MAP * ~NOTFOUND',
+                    '--force-color-profile=srgb', '--hide-scrollbars', 'about:blank']
+            process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            try:
+                endpoint = target_socket(profile, process)
+                with connect(endpoint, proxy=None, open_timeout=3, close_timeout=1,
+                             max_size=12 * 1024 * 1024, compression=None) as socket:
+                    session = BrowserSession(socket)
+                    try:
+                        yield session
+                    finally:
+                        try:
+                            session.send('Browser.close')
+                        except WebSocketException:
+                            pass
+            finally:
+                try:
+                    process.wait(timeout=4)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=4)
+    except (OSError, WebSocketException, subprocess.TimeoutExpired) as exc:
+        raise ValueError('Не удалось получить снимки Chromium. Повторите захват.') from exc
+
+
+@dataclass(frozen=True)
+class Resource:
+    body: bytes | Path
+    mime: str
+    policy: str = ''
+
+    def payload(self):
+        if isinstance(self.body, bytes):
+            return self.body
+        with self.body.open('rb') as stream:
+            return stream.read(MAX_RESOURCE + 1)
+
+
+class BrowserSession:
+    def __init__(self, socket):
+        self.socket = socket
+        self.serial = 0
+        self.deadline = monotonic() + 24
+        self.loaded = set()
+        self.resources = {}
+        self.remaining = 28 * 1024 * 1024
+
+    def send(self, method, **parameters):
+        self.serial += 1
+        self.socket.send(json.dumps({'id': self.serial, 'method': method, 'params': parameters}))
+        return self.serial
+
+    def receive(self):
+        message = json.loads(self.socket.recv(timeout=max(0, self.deadline - monotonic())))
+        if message.get('method') == 'Fetch.requestPaused':
+            self.serve(message['params'])
+        elif message.get('method') == 'Page.lifecycleEvent' and message['params']['name'] == 'load':
+            self.loaded.add(message['params']['loaderId'])
+        return message
+
+    def call(self, method, **parameters):
+        request = self.send(method, **parameters)
+        while True:
+            reply = self.receive()
+            if reply.get('id') == request:
+                if 'error' in reply:
+                    raise ValueError('Chromium не смог подготовить страницу для снимка.')
+                return reply.get('result', {})
+
+    def serve(self, event):
+        request = event['request']
+        resource = self.resources.get(request['url']) if request['method'] == 'GET' else None
+        request_id = event['requestId']
+        if resource:
+            payload = resource.payload()
+            if len(payload) <= min(self.remaining, MAX_RESOURCE):
+                self.remaining -= len(payload)
+                headers = [{'name': 'Content-Type', 'value': resource.mime},
+                           {'name': 'Cache-Control', 'value': 'no-store'},
+                           {'name': 'X-Content-Type-Options', 'value': 'nosniff'}]
+                if resource.policy:
+                    headers.append({'name': 'Content-Security-Policy', 'value': resource.policy})
+                self.send('Fetch.fulfillRequest', requestId=request_id, responseCode=200, responseHeaders=headers,
+                          body=b64encode(payload).decode('ascii'))
+                return
+            raise ValueError('Размер ресурсов проекта превышает предел захвата.')
+        self.send('Fetch.failRequest', requestId=request_id, errorReason='BlockedByClient')
+
+    def photograph(self, path, resources, width, height):
+        self.resources = {ORIGIN + name: item for name, item in resources.items()}
+        self.remaining = 28 * 1024 * 1024
+        navigation = self.call('Page.navigate', url=ORIGIN + path)
+        if navigation.get('errorText') or not navigation.get('loaderId'):
+            raise ValueError('Страница не открылась для захвата.')
+        while navigation['loaderId'] not in self.loaded:
+            self.receive()
+        readiness = self.call('Runtime.evaluate', awaitPromise=True, expression="""Promise.all([
+            document.fonts.ready,
+            ...Array.from(document.images).filter(image => image.currentSrc && image.getBoundingClientRect().top < innerHeight)
+              .map(image => image.decode().catch(() => {}))
+        ])""")
+        if readiness.get('exceptionDetails'):
+            raise ValueError('Не удалось дождаться ресурсов страницы для снимка.')
+        return self.call('Page.captureScreenshot', format='png', fromSurface=True, captureBeyondViewport=False,
+                         clip={'x': 0, 'y': 0, 'width': width, 'height': height, 'scale': 1})['data']
+
+
+def pixel_difference(original, reconstructed, width, height):
+    try:
+        import cv2
+        import numpy as np
+    except ImportError as exc:
+        raise ValueError('Для подсчёта различий установите зависимости из requirements-code.txt.') from exc
+    pictures = [cv2.imdecode(np.frombuffer(b64decode(data, validate=True), dtype=np.uint8), cv2.IMREAD_COLOR)
+                for data in (original, reconstructed)]
+    if any(image is None or image.shape != (height, width, 3) for image in pictures):
+        raise ValueError('Полученный PNG не соответствует выбранному профилю.')
+    pixels = cv2.absdiff(*pictures)
+    count = np.count_nonzero(np.any(pixels, axis=2))
+    return {'different': int(count), 'total': width * height}
+
+
+def take_pair(source, source_policy, project, directory, width):
+    if type(width) is not int or width not in PROFILES:
+        raise ValueError('Выберите поддерживаемый профиль снимков.')
+    program = browser_program()
+    if not program:
+        raise ValueError('Для автоматических снимков установите Chromium, Chrome или Microsoft Edge.')
+    if not WORKER.acquire(blocking=False):
+        raise ValueError('Дождитесь завершения другого захвата.')
+    try:
+        height = PROFILES[width]
+        html, assets = render(project, directory, preview=True)
+        origin_resources = {'/source': Resource(source, 'text/html; charset=utf-8', source_policy)}
+        rebuilt_resources = {'/project': Resource(html.encode(), 'text/html; charset=utf-8', REBUILT_POLICY),
+                             '/site.css': Resource(WEB / 'site.css', 'text/css; charset=utf-8')}
+        for asset in assets:
+            mime = {'.avif': 'image/avif'}.get(asset.suffix) or FONT_MIME.get(asset.suffix) or mimetypes.guess_type(asset.name)[0]
+            if mime and (mime.startswith('image/') or mime.startswith('font/')):
+                rebuilt_resources['/assets/' + asset.name] = Resource(asset, mime)
+        with isolated_chromium(program) as browser:
+            browser.call('Page.enable')
+            browser.call('Page.setLifecycleEventsEnabled', enabled=True)
+            browser.call('Fetch.enable', patterns=[{'urlPattern': '*'}])
+            browser.call('Emulation.setScriptExecutionDisabled', value=True)
+            browser.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-reduced-motion', 'value': 'reduce'}])
+            browser.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=False)
+            original = browser.photograph('/source', origin_resources, width, height)
+            reconstructed = browser.photograph('/project', rebuilt_resources, width, height)
+        return dict(original=original, reconstructed=reconstructed, width=width, height=height,
+                    difference=pixel_difference(original, reconstructed, width, height))
+    finally:
+        WORKER.release()

@@ -79,8 +79,9 @@ function compareVersions(project, version, historicalPages) {
   updatePages();
 }
 
-$('visual-comparison').onclick = () => {
+function compareImages(token, initialWidth = '1366') {
   const device = comparisonSelect('Профиль снимков', comparisonDevices);
+  device.input.value = initialWidth;
   const mode = comparisonSelect('Режим', [['Рядом', 'side'], ['Наложение', 'overlay'], ['Различия', 'difference']]);
   const opacity = element('label', 'Прозрачность верхнего снимка');
   const slider = element('input');
@@ -88,14 +89,23 @@ $('visual-comparison').onclick = () => {
   opacity.append(slider);
   const controls = element('div', undefined, 'comparison-controls');
   controls.append(device.field, mode.field, opacity);
+  const capture = token ? element('button', 'Снять PNG выбранного профиля') : null;
+  if (capture) controls.append(capture);
   const notice = element('p');
   notice.setAttribute('role', 'status');
   const grid = element('div', undefined, 'comparison-grid');
   const stacked = element('canvas');
   stacked.setAttribute('role', 'img');
   const profiles = new Map(comparisonDevices.map(([, value]) => [value, [null, null]]));
+  const measuredDifferences = new Map();
   const names = ['Исходный сайт', 'Реконструированный сайт'];
   let closed = false;
+  let capturing = false;
+
+  function replace(items, index, entry) {
+    items[index]?.bitmap.close();
+    items[index] = entry;
+  }
 
   const slots = names.map((name, index) => {
     const label = element('label', name);
@@ -107,8 +117,20 @@ $('visual-comparison').onclick = () => {
     canvas.setAttribute('role', 'img');
     canvas.setAttribute('aria-label', 'Снимок — ' + name);
     const panel = element('section');
+    const download = element('button', 'Скачать снимок · ' + name);
+    download.hidden = true;
+    download.onclick = () => {
+      const item = profiles.get(device.input.value)[index];
+      if (!item) return;
+      const url = URL.createObjectURL(item.blob);
+      const link = element('a');
+      link.href = url;
+      link.download = item.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    };
     label.append(input);
-    panel.append(label, info, canvas);
+    panel.append(label, info, canvas, download);
     grid.append(panel);
     input.onchange = async () => {
       const file = input.files[0];
@@ -127,18 +149,18 @@ $('visual-comparison').onclick = () => {
           throw Error('Уменьшите снимок до 4096 px по каждой стороне и 8 мегапикселей.');
         }
         if (closed) return;
-        selected[index]?.bitmap.close();
-        selected[index] = {bitmap, name: file.name};
+        replace(selected, index, {bitmap, name: file.name, blob: file});
+        measuredDifferences.delete(activeDevice);
         bitmap = null;
         update();
       } catch (error) {
         if (!closed) notice.textContent = error.message;
       } finally {
         bitmap?.close();
-        input.disabled = false;
+        input.disabled = capturing;
       }
     };
-    return {canvas, info};
+    return {canvas, info, input, download};
   });
 
   function paint(canvas, bitmap) {
@@ -161,13 +183,15 @@ $('visual-comparison').onclick = () => {
     opacity.hidden = mode.input.value !== 'overlay';
     slider.disabled = !combined;
     stacked.hidden = !combined;
-    slots.forEach(({info, canvas}, index) => {
+    slots.forEach(({info, canvas, download}, index) => {
       const item = items[index];
       info.textContent = item ? `${item.name} · ${item.bitmap.width} × ${item.bitmap.height} px` : '';
+      download.hidden = !item;
       canvas.hidden = Boolean(combined) || !item;
       if (!canvas.hidden) paint(canvas, item.bitmap);
       else if (canvas.width) canvas.width = 0;
     });
+    let difference = '';
     if (!stacked.hidden) {
       const context = paint(stacked, original);
       stacked.setAttribute('aria-label', mode.input.value === 'overlay' ? 'Наложение снимков' : 'Различия снимков');
@@ -179,18 +203,69 @@ $('visual-comparison').onclick = () => {
         context.globalCompositeOperation = 'difference';
       }
       context.drawImage(layer, 0, 0);
+      if (mode.input.value === 'difference') {
+        let measurement = measuredDifferences.get(device.input.value);
+        if (!measurement) {
+          const pixels = context.getImageData(0, 0, stacked.width, stacked.height).data;
+          let different = 0;
+          for (let offset = 0; offset < pixels.length; offset += 4) {
+            if (pixels[offset] || pixels[offset + 1] || pixels[offset + 2]) different++;
+          }
+          measurement = {different, total: pixels.length / 4};
+        }
+        difference = `Различаются ${measurement.different.toLocaleString('ru')} из ${measurement.total.toLocaleString('ru')} пикселей.`;
+      }
     } else if (stacked.width) {
       stacked.width = 0;
     }
-    notice.textContent = !original || !reconstructed ? 'Добавьте два снимка для выбранного профиля.'
+    notice.textContent = capturing ? 'Создаём два PNG в Chromium…'
+      : !original || !reconstructed ? 'Добавьте два снимка для выбранного профиля.'
       : !sameSize && stackedMode ? 'Для наложения и различий нужны снимки одинакового размера.'
-      : mode.input.value === 'difference' ? 'Чёрные пиксели совпадают.' : '';
+      : difference ? 'Чёрные пиксели совпадают. ' + difference : '';
   }
 
+  async function takeScreenshots() {
+    const width = device.input.value;
+    const target = profiles.get(width);
+    capturing = capture.disabled = true;
+    slots.forEach(({input}) => { input.disabled = true; });
+    update();
+    const prepared = [];
+    let failure;
+    try {
+      const pair = await api('import-capture/screenshots', {token, width: Number(width)});
+      if (closed) return;
+      for (const [index, data] of [pair.original, pair.reconstructed].entries()) {
+        const blob = new Blob([Uint8Array.from(atob(data), key => key.charCodeAt(0))], {type: 'image/png'});
+        const bitmap = await createImageBitmap(blob);
+        prepared.push({bitmap, blob, name: `studio-${index ? 'project' : 'source'}-${width}.png`});
+        if (bitmap.width !== pair.width || bitmap.height !== pair.height) throw Error('Размер полученного PNG неверен.');
+      }
+      if (!closed) {
+        prepared.splice(0).forEach((entry, index) => replace(target, index, entry));
+        measuredDifferences.set(width, pair.difference);
+      }
+    } catch (error) {
+      failure = error.message;
+    } finally {
+      for (const entry of prepared) entry.bitmap.close();
+      capturing = capture.disabled = false;
+      slots.forEach(({input}) => { input.disabled = false; });
+      if (!closed) {
+        update();
+        if (failure) notice.textContent = failure;
+      }
+    }
+  }
+
+  if (capture) capture.onclick = takeScreenshots;
   device.input.onchange = mode.input.onchange = slider.oninput = update;
-  openComparison('Визуальное сравнение сайтов', [controls, notice, grid, stacked], () => {
+  openComparison(token ? 'PNG-снимки после импорта' : 'Визуальное сравнение сайтов', [controls, notice, grid, stacked], () => {
     closed = true;
     for (const items of profiles.values()) for (const item of items) item?.bitmap.close();
   });
   update();
-};
+  if (capture) takeScreenshots();
+}
+
+$('visual-comparison').onclick = () => compareImages();

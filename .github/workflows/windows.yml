@@ -25,6 +25,13 @@ jobs:
           architecture: x64
       - run: choco install innosetup --yes --no-progress
       - run: ./build-windows.ps1
+      - name: Prepare Chromium for the installed screenshot test
+        shell: pwsh
+        run: |
+          python -m pip install playwright
+          python -m playwright install chromium --no-shell
+          $browser = python -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()'
+          "STUDIO_CAPTURE_CHROMIUM=$browser" >> $env:GITHUB_ENV
       - name: Download the verified 0.1.0 installer for upgrade testing
         if: >-
           github.repository == 'hnsik/seo-hub-studio' &&

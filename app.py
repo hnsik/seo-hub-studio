@@ -47,6 +47,7 @@ import link_checks
 import games
 import media_library
 import import_capture
+import site_screenshots
 import mobile_load
 import image_processing
 import video_processing
@@ -395,6 +396,9 @@ class Handler(BaseHTTPRequestHandler):
             report = {}
             imported = store.create(import_file(self.read(IMPORT_LIMIT), report))
             return self.json(dict(imported, import_report=report))
+        if path == '/api/import-capture/file':
+            token = self.server.import_captures.start({}, html_file=self.read(IMPORT_LIMIT))
+            return self.json({'token': token})
         limit = serp_archive.REQUEST_LIMIT if path == '/api/serp-archive/add' else 2 * 1024 * 1024
         data = json.loads(self.read(limit))
         if not isinstance(data, dict):
@@ -749,6 +753,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({'token': self.server.import_captures.start(data, directory)})
         if path == '/api/import-capture/finish':
             return self.json(self.server.import_captures.finish(store, data.get('token'), data.get('styles')))
+        if path == '/api/import-capture/screenshots':
+            source = self.server.import_captures.get(data.get('token'))
+            if source.project is None:
+                raise ValueError('Завершите импорт проекта перед захватом снимков.')
+            project = store.snapshot(*source.project, include_current=True)
+            return self.json(site_screenshots.take_pair(source.document, import_capture.CAPTURE_POLICY,
+                                                       project, directory, data.get('width')))
         if path == '/api/duplicate':
             project = store.get(data.get('id'))
             project['name'] = project['name'][:130] + ' — копия'
