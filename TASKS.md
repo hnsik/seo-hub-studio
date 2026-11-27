@@ -34,7 +34,7 @@
 - [x] 30. Media Library — Проверено — общий каталог, файлы проекта, миниатюры, дубликаты, отсутствующие файлы, права и пакетная обработка
 - [ ] 31. Theme Manager — Частично — фон, акцент и сохраняемые палитры
 - [ ] 32. Game Database — Частично — каталог, источники, CSV, черновики проектов и опциональный контекст AI
-- [ ] 33. Hosting Manager — Частично — Vercel, Cloudflare Pages Preview, GitHub Pages и SFTP / VPS. История и сверка публичных страниц. Остаётся откат Cloudflare Pages Production
+- [ ] 33. Hosting Manager — Частично — Vercel, Cloudflare Pages Preview и Production, GitHub Pages и SFTP / VPS. История, откат и сверка публичных страниц. Остаются живые проверки
 - [ ] 34. Content Quality Checker — Частично — локальные проверки пустых блоков и незаполненных строк
 - [x] 35. Duplicate Content Checker — Проверено — точные и близкие совпадения в выбранных проектах и языковых версиях
 - [x] 36. SERP History — Проверено — датированные наблюдения, смена и исчезновение URL

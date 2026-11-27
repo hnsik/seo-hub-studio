@@ -2850,6 +2850,56 @@ class BrowserTests(unittest.TestCase):
             self.assertNotIn('docs/migration.json', remote.files)
             browser.close()
 
+    def test_cloudflare_production_confirmed_publish_and_previous_release_rollback(self):
+        from test_cloudflare import CREDENTIALS
+        from test_cloudflare_production import CUSTOM_DOMAIN, OLDER, CloudflareProductionService
+        from test_site_migration import migration_project
+
+        remote = CloudflareProductionService()
+        with (TemporaryDirectory() as directory, patch('cloudflare_pages.api', side_effect=remote),
+              browser_server(directory) as server, sync_playwright() as tools):
+            server.store.create(dict(migration_project(), base='https://' + CUSTOM_DOMAIN))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            project = page.get_by_role('button', name='Migration sample', exact=True)
+            project.click()
+            action = page.get_by_role('button', name='Cloudflare Pages', exact=True)
+            action.click()
+            modal = page.get_by_role('dialog', name='Cloudflare Pages')
+            modal.get_by_label('Account ID').fill(CREDENTIALS['account'])
+            modal.get_by_label('Имя проекта Pages').fill(CREDENTIALS['project'])
+            token = modal.get_by_label('API Token с правом Pages Write')
+            token.fill(CREDENTIALS['token'])
+            expect(modal.get_by_label('Домен Cloudflare Production', exact=True)).to_have_value(CUSTOM_DOMAIN)
+            modal.get_by_role('button', name='Подготовить Production', exact=True).click()
+            confirmation = modal.get_by_label('Подтвердите домен Cloudflare Production')
+            confirm = modal.get_by_role('button', name='Подтвердить изменение Production')
+            expect(confirm).to_be_disabled()
+            self.assertEqual(remote.changes, [])
+            confirmation.fill(CUSTOM_DOMAIN)
+            confirm.click()
+            status = modal.get_by_role('status', name='', exact=True).first
+            expect(status).to_have_text('Принято площадкой')
+            modal.get_by_role('button', name='Сверить Production', exact=True).click()
+            expect(status).to_have_text('Версия активна в Cloudflare Pages Production.')
+            modal.get_by_role('button', name='Загрузить журнал сборки').click()
+            expect(modal.get_by_text('2026-11-27T00:00:00Z Site deployed', exact=True)).to_be_visible()
+            page.reload()
+            project.click()
+            action.click()
+            expect(token).to_have_value('')
+            token.fill(CREDENTIALS['token'])
+            modal.get_by_role('button', name='Вернуть предыдущую версию Cloudflare').click()
+            expect(modal.get_by_text('Целевой деплой · ' + OLDER, exact=True)).to_be_visible()
+            confirmation.fill(CUSTOM_DOMAIN)
+            confirm.click()
+            modal.get_by_role('button', name='Сверить Production', exact=True).click()
+            expect(status).to_have_text('Версия активна в Cloudflare Pages Production.')
+            self.assertEqual(remote.changes[-1], ('rollback', OLDER))
+            self.assertEqual(len(remote.changes), 2)
+            browser.close()
+
     def test_sftp_publish_requires_confirmation_and_reopens_history(self):
         from test_sftp_publish import AUTH, CURRENT, MemorySftp, OPTIONS
         from test_site_migration import migration_project

@@ -3,7 +3,6 @@ from hashlib import sha256
 import json
 import logging
 import os
-from pathlib import Path
 from sqlite3 import Error as SQLiteError
 from time import time
 from uuid import uuid4
@@ -82,19 +81,7 @@ def prepare_files(provider, project, directory, details):
         files = publishing.deployment_files(project, directory, details['mode'] == 'production')
         contents = {entry['file']: entry['data'].encode('ascii') for entry in files}
     else:
-        source = cloudflare_pages.files_for(project, directory)
-        files = {}
-        remaining = cloudflare_pages.MAX_TOTAL
-        for name, value in source.items():
-            allowed = min(remaining, cloudflare_pages.MAX_FILE)
-            if isinstance(value, Path):
-                with value.open('rb') as stream:
-                    value = stream.read(allowed + 1)
-            if len(value) > allowed:
-                raise ValueError('Превышен лимит размера файлов для Cloudflare Pages.')
-            remaining -= len(value)
-            files[name] = value
-        contents = files
+        return cloudflare_pages.bundle(project, directory)
     manifest = sorted((name, sha256(data).hexdigest()) for name, data in contents.items())
     fingerprint = sha256(json.dumps(manifest, separators=(',', ':')).encode()).hexdigest()
     return files, fingerprint

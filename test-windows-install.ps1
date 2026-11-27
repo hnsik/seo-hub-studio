@@ -89,6 +89,10 @@ function Test-InstalledEditor {
     if ($sftp.Content -notmatch 'openSftpPublisher' -or $sftpHistory.Content -ne '[]') {
         throw 'The installed SFTP workflow or its local history is unavailable.'
     }
+    $productionHistory = Invoke-WebRequest -Uri "$origin/api/cloudflare/production/history/$($page.id)" -TimeoutSec 10
+    if ($productionHistory.Content -ne '[]') {
+        throw 'The installed Cloudflare Production history is unavailable.'
+    }
     $code = @{
         id = $page.id; revision = $page.revision; page = ''; html = '<p>A local code check</p>';
         css = '@media (max-width: 599px) { p { color: #334455 } }'; js = ''; preview = $false

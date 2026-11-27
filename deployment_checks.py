@@ -51,8 +51,12 @@ def public_origins(provider, saved):
     result = []
     url = saved['url']
     if provider == 'cloudflare':
-        if saved['status'] == 'SUCCESS' and cloudflare_pages.PREVIEW_URL.fullmatch(url):
-            result.append(('deployment', url.rstrip('/')))
+        if saved['status'] == 'SUCCESS':
+            if cloudflare_pages.PREVIEW_URL.fullmatch(url):
+                result.append(('deployment', url.rstrip('/')))
+            domain = saved.get('domain', '')
+            if saved.get('mode') == 'production' and re.fullmatch(r'[a-z0-9-]+(?:\.[a-z0-9-]+)+', domain):
+                result.append(('domain', 'https://' + domain))
     elif saved['status'] == 'READY':
         parts = urlsplit(url)
         if (parts.scheme == 'https' and publishing.DEPLOY_HOST.fullmatch(parts.netloc)

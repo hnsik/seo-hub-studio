@@ -35,6 +35,7 @@ import design_reconstruction
 import analytics
 import traffic_analytics
 import cloudflare_pages
+import cloudflare_production
 import github_pages
 import sftp_publish
 import connection_diagnostics
@@ -295,6 +296,10 @@ class Handler(BaseHTTPRequestHandler):
                 store.get(ident)
                 with store.connect() as db:
                     return self.json(cloudflare_pages.history(db, ident))
+            if path.startswith('/api/cloudflare/production/history/'):
+                ident = path.removeprefix('/api/cloudflare/production/history/')
+                with store.connect() as db:
+                    return self.json(cloudflare_production.history(db, ident))
             if path.startswith('/api/github-pages/history/'):
                 ident = path.removeprefix('/api/github-pages/history/')
                 store.get(ident)
@@ -669,6 +674,16 @@ class Handler(BaseHTTPRequestHandler):
                 if data.get('check_after_publish') is True:
                     deployment_checks.schedule(db, 'cloudflare', saved)
             return self.json(saved)
+        if path == '/api/cloudflare/production/prepare':
+            return self.json(cloudflare_production.prepare(store, data))
+        if path == '/api/cloudflare/production/apply':
+            return self.json(cloudflare_production.apply(store, data))
+        if path == '/api/cloudflare/production/reconcile':
+            return self.json(cloudflare_production.reconcile(store, data))
+        if path == '/api/cloudflare/logs':
+            with store.connect() as db:
+                saved = cloudflare_pages.get(db, data.get('id'), data.get('deployment'))
+            return self.json(cloudflare_pages.logs(saved, data))
         if path == '/api/github-pages/prepare':
             return self.json(github_pages.prepare(store, store.get(data.get('id')), data))
         if path == '/api/github-pages/prepare-rollback':
@@ -1093,6 +1108,7 @@ def make_server(root, port=0):
         ai_content.create_tables(db)
         mcp_proposals.create_tables(db)
         cloudflare_pages.create_tables(db)
+        cloudflare_production.create_tables(db)
         github_pages.create_tables(db)
         sftp_publish.create_tables(db)
         media_library.create_tables(db)

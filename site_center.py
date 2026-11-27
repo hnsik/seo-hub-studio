@@ -22,6 +22,10 @@ def publish_status(db, ident):
         WHERE studio_id=? AND mode='production' AND status='READY' LIMIT 1""", (ident,)).fetchone()
     if production:
         return 'published', 'Vercel'
+    production = db.execute("""SELECT 1 FROM cf_production_operations
+        WHERE studio_id=? AND stage='active' LIMIT 1""", (ident,)).fetchone()
+    if production:
+        return 'published', 'Cloudflare Pages'
     recent = db.execute("""SELECT status,'Vercel' AS host,created FROM (
         SELECT status,created FROM publications WHERE studio_id=? ORDER BY created DESC LIMIT 1
     ) UNION ALL SELECT status,'Cloudflare Pages',created FROM (
