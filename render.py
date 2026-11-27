@@ -201,7 +201,8 @@ def has_block_anchor(block):
     return block['kind'] in {'text', 'rich_text'} and bool(block['title'] or block['body'])
 
 
-def render(project, directory, preview=False, slug='', version=None, edit_channel='', icon_files=None, code_override=None):
+def render(project, directory, preview=False, slug='', version=None, edit_channel='', icon_files=None, code_override=None,
+           preview_resources='/'):
     page = page_data(project, slug)
     page_code = page.get('page_code', {}) if code_override is None else code_override
     extra = project.get('pages', [])
@@ -209,7 +210,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
     version_query = f'&version={version}' if version is not None else ''
     is_error_page = slug == '404'
     file_prefix = '/' if is_error_page else ''
-    resource_prefix = '/' if preview or is_error_page else ''
+    resource_prefix = preview_resources if preview else file_prefix
     asset_prefix = resource_prefix + 'assets/'
     editable = preview and bool(edit_channel)
     title_field = ' data-preview-field="title" tabindex="0"' if editable else ''

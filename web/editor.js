@@ -1166,6 +1166,16 @@ function mobileImageDialog(block, page, project) {
 
   const [widthField, width] = numberField('Длинная сторона, px', 320, 1600, 960);
   const [qualityField, quality] = numberField('Качество WebP, %', 40, 95, 78);
+  const profileField = element('label', 'Профиль изображения');
+  const profile = element('select');
+  const imageProfiles = {standard: [960, 78], light: [640, 65], compact: [480, 55]};
+  for (const [key, text] of [['standard', 'Стандартный · 960 px'], ['light', 'Лёгкий · 640 px'],
+    ['compact', 'Экономный · 480 px'], ['custom', 'Свои параметры']]) {
+    const option = element('option', text);
+    option.value = key;
+    profile.append(option);
+  }
+  profileField.append(profile);
   const generate = element('button', 'Сравнить изображения');
   const apply = element('button', 'Применить WebP для смартфона', 'primary');
   apply.disabled = true;
@@ -1195,11 +1205,19 @@ function mobileImageDialog(block, page, project) {
     apply.disabled = true;
   }
   panel.addEventListener('close', () => { closed = true; clearPreview(); }, {once: true});
-  width.oninput = quality.oninput = clearPreview;
+  profile.onchange = () => {
+    const values = imageProfiles[profile.value];
+    if (values) [width.value, quality.value] = values;
+    clearPreview();
+  };
+  width.oninput = quality.oninput = () => {
+    profile.value = 'custom';
+    clearPreview();
+  };
   generate.onclick = async () => {
     if (!width.reportValidity() || !quality.reportValidity()) return;
     clearPreview();
-    generate.disabled = width.disabled = quality.disabled = true;
+    generate.disabled = profile.disabled = width.disabled = quality.disabled = true;
     feedback.textContent = 'Создаём копию…';
     try {
       if (!source) {
@@ -1235,7 +1253,7 @@ function mobileImageDialog(block, page, project) {
     } catch (error) {
       feedback.textContent = error.message;
     } finally {
-      generate.disabled = width.disabled = quality.disabled = false;
+      generate.disabled = profile.disabled = width.disabled = quality.disabled = false;
     }
   };
   apply.onclick = async () => {
@@ -1244,7 +1262,7 @@ function mobileImageDialog(block, page, project) {
       feedback.textContent = 'Исходное изображение изменилось. Откройте настройки блока заново.';
       return;
     }
-    apply.disabled = generate.disabled = width.disabled = quality.disabled = true;
+    apply.disabled = generate.disabled = profile.disabled = width.disabled = quality.disabled = true;
     try {
       const uploaded = await api('media', candidate, true);
       if (closed) return;
@@ -1262,10 +1280,10 @@ function mobileImageDialog(block, page, project) {
       else feedback.textContent = error.message;
     } finally {
       apply.disabled = !candidate;
-      generate.disabled = width.disabled = quality.disabled = false;
+      generate.disabled = profile.disabled = width.disabled = quality.disabled = false;
     }
   };
-  dialog('Мобильная WebP-копия', [widthField, qualityField, generate, comparison, sizes,
+  dialog('Мобильная WebP-копия', [profileField, widthField, qualityField, generate, comparison, sizes,
     element('small', 'Копия статическая. Исходник сохраняется в проекте.'), apply, feedback]);
 }
 
@@ -2357,24 +2375,6 @@ $('audit').onclick = action(async () => {
   const items = checks.map(([label, ok]) => element('p', (ok ? '✓ ' : '△ ') + label, ok ? 'pass' : 'warn'));
   dialog('Локальный SEO-аудит', items);
 });
-$('mobile-performance').onclick = action(async () => {
-  const report = await api('mobile-performance', { ...state.project, audit_page: state.slug });
-  const format = new Intl.NumberFormat('ru', {minimumFractionDigits: 1, maximumFractionDigits: 1});
-  const size = (bytes) => format.format(bytes / 1024) + ' КиБ';
-  const labels = {initial: 'Начальные ресурсы', deferred: 'Отложенные изображения', video: 'Видео'};
-  const totals = Object.entries(labels).map(([key, label]) => element('p', `${label}: ${size(report.totals[key])}`));
-  const files = element('ol');
-  for (const resource of report.resources) {
-    const description = resource.blocks.length ? resource.blocks.join(', ') + ' · ' : '';
-    files.append(element('li', `${size(resource.bytes)} · ${description}${resource.name} · ${labels[resource.group]}`));
-  }
-  const items = [...totals, element('small',
-    'Размер несжатых файлов для мобильного макета. Данные сети, кеша и скрытых ресурсов браузера не измеряются.'), files];
-  if (report.resource_count > report.resources.length) items.push(element('small', 'Показаны 20 самых тяжёлых файлов.'));
-  if (report.missing.length) items.push(element('p', `Отсутствуют файлы: ${report.missing.join(', ')}`, 'warn'));
-  dialog('Вес страницы на смартфоне', items);
-});
-
 $('audit-site').onclick = action(async () => {
   const report = await api('audit-site', state.project);
   const summary = element('p', `Страниц: ${report.pages}. Замечаний: ${report.total}.`);

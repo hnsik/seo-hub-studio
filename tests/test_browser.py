@@ -2620,6 +2620,32 @@ class BrowserTests(unittest.TestCase):
             browser.close()
 
 
+    def test_mobile_performance_measures_two_scoped_connection_profiles(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            origin = f'http://127.0.0.1:{server.server_port}'
+            page.goto(origin, wait_until='networkidle')
+            page.get_by_role('button', name='Вес на смартфоне').click()
+            report = page.get_by_role('dialog', name='Вес страницы на смартфоне')
+            start = report.get_by_role('button', name='Измерить загрузку')
+            profile = report.get_by_label('Профиль соединения')
+            result = report.get_by_role('status')
+            elapsed = {}
+            for key in ('limited', 'mobile'):
+                profile.select_option(key)
+                with page.expect_response(lambda response: re.search(r'/mobile-load/[a-f0-9]{32}/site\.css$', response.url)) as styles:
+                    start.click()
+                self.assertTrue(styles.value.ok)
+                prefix = styles.value.url.removesuffix('site.css')
+                expect(result).to_have_text(re.compile(r'DOM готов за \d+ мс\. Страница загрузилась за \d+ мс\..*запросов \d+'), timeout=30000)
+                elapsed[key] = int(re.search(r'Страница загрузилась за (\d+) мс', result.inner_text())[1])
+                expect(start).to_be_enabled()
+                self.assertEqual(page.request.get(prefix).status, 404)
+            self.assertGreater(elapsed['limited'], 800)
+            self.assertGreater(elapsed['limited'], elapsed['mobile'])
+            browser.close()
+
     def test_image_optimizer_keeps_original_and_reduces_mobile_weight(self):
         from base64 import b64decode
         from render import mobile_performance
@@ -2658,14 +2684,20 @@ class BrowserTests(unittest.TestCase):
             page.get_by_role('button', name='Адаптивность', exact=True).click()
             page.get_by_role('button', name='Создать облегчённую WebP-копию').click()
             compare = page.get_by_role('dialog', name='Мобильная WebP-копия')
+            profile = compare.get_by_label('Профиль изображения')
             apply = compare.get_by_role('button', name='Применить WebP для смартфона')
             expect(apply).to_be_disabled()
             compare.get_by_role('button', name='Сравнить изображения').click()
             expect(compare.get_by_alt_text('Мобильная WebP-копия')).to_have_js_property('naturalWidth', 960)
             unchanged = server.store.get(site['id'])
             self.assertNotIn('layout', next(block for block in unchanged['blocks'] if block['kind'] == 'hero'))
-            compare.get_by_label('Длинная сторона, px').fill('640')
-            compare.get_by_label('Качество WebP, %').fill('65')
+            profile.select_option('compact')
+            expect(compare.get_by_label('Длинная сторона, px')).to_have_value('480')
+            expect(compare.get_by_label('Качество WebP, %')).to_have_value('55')
+            compare.get_by_label('Качество WebP, %').fill('58')
+            expect(profile).to_have_value('custom')
+            profile.select_option('light')
+            expect(compare.get_by_label('Качество WebP, %')).to_have_value('65')
             expect(apply).to_be_disabled()
             compare.get_by_role('button', name='Сравнить изображения').click()
             expect(compare.get_by_alt_text('Мобильная WebP-копия')).to_have_js_property('naturalWidth', 640)

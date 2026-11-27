@@ -66,7 +66,7 @@ function renderedMobileAudit(frame, desktop) {
   };
 }
 
-function loadAuditFrame(frame, url, width, signal) {
+function loadAuditFrame(frame, url, width, signal, timeoutMs = 10000) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(signal.reason); return; }
     let timeout;
@@ -85,7 +85,7 @@ function loadAuditFrame(frame, url, width, signal) {
     }
     frame.addEventListener('load', loaded);
     signal.addEventListener('abort', aborted, {once: true});
-    timeout = setTimeout(() => finish(Error('Предпросмотр не ответил.')), 10000);
+    timeout = setTimeout(() => finish(Error(`Предпросмотр не загрузился за ${timeoutMs / 1000} с.`)), timeoutMs);
     frame.style.width = `${width}px`;
     frame.src = url;
   });

@@ -46,6 +46,7 @@ import internal_links
 import link_checks
 import games
 import media_library
+import mobile_load
 import image_processing
 import mcp_proposals
 import keywords
@@ -82,7 +83,10 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, payload, content_type, status=200, download=None, preview=False, code_lab=False,
-              edit_preview=False):
+              edit_preview=False, preview_resources='/', transfer=None):
+        if transfer and not transfer.wait_for_headers():
+            self.close_connection = True
+            return
         self.send_response(status)
         self.send_header('Content-Type', content_type)
         self.send_header('Content-Length', str(len(payload)))
@@ -98,7 +102,7 @@ class Handler(BaseHTTPRequestHandler):
                       "style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; "
                       "frame-ancestors 'self'; sandbox allow-scripts")
         elif preview:
-            script_sources = f'{origin}/site-order.js {origin}/site-motion.js'
+            script_sources = ' '.join(origin + preview_resources + name for name in ('site-order.js', 'site-motion.js'))
             if edit_preview:
                 script_sources += f' {origin}/preview-edit.js'
             policy = (f"default-src 'none'; script-src {script_sources}; style-src 'self' 'unsafe-inline'; "
@@ -115,9 +119,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Content-Disposition', f'attachment; filename="{download}"')
         try:
             self.end_headers()
-            self.wfile.write(payload)
-        except (BrokenPipeError, ConnectionResetError):
-            # Switching preview sizes can cancel an in-flight image request.
+            if transfer:
+                transfer.write(payload, self.wfile)
+            else:
+                self.wfile.write(payload)
+        except ConnectionError:
+            # A replaced or closed preview can cancel requests on any platform.
             self.close_connection = True
 
     def json(self, data, status=200):
@@ -133,12 +140,12 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError('Запрос получен не полностью.')
         return data
 
-    def file(self, path):
+    def file(self, path, transfer=None):
         if not path or not path.is_file():
             raise KeyError('Файл не найден.')
         content_type = ({'.svg': 'image/svg+xml', '.avif': 'image/avif'}.get(path.suffix) or
                         FONT_MIME.get(path.suffix) or mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
-        self.reply(path.read_bytes(), content_type)
+        self.reply(path.read_bytes(), content_type, transfer=transfer)
 
     def do_GET(self):
         self.dispatch(False)
@@ -274,7 +281,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
-                        '/auto-responsive.js', '/mobile-audit.js'}:
+                        '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js'}:
                 return self.file(WEB / path[1:])
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -298,6 +305,17 @@ class Handler(BaseHTTPRequestHandler):
                 project, slug, _ = auto_responsive.proposed_project(store, requested)
                 html, _ = render(clean(project), directory, preview=True, slug=slug)
                 return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)
+            if path.startswith('/mobile-load/'):
+                token, _, name = path.removeprefix('/mobile-load/').partition('/')
+                transfer, html, assets = self.server.mobile_loads.get(token)
+                if not name:
+                    return self.reply(html, 'text/html; charset=utf-8', preview=True,
+                                      preview_resources=f'/mobile-load/{token}/', transfer=transfer)
+                if name in {'site.css', 'site-order.js', 'site-motion.js'}:
+                    return self.file(WEB / name, transfer)
+                if name.startswith('assets/'):
+                    return self.file(assets.get(name.removeprefix('assets/')), transfer)
+                raise KeyError('Файл не найден.')
             if path.startswith('/preview/'):
                 ident = path.removeprefix('/preview/')
                 version = preview_version(query['version'][0]) if 'version' in query else None
@@ -810,6 +828,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(check_site(clean(data), directory))
         if path == '/api/mobile-performance':
             return self.json(mobile_performance(clean(data), directory, data.get('audit_page', '')))
+        if path == '/api/mobile-load/start':
+            project = store.snapshot(data.get('id'), preview_version(str(data.get('revision'))), include_current=True)
+            slug = data.get('page', '')
+
+            def prepare(prefix):
+                html, assets = render(project, directory, preview=True, slug=slug, preview_resources=prefix)
+                return html.encode(), assets
+
+            return self.json({'url': self.server.mobile_loads.start(data.get('profile'), prepare)})
+        if path == '/api/mobile-load/stop':
+            token = data.get('token')
+            if not isinstance(token, str) or not re.fullmatch(r'[a-f0-9]{32}', token):
+                raise ValueError('Неизвестный сеанс замера.')
+            self.server.mobile_loads.close(token)
+            return self.json({'ok': True})
         if path == '/api/audit-mobile':
             return self.json(mobile_audit(clean(data), directory, data.get('audit_page', '')))
         if path == '/api/auto-responsive/plan':
@@ -840,6 +873,7 @@ def make_server(root, port=0):
     server = StudioServer(('127.0.0.1', port), Handler)
     server.store = Store(root)
     server.ai_image_drafts = ai_images.Drafts()
+    server.mobile_loads = mobile_load.Runs()
     with server.store.connect() as db:
         research.create_tables(db)
         cluster_plans.create_tables(db)

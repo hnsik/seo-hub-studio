@@ -74,6 +74,19 @@ function Test-InstalledEditor {
     if ($asset.Headers['Content-Type'] -notcontains 'image/avif' -or $asset.RawContentLength -ne $copy.size) {
         throw 'The installed editor returned an invalid AVIF asset.'
     }
+    $body = @{ id = $page.id; revision = $page.revision; page = ''; profile = 'mobile' } | ConvertTo-Json -Compress
+    $load = Invoke-RestMethod -Method Post -Uri "$origin/api/mobile-load/start" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    if ($load.url -notmatch '^/mobile-load/([a-f0-9]{32})/$') { throw 'Missing connection profile session.' }
+    $token = $Matches[1]
+    $preview = Invoke-WebRequest -Uri "$origin$($load.url)" -TimeoutSec 10
+    $styleUrl = $load.url + 'site.css'
+    if (-not $preview.Content.Contains($styleUrl)) { throw 'The measured preview has no scoped stylesheet.' }
+    $style = Invoke-WebRequest -Uri "$origin$styleUrl" -TimeoutSec 10
+    if ($style.RawContentLength -le 0) { throw 'The measured preview returned an empty stylesheet.' }
+    $body = @{ token = $token } | ConvertTo-Json -Compress
+    $null = Invoke-RestMethod -Method Post -Uri "$origin/api/mobile-load/stop" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
     return Join-Path (Split-Path $database) ('assets\' + $copy.filename)
 }
 
