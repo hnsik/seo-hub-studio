@@ -130,7 +130,7 @@ def prepare(store, raw):
         domain = raw.get('domain')
         if not isinstance(domain, str) or len(domain) > 253 or not DOMAIN.fullmatch(domain):
             raise ValueError('Введите домен Production без https:// и пути.')
-        operation.update(account=account, project=target, domain=domain,
+        operation.update(account=account.lower(), project=target, domain=domain,
                          check_after_publish=raw.get('check_after_publish') is True)
     else:
         if not isinstance(saved_id, str) or not pages.DEPLOYMENT.fullmatch(saved_id):

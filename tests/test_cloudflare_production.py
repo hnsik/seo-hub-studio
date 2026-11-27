@@ -118,6 +118,8 @@ class CloudflareProductionTests(TestCase):
         payload = self.service.changes[0][1]
         self.assertIn(b'name="branch"\r\n\r\nmain', payload)
         self.assertNotIn(b'X-Robots-Tag: noindex', payload)
+        with self.store.connect() as db:
+            self.assertEqual(publish_status(db, self.project['id']), ('pending', 'Cloudflare Pages'))
         self.assertEqual(self.reconcile(plan)['stage'], 'active')
         with self.store.connect() as db:
             saved = cloudflare_pages.get(db, self.project['id'], IDENT)

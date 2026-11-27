@@ -29,7 +29,8 @@ def publish_status(db, ident):
     recent = db.execute("""SELECT status,'Vercel' AS host,created FROM (
         SELECT status,created FROM publications WHERE studio_id=? ORDER BY created DESC LIMIT 1
     ) UNION ALL SELECT status,'Cloudflare Pages',created FROM (
-        SELECT status,created FROM cf_deployments WHERE studio_id=? ORDER BY created DESC LIMIT 1
+        SELECT CASE WHEN mode='production' AND status='SUCCESS' THEN 'verify-active' ELSE status END AS status,
+               created FROM cf_deployments WHERE studio_id=? ORDER BY created DESC LIMIT 1
     ) UNION ALL SELECT build,'GitHub Pages',created FROM (
         SELECT build,created FROM github_page_jobs WHERE studio_id=? AND stage='committed'
         ORDER BY created DESC LIMIT 1
