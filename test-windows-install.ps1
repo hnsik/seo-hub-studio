@@ -84,6 +84,11 @@ function Test-InstalledEditor {
     if ($migration.Content -notmatch 'verificationPanel' -or $migrationHistory.Content -ne '[]') {
         throw 'The installed migration workflow or its local history is unavailable.'
     }
+    $sftp = Invoke-WebRequest -Uri "$origin/sftp-publish.js" -TimeoutSec 10
+    $sftpHistory = Invoke-WebRequest -Uri "$origin/api/sftp/history/$($page.id)" -TimeoutSec 10
+    if ($sftp.Content -notmatch 'openSftpPublisher' -or $sftpHistory.Content -ne '[]') {
+        throw 'The installed SFTP workflow or its local history is unavailable.'
+    }
     $code = @{
         id = $page.id; revision = $page.revision; page = ''; html = '<p>A local code check</p>';
         css = '@media (max-width: 599px) { p { color: #334455 } }'; js = ''; preview = $false

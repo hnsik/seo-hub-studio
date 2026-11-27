@@ -29,14 +29,17 @@ def publish_status(db, ident):
     ) UNION ALL SELECT build,'GitHub Pages',created FROM (
         SELECT build,created FROM github_page_jobs WHERE studio_id=? AND stage='committed'
         ORDER BY created DESC LIMIT 1
-    ) ORDER BY created DESC LIMIT 1""", (ident, ident, ident)).fetchone()
+    ) UNION ALL SELECT stage,'SFTP / VPS',created FROM (
+        SELECT stage,created FROM sftp_publications WHERE project_id=? AND stage!='prepared'
+        ORDER BY created DESC LIMIT 1
+    ) ORDER BY created DESC LIMIT 1""", (ident, ident, ident, ident)).fetchone()
     if not recent:
         return 'draft', ''
     if recent['status'] in {'READY', 'SUCCESS'}:
         return 'preview', recent['host']
-    if recent['status'] == 'built':
+    if recent['status'] in {'built', 'published'}:
         return 'published', recent['host']
-    if recent['status'] in {'ERROR', 'FAILURE', 'CANCELED', 'DELETED', 'SKIPPED', 'errored'}:
+    if recent['status'] in {'ERROR', 'FAILURE', 'CANCELED', 'DELETED', 'SKIPPED', 'errored', 'failed', 'conflict'}:
         return 'issue', recent['host']
     return 'pending', recent['host']
 

@@ -36,6 +36,7 @@ import analytics
 import traffic_analytics
 import cloudflare_pages
 import github_pages
+import sftp_publish
 import connection_diagnostics
 import competitors
 import site_health
@@ -299,6 +300,11 @@ class Handler(BaseHTTPRequestHandler):
                 store.get(ident)
                 with store.connect() as db:
                     return self.json(github_pages.history(db, ident))
+            if path.startswith('/api/sftp/history/'):
+                ident = path.removeprefix('/api/sftp/history/')
+                store.get(ident)
+                with store.connect() as db:
+                    return self.json(sftp_publish.history(db, ident))
             if path.startswith('/api/media-library/thumbnail/'):
                 name = path.removeprefix('/api/media-library/thumbnail/')
                 return self.reply(image_processing.thumbnail(name, directory), 'image/webp')
@@ -334,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
@@ -675,6 +681,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/github-pages/verify':
             project = store.get(data.get('id'))
             return self.json(github_pages.verify(store, project['id'], data.get('plan')))
+        if path == '/api/sftp/prepare':
+            return self.json(sftp_publish.prepare(store, store.get(data.get('id')), data))
+        if path == '/api/sftp/prepare-rollback':
+            return self.json(sftp_publish.prepare_rollback(store, store.get(data.get('id')), data))
+        if path == '/api/sftp/publish':
+            return self.json(sftp_publish.publish(store, store.get(data.get('id')), data))
+        if path == '/api/sftp/status':
+            project = store.get(data.get('id'))
+            return self.json(sftp_publish.reconcile(store, project['id'], data))
+        if path == '/api/sftp/verify':
+            project = store.get(data.get('id'))
+            return self.json(sftp_publish.verify(store, project['id'], data.get('plan')))
         if path == '/api/cloudflare/status':
             with store.connect() as db:
                 previous = cloudflare_pages.get(db, data.get('id'), data.get('deployment'))
@@ -1076,6 +1094,7 @@ def make_server(root, port=0):
         mcp_proposals.create_tables(db)
         cloudflare_pages.create_tables(db)
         github_pages.create_tables(db)
+        sftp_publish.create_tables(db)
         media_library.create_tables(db)
         games.create_tables(db)
         competitors.create_tables(db)

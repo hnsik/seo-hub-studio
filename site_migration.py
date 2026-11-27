@@ -165,7 +165,7 @@ def staged_files(store, project, revision, ident, target, size_limit, count_limi
         if manifest['revision'] != revision:
             raise Conflict('Подготовьте пакет переноса для текущей ревизии.')
         if manifest['target'] != target.rstrip('/'):
-            raise Conflict('Публичный адрес GitHub Pages отличается от адреса в пакете переноса.')
+            raise Conflict('Публичный адрес хостинга отличается от адреса в пакете переноса.')
         bundle = get_row(db, project, ident, include_bundle=True)['bundle']
     files = {}
     remaining = size_limit
@@ -179,7 +179,7 @@ def staged_files(store, project, revision, ident, target, size_limit, count_limi
                     raise ValueError('Пакет переноса содержит некорректный путь сайта.')
                 remaining -= entry.file_size
                 if remaining < 0 or len(files) >= count_limit:
-                    raise ValueError('Файлы пакета переноса превышают лимит GitHub Pages в Studio.')
+                    raise ValueError('Файлы пакета переноса превышают лимит выбранного способа публикации.')
                 files[path] = archive.read(entry)
     except BadZipFile as exc:
         raise ValueError('Пакет переноса повреждён.') from exc

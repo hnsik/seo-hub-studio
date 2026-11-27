@@ -82,6 +82,16 @@ $('site-migration').onclick = action(async () => {
       await openGithubPages(plan);
     });
     card.append(github);
+    const sftp = element('button', 'Разместить пакет по SFTP');
+    sftp.disabled = !current;
+    sftp.onclick = action(async () => {
+      const root = $('dialog');
+      const closed = new Promise((resolve) => root.addEventListener('close', resolve, {once: true}));
+      root.close();
+      await closed;
+      await openSftpPublisher(plan);
+    });
+    card.append(sftp);
     if (!current) card.append(element('p', 'Для текущей ревизии подготовьте новый пакет.'));
     if (plan.verification) card.append(verificationPanel(plan.verification));
     const more = element('button', 'Проверить следующие ссылки');

@@ -2850,6 +2850,54 @@ class BrowserTests(unittest.TestCase):
             self.assertNotIn('docs/migration.json', remote.files)
             browser.close()
 
+    def test_sftp_publish_requires_confirmation_and_reopens_history(self):
+        from test_sftp_publish import AUTH, CURRENT, MemorySftp, OPTIONS
+        from test_site_migration import migration_project
+
+        remote = MemorySftp()
+
+        def public_page(origin, saved):
+            self.assertEqual(origin, OPTIONS['url'].rstrip('/'))
+            return dict(path=saved['path'], state='verified', chain=[200])
+
+        with (TemporaryDirectory() as directory, patch('sftp_publish.connect', remote.connect),
+              patch('sftp_publish.check_page', side_effect=public_page),
+              browser_server(directory) as server, sync_playwright() as tools):
+            server.store.create(migration_project())
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            project = page.get_by_role('button', name='Migration sample', exact=True)
+            project.click()
+            action = page.get_by_role('button', name='Публикация SFTP', exact=True)
+            action.click()
+            modal = page.get_by_role('dialog', name='Публикация SFTP')
+            modal.get_by_label('Хост SFTP').fill(OPTIONS['host'])
+            modal.get_by_label('Пользователь SSH').fill(OPTIONS['user'])
+            modal.get_by_label('Каталог публикаций SFTP').fill(OPTIONS['root'])
+            modal.get_by_label('Отпечаток ключа сервера SSH').fill(OPTIONS['fingerprint'])
+            modal.get_by_label('Публичный HTTPS-адрес').fill(OPTIONS['url'])
+            password = modal.get_by_label('Пароль SFTP или пароль ключа')
+            password.fill(AUTH)
+            modal.get_by_role('button', name='Подготовить публикацию SFTP').click()
+            confirm = modal.get_by_role('button', name='Подтвердить переключение SFTP')
+            expect(confirm).to_be_disabled()
+            self.assertEqual(remote.events, [])
+            modal.get_by_label('Введите назначение SFTP полностью').fill('test-deploy@vps.example.org:22 /srv/site')
+            confirm.click()
+            expect(modal.get_by_role('status')).to_have_text('Версия активна на сервере')
+            self.assertNotEqual(remote.links[CURRENT], 'releases/initial')
+            modal.get_by_role('button', name='Сверить HTTPS и страницы').click()
+            expect(modal.get_by_role('listitem').filter(has_text='Совпадает с ревизией').first).to_be_visible()
+            page.reload()
+            project.click()
+            action.click()
+            expect(password).to_have_value('')
+            modal.locator('summary').filter(has_text='Версия активна на сервере').click()
+            expect(modal.get_by_role('button', name='Подготовить откат SFTP')).to_be_visible()
+            expect(modal.get_by_role('listitem').filter(has_text='Совпадает с ревизией').first).to_be_visible()
+            browser.close()
+
     def test_github_pages_upload_confirms_repository_and_checks_public_revision(self):
         from test_github_pages import GithubPagesService, REPOSITORY, TARGET, TOKEN, demo_project
 
