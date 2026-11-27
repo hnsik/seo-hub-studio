@@ -2796,6 +2796,53 @@ class BrowserTests(unittest.TestCase):
             expect(modal.get_by_label('Vercel Access Token')).to_have_value('')
             browser.close()
 
+    def test_github_pages_upload_confirms_repository_and_checks_public_revision(self):
+        from test_github_pages import GithubPagesService, REPOSITORY, TARGET, TOKEN, demo_project
+
+        remote = GithubPagesService()
+
+        def public_page(url, types, limit, status_chain, **options):
+            self.assertTrue(url.startswith(TARGET))
+            status_chain.append(200)
+            return remote.files['docs/' + (url.removeprefix(TARGET) or 'index.html')], url, 'utf-8'
+
+        with (TemporaryDirectory() as directory, patch('github_api.request', side_effect=remote),
+              patch('deployment_checks.fetch_resource', side_effect=public_page),
+              browser_server(directory) as server, sync_playwright() as tools):
+            server.store.create(demo_project())
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Example exported web', exact=True).click()
+            action = page.get_by_role('button', name='GitHub Pages', exact=True)
+            action.click()
+            modal = page.get_by_role('dialog', name='GitHub Pages')
+            modal.get_by_label('Существующий репозиторий GitHub').fill(REPOSITORY)
+            modal.get_by_label('Токен доступа GitHub').fill(TOKEN)
+            modal.get_by_role('button', name='Подготовить публикацию GitHub Pages').click()
+            confirm = modal.get_by_role('button', name='Отправить подтверждённый коммит')
+            expect(confirm).to_be_disabled()
+            modal.locator('summary').filter(has_text='Будут добавлены').click()
+            expect(modal.get_by_text('docs/.nojekyll', exact=True)).to_be_visible()
+            self.assertEqual(remote.updates, [])
+            modal.get_by_label('Подтвердите владелец/репозиторий').fill(REPOSITORY)
+            confirm.click()
+            expect(modal.get_by_role('status')).to_have_text('Коммит создан')
+            remote.builds = [dict(id=70, commit=remote.head, status='built')]
+            modal.get_by_role('button', name='Проверить статус сборки').click()
+            expect(modal.get_by_role('link', name='Открыть сайт Pages')).to_have_attribute('href', TARGET)
+            modal.get_by_role('button', name='Сверить публичные страницы').click()
+            expect(modal.get_by_role('listitem').filter(has_text='/example-web/guide.html')).to_contain_text(
+                'Совпадает с ревизией')
+            page.reload()
+            page.get_by_role('button', name='Example exported web', exact=True).click()
+            action.click()
+            expect(modal.get_by_label('Токен доступа GitHub')).to_have_value('')
+            modal.locator('summary').filter(has_text='Опубликовано').click()
+            expect(modal.get_by_role('listitem').filter(has_text='/example-web/guide.html')).to_be_visible()
+            self.assertEqual(len(remote.updates), 1)
+            browser.close()
+
     def test_site_migration_downloads_saved_package_and_reopens_verification(self):
         from test_site_migration import TARGET, migration_project
 

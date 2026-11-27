@@ -204,7 +204,7 @@ def has_block_anchor(block):
 
 
 def render(project, directory, preview=False, slug='', version=None, edit_channel='', icon_files=None, code_override=None,
-           preview_resources='/'):
+           preview_resources='/', public_root=None):
     page = page_data(project, slug)
     page_code = page.get('page_code', {}) if code_override is None else code_override
     extra = project.get('pages', [])
@@ -488,7 +488,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
         fragment = code_fragment(page_code['html'])['html']
         if fragment:
             sections.append(f'<section class="page-code-fragment wrap">{fragment}</section>')
-    base = canonical(project)
+    base = canonical(project) if public_root is None else public_root
     alternates = ''
     if base:
         for locale_slug, code in indexable_translations(project, slug, locales):
@@ -669,7 +669,7 @@ def mobile_performance(project, directory, slug=''):
     return dict(totals=totals, resources=resources[:20], resource_count=len(resources), missing=missing)
 
 
-def missing_page(project):
+def missing_page(project, root='/'):
     is_russian = project['lang'].split('-')[0] == 'ru'
     language = 'ru' if is_russian else 'en'
     heading, link = ('Страница не найдена', 'На главную') if is_russian else ('Page not found', 'Back to the home page')
@@ -680,10 +680,10 @@ def missing_page(project):
             f'<style>body{{margin:0;background:{project["background"]};color:#fff;font:1rem system-ui}}'
             'main{box-sizing:border-box;width:min(48rem,calc(100% - 2rem));margin:12vh auto;'
             'padding:1.5rem;background:#191d2b;border-radius:.75rem}a{color:inherit}</style>'
-            f'</head><body><main><h1>404 · {heading}</h1><p><a href="/">{link}</a></p></main></body></html>').encode()
+            f'</head><body><main><h1>404 · {heading}</h1><p><a href="{escape(root)}">{link}</a></p></main></body></html>').encode()
 
 
-def site_files(project, directory):
+def site_files(project, directory, *, public_root=None):
     pages = [('', 'index.html')] + [(p['slug'], p['slug'] + '.html') for p in project.get('pages', [])]
     icons = site_icons(project, directory, asset_path)
     files = {'site.css': WEB / 'site.css', **icons}
@@ -691,13 +691,13 @@ def site_files(project, directory):
     if notices:
         files['FONT-LICENSES.txt'] = notices
     for slug, filename in pages:
-        html, assets = render(project, directory, slug=slug, icon_files=icons)
+        html, assets = render(project, directory, slug=slug, icon_files=icons, public_root=public_root)
         files.update((name, WEB / name) for name in page_scripts(html))
         files[filename] = html.encode()
         for path in sorted(assets):
             files['assets/' + path.name] = path
-    files.setdefault('404.html', missing_page(project))
-    base = canonical(project)
+    files.setdefault('404.html', missing_page(project, public_root or '/'))
+    base = canonical(project) if public_root is None else public_root
     if base:
         files['robots.txt'] = b'User-agent: *\nAllow: /\n'
         urls = []

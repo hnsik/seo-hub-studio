@@ -26,12 +26,17 @@ def publish_status(db, ident):
         SELECT status,created FROM publications WHERE studio_id=? ORDER BY created DESC LIMIT 1
     ) UNION ALL SELECT status,'Cloudflare Pages',created FROM (
         SELECT status,created FROM cf_deployments WHERE studio_id=? ORDER BY created DESC LIMIT 1
-    ) ORDER BY created DESC LIMIT 1""", (ident, ident)).fetchone()
+    ) UNION ALL SELECT build,'GitHub Pages',created FROM (
+        SELECT build,created FROM github_page_jobs WHERE studio_id=? AND stage='committed'
+        ORDER BY created DESC LIMIT 1
+    ) ORDER BY created DESC LIMIT 1""", (ident, ident, ident)).fetchone()
     if not recent:
         return 'draft', ''
     if recent['status'] in {'READY', 'SUCCESS'}:
         return 'preview', recent['host']
-    if recent['status'] in {'ERROR', 'FAILURE', 'CANCELED', 'DELETED', 'SKIPPED'}:
+    if recent['status'] == 'built':
+        return 'published', recent['host']
+    if recent['status'] in {'ERROR', 'FAILURE', 'CANCELED', 'DELETED', 'SKIPPED', 'errored'}:
         return 'issue', recent['host']
     return 'pending', recent['host']
 

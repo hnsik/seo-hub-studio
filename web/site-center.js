@@ -39,7 +39,7 @@ $('site-center').onclick = action(async () => {
     ['geo', 'Фильтр GEO'], ['language', 'Фильтр по языку'],
     ['visibility', 'Показывать', {active: 'Активные', favorites: 'Избранные', archived: 'Архив', all: 'Все проекты'}],
     ['status', 'Статус публикации', {'': 'Все статусы', ...states}],
-    ['host', 'Хостинг', {'': 'Все площадки', Vercel: 'Vercel', 'Cloudflare Pages': 'Cloudflare Pages'}],
+    ['host', 'Хостинг', {'': 'Все площадки', Vercel: 'Vercel', 'Cloudflare Pages': 'Cloudflare Pages', 'GitHub Pages': 'GitHub Pages'}],
     ['sort', 'Сортировка', {updated: 'Недавно обновлённые', ...Object.fromEntries(Object.entries(labels).filter(([key]) => key !== 'updated'))}],
     ['month', 'Месяц расходов и доходов']
   ]) {

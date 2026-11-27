@@ -212,5 +212,6 @@ dialog::backdrop{background:#05070bbb}
 .hosting-comparison-table td a{display:block;color:#a9ccff;padding-block:3px}
 
 .dashboard-section{display:grid;gap:8px;padding-block:8px;border-top:1px solid var(--line)}
+.dashboard-section[hidden]{display:none}
 .dashboard-chart{width:100%;height:auto;display:block;background:#101623;border-radius:8px}
 .preview-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block:8px}

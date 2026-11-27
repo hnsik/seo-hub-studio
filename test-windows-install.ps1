@@ -59,6 +59,11 @@ function Test-InstalledEditor {
     $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
     $headers = @{ Origin = $origin; 'X-Studio' = '1' }
     $page = $library.projects[0]
+    $pagesScript = Invoke-WebRequest -Uri "$origin/github-pages.js" -TimeoutSec 10
+    $pagesHistory = Invoke-WebRequest -Uri "$origin/api/github-pages/history/$($page.id)" -TimeoutSec 10
+    if ($pagesScript.Content -notmatch 'showPlan' -or $pagesHistory.Content -ne '[]') {
+        throw 'The installed GitHub Pages integration or its local history is unavailable.'
+    }
     $dns = Invoke-WebRequest -Uri "$origin/dns.js" -TimeoutSec 10
     $dnsHistory = Invoke-WebRequest -Uri "$origin/api/dns/history/$($page.id)" -TimeoutSec 10
     if ($dns.Content -notmatch 'dnsPlanActions' -or $dnsHistory.Content -ne '[]') {

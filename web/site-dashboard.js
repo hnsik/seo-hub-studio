@@ -94,7 +94,7 @@ $('site-dashboard').onclick = action(async () => {
     ['project', 'Проект сводки', projects],
     ['geo', 'GEO'], ['language', 'Язык'], ['topic', 'Тематика'],
     ['search_provider', 'Поисковая система', [['', 'Все системы'], ...Object.entries(searchProviders)]],
-    ['host', 'Хостинг', [['', 'Все площадки'], ['Vercel', 'Vercel'], ['Cloudflare Pages', 'Cloudflare Pages']]],
+    ['host', 'Хостинг', [['', 'Все площадки'], ['Vercel', 'Vercel'], ['Cloudflare Pages', 'Cloudflare Pages'], ['GitHub Pages', 'GitHub Pages']]],
     ['status', 'Статус публикации', [['', 'Все статусы'], ['published', 'Опубликован'], ['draft', 'Черновик'],
       ['preview', 'Предпросмотр'], ['pending', 'В работе'], ['issue', 'Ошибка']]],
     ['period', 'Период сводки', [7, 14, 30, 90, 180, 365].map((days) => [days, days + ' дней'])],
