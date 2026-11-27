@@ -43,6 +43,7 @@ import editorial
 import duplicate_content
 import content_refresh
 import deployment_checks
+import domain_expiration
 import internal_links
 import link_checks
 import games
@@ -239,6 +240,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/site-health/notifications':
                 with store.connect() as db:
                     return self.json(site_health.certificate_notifications(db))
+            if path == '/api/domain-registration/reminders':
+                with store.connect() as db:
+                    return self.json(domain_expiration.reminders(db))
+            if path.startswith('/api/domain-registration/'):
+                ident = path.removeprefix('/api/domain-registration/')
+                store.get(ident)
+                with store.connect() as db:
+                    return self.json(domain_expiration.records(db, ident))
             if path.startswith('/api/site-health/'):
                 ident = path.removeprefix('/api/site-health/')
                 store.get(ident)
@@ -290,7 +299,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/domain-registration.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
@@ -673,6 +682,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(site_health.save(db, project['id'], report))
         if path == '/api/site-health/schedule':
             return self.json(health_scheduler.configure(store, data))
+        if path == '/api/domain-registration/check':
+            project = store.get(data.get('id'))
+            report = domain_expiration.inspect(data.get('domain'))
+            with store.connect() as db:
+                return self.json(domain_expiration.save(db, project['id'], report))
+        if path == '/api/domain-registration/reminders':
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                return self.json(domain_expiration.configure(db, project['id'], data.get('domain'), data.get('days')))
         if path == '/api/indexing/inspect':
             project = store.get(data.get('id'))
             report = indexing.inspect(data)
@@ -981,6 +999,7 @@ def make_server(root, port=0):
         games.create_tables(db)
         competitors.create_tables(db)
         site_health.create_tables(db)
+        domain_expiration.create_tables(db)
         health_scheduler.create_tables(db)
         link_checks.create_tables(db)
         indexing.create_tables(db)

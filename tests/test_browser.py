@@ -86,7 +86,7 @@ class BrowserTests(unittest.TestCase):
             rotate.click()
             expect_size(711, 333)
             height.fill('')
-            frame.wait_for_function('innerWidth === 333', timeout=5000)
+            frame.wait_for_function('() => innerWidth === 333', timeout=5000)
             expect(rotate).to_be_disabled()
             browser.close()
 
@@ -2790,6 +2790,46 @@ class BrowserTests(unittest.TestCase):
             modal.get_by_role('button', name='Показать сохранённые откаты').click()
             expect(modal.locator('summary').filter(has_text='Откат подтверждён')).to_be_visible()
             expect(modal.get_by_label('Vercel Access Token')).to_have_value('')
+            browser.close()
+
+    def test_domain_registration_saves_rdap_date_and_configurable_reminders(self):
+        from datetime import UTC, datetime, timedelta
+
+        clock = datetime.now(UTC)
+        report = dict(domain='example.org', status='verified', checked=clock.isoformat(),
+                      expiration=(clock + timedelta(days=10)).isoformat(), source='https://rdap.example.org/domain/example.org')
+        with (TemporaryDirectory() as directory, patch('domain_expiration.inspect', return_value=report) as lookup,
+              browser_server(directory) as server, sync_playwright() as tools):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            control = page.get_by_role('button', name='Срок регистрации домена', exact=True)
+            control.click()
+            modal = page.get_by_role('dialog', name='Срок регистрации домена')
+            modal.get_by_label('Имя зарегистрированного домена').fill('example.org')
+            modal.get_by_role('button', name='Получить дату по RDAP').click()
+            expect(modal.get_by_role('link', name='Ответ RDAP')).to_have_attribute('href', report['source'])
+            expect(modal.get_by_text('Дата окончания · ', exact=False)).to_be_visible()
+            modal.get_by_label('За 30 дней').uncheck()
+            modal.get_by_label('За 14 дней').uncheck()
+            modal.get_by_role('button', name='Сохранить напоминания').click()
+            expect(modal.get_by_role('status')).to_have_text('Напоминания сохранены.')
+
+            page.reload()
+            reminders = page.get_by_role('button', name='Напоминаний о доменах: 1')
+            control.click()
+            expect(modal.get_by_label('За 30 дней')).not_to_be_checked()
+            expect(modal.get_by_label('За 14 дней')).not_to_be_checked()
+            expect(modal.get_by_label('За 7 дней')).to_be_checked()
+            expect(reminders).to_have_count(0)
+            modal.get_by_label('За 14 дней').check()
+            modal.get_by_role('button', name='Сохранить напоминания').click()
+            expect(modal.get_by_role('status')).to_have_text('Напоминания сохранены.')
+            modal.get_by_role('button', name='Закрыть').click()
+            reminders.click()
+            notice = page.get_by_role('dialog', name='Напоминания о доменах')
+            expect(notice.get_by_role('listitem')).to_contain_text('Aviamasters · example.org · Осталось 10 дн.')
+            lookup.assert_called_once_with('example.org')
             browser.close()
 
     def test_ssl_notification_survives_reload_and_clears_after_verification(self):

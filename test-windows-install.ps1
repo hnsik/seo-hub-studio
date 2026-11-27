@@ -54,6 +54,8 @@ function Test-InstalledEditor {
     }
     $notices = Invoke-WebRequest -Uri "$origin/api/site-health/notifications" -TimeoutSec 10
     if ($notices.Content -ne '[]') { throw 'An empty installation reported certificate notifications.' }
+    $reminders = Invoke-WebRequest -Uri "$origin/api/domain-registration/reminders" -TimeoutSec 10
+    if ($reminders.Content -ne '[]') { throw 'An empty installation reported domain reminders.' }
     $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
     $headers = @{ Origin = $origin; 'X-Studio' = '1' }
     $page = $library.projects[0]
