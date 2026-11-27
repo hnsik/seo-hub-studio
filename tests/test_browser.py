@@ -2221,8 +2221,9 @@ class BrowserTests(unittest.TestCase):
         html = b'''<!doctype html><html lang="en"><head><style>
           .hydrated {font-size:32px} @media(max-width:599px){.hydrated{font-size:24px}}
           </style><script src="/render.js" defer></script><script src="https://other.example/track.js"></script>
+          <script type="importmap">{"imports":{"message":"/lib/message.js"}}</script>
           <script type="module">import 'https://other.example/dependency.js';</script>
-          <script type="module" src="/module.js"></script>
+          <script type="module" src="/scripts/main.js"></script>
           </head><body><main id="content"></main></body></html>'''
         tracker = Mock(wraps=Resource(b'data', 'text/plain'))
         with (TemporaryDirectory() as directory, browser_server(directory) as server,
@@ -2238,10 +2239,19 @@ class BrowserTests(unittest.TestCase):
                     return html, source, 'utf-8'
                 if url == 'https://example.org/render.js':
                     return script, url, 'utf-8'
-                if url == 'https://example.org/module.js':
-                    module = b"""export const label = await Promise.resolve('Module included.');
-                    document.querySelector('#content').insertAdjacentHTML('afterend', '<p>' + label + '</p>');"""
+                if url == 'https://example.org/scripts/main.js':
+                    module = b"""import { label } from 'message';
+                    export function suffix() { return new URL('./asset.png', import.meta.url).pathname === '/scripts/asset.png'
+                        ? ' included.' : ' from unexpected source.'; }
+                    const { details } = await import('./later.js');
+                    document.querySelector('#content').insertAdjacentHTML('afterend', '<p>' + label() + details + '</p>');"""
                     return module, url, 'utf-8'
+                if url == 'https://example.org/lib/message.js':
+                    return (b"import {suffix} from '/scripts/main.js'; export function label() { return 'Module' + suffix(); }",
+                            url, 'utf-8')
+                if url == 'https://example.org/scripts/later.js':
+                    unsafe = f"const local = '{probe_origin}' + '/probe'; await import(local).catch(() => {{}});"
+                    return (unsafe.encode() + b" export const details = ' Loaded lazily.';", url, 'utf-8')
                 self.fail(f'Unexpected upstream call: {url}')
 
             launcher = os.environ.get('STUDIO_CHROMIUM')
@@ -2262,10 +2272,11 @@ class BrowserTests(unittest.TestCase):
                 preview = page.frame_locator('#preview')
                 expect(preview.get_by_role('heading', name='Restored website')).to_have_css('font-size', '32px')
                 expect(preview.get_by_text('Script generated paragraph. Offline capture.')).to_be_visible()
-                expect(preview.get_by_text('Module included.')).to_be_visible()
+                expect(preview.get_by_text('Module included. Loaded lazily.')).to_be_visible()
                 expect(preview.get_by_text('Tracker reached')).to_have_count(0)
                 self.assertEqual([call.args[0] for call in fetch.call_args_list],
-                                 [source, 'https://example.org/render.js', 'https://example.org/module.js'])
+                                 [source, 'https://example.org/render.js', 'https://example.org/scripts/main.js',
+                                  'https://example.org/lib/message.js', 'https://example.org/scripts/later.js'])
                 self.assertTrue(fetch.call_args.kwargs['same_origin'])
                 tracker.payload.assert_not_called()
                 page.reload(wait_until='networkidle')
@@ -2451,6 +2462,52 @@ class BrowserTests(unittest.TestCase):
             dialog.get_by_role('button', name='Рассчитать').click()
             expect(dialog.get_by_text('Консервативный · 5 | Базовый · 10 | Оптимистичный · 20',
                                       exact=False)).to_be_visible()
+            browser.close()
+
+    def test_geo_comparison_persists_filters_and_exports_excel_and_a_project(self):
+        from test_research import HEADER
+
+        payload = (HEADER + ',volume\n'
+                   'BR,pt-BR,google,horta urbana,Search evidence,2026-11-25,80\n'
+                   'MX,es-MX,google,huerto urbano,Search evidence,2026-11-25,50\n'
+                   'ID,id,yandex,kebun kota,Yandex evidence,2026-11-25,30').encode('utf-8')
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 950}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            open_research = page.get_by_role('button', name='GEO Research', exact=True)
+            open_research.click()
+            research = page.get_by_role('dialog', name='GEO Research')
+            research.get_by_label('CSV-файл').set_input_files({'name': 'Markets.csv', 'mimeType': 'text/csv',
+                                                              'buffer': payload})
+            research.get_by_role('button', name='Загрузить CSV').click()
+            expect(research.get_by_label('Сохранённые исследования')).not_to_have_value('')
+            research.get_by_label('Региональный пресет').select_option('Латинская Америка')
+            research.get_by_label('Добавить страну').select_option('ID')
+            expect(research.get_by_label('GEO', exact=True)).to_have_value('BR, MX, AR, CO, CL, PE, VE, ID')
+            research.get_by_text('Веса и методика Opportunity Score', exact=True).click()
+            research.get_by_label('Спрос', exact=True).fill('3')
+            research.get_by_text('Сохранённые сравнения', exact=True).click()
+            research.get_by_label('Название сравнения').fill('Два региона')
+            research.get_by_role('button', name='Сохранить сравнение').click()
+            expect(research.get_by_text('Сравнение сохранено.', exact=True)).to_be_visible()
+
+            page.reload()
+            open_research.click()
+            research.get_by_text('Сохранённые сравнения', exact=True).click()
+            research.get_by_label('Сохранённое сравнение').select_option(label='Два региона')
+            research.get_by_text('Сводка по странам', exact=True).click()
+            expect(research.get_by_role('cell', name='Индонезия (ID)', exact=True)).to_be_visible()
+            expect(research.get_by_label('Спрос', exact=True)).to_have_value('3')
+            with page.expect_download() as downloaded:
+                research.get_by_role('button', name='Скачать Excel', exact=True).click()
+            self.assertEqual(downloaded.value.suggested_filename, 'geo-research.xlsx')
+            with ZipFile(downloaded.value.path()) as book:
+                self.assertIn(b'Yandex evidence', book.read('xl/sharedStrings.xml'))
+            research.get_by_role('button', name='Создать черновик · huerto urbano · MX', exact=True).click()
+            expect(page.locator('#name')).to_have_text('huerto urbano · MX')
+            entry = next(item for item in server.store.list() if item['name'] == 'huerto urbano · MX')
+            self.assertEqual(server.store.get(entry['id'])['lang'], 'es-MX')
             browser.close()
 
     def test_keyword_research_and_competition_share_imported_evidence(self):

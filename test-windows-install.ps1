@@ -238,6 +238,22 @@ Path(sys.argv[1]).write_bytes(example_font())
         $preview.Content -notmatch 'font-size:23px') {
         throw 'The installed queue did not save the imported text, responsive style and safe-area viewport.'
     }
+    $researchFixture = Join-Path $testerRoot 'research-fixture.csv'
+    [System.IO.File]::WriteAllText($researchFixture, ('country,language,engine,query,source,date,volume' + "`n" +
+        'BR,pt-BR,google,example search,Local fixture,2026-11-25,42'))
+    $dataset = Invoke-RestMethod -Method Post -Uri "$origin/api/research/import?name=Windows%20fixture" `
+        -Headers $headers -InFile $researchFixture -ContentType 'application/octet-stream' -TimeoutSec 10
+    $body = @{ id = $dataset.id; name = 'Brazil'; filters = @{ country = 'BR' };
+        weights = @{ demand = 1; trend = 0; competition = 0; content = 0; gap = 0; difficulty = 0 } } |
+        ConvertTo-Json -Depth 4 -Compress
+    $comparison = Invoke-RestMethod -Method Post -Uri "$origin/api/research/comparisons/save" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    $report = Invoke-WebRequest -Method Post -Uri "$origin/api/research/export-xlsx" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    if ($comparison.filters.country -ne 'BR' -or $report.Headers['Content-Disposition'] -notmatch 'geo-research\.xlsx' -or
+        $report.RawContentLength -lt 100) {
+        throw 'The installed editor did not save and export the GEO comparison.'
+    }
     $publishedProject = $inserted.project
     $body = @{ id = $publishedProject.id; revision = $publishedProject.revision; provider = 'vercel';
         target = 'prj_SmokeTest'; mode = 'preview'; due = ([DateTimeOffset]::UtcNow.AddHours(1).ToUnixTimeSeconds()) } |

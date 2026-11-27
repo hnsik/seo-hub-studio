@@ -1,12 +1,13 @@
 """Local GEO datasets with source provenance and transparent scoring."""
 import csv
-from datetime import date
-from io import StringIO
+from datetime import UTC, date, datetime
+from io import BytesIO, StringIO
 import json
 from math import isfinite, log10
 import re
 from uuid import uuid4
 
+from presets import block, project
 from render import LANG
 
 REQUIRED = ('country', 'language', 'engine', 'query', 'source', 'date')
@@ -15,6 +16,8 @@ SERP_FACTORS = ('serp_quality', 'serp_intent', 'serp_strength', 'serp_links', 's
 OPTIONAL = ('region', 'city', 'device', 'volume', 'trend', 'competition', 'content',
             'gap', 'difficulty', 'competitors', 'legal', 'seed_query', 'relation', 'interest', 'interest_scale') + SERP_FACTORS
 FIELDS = REQUIRED + OPTIONAL
+REPORT_FIELDS = FIELDS + ('score', 'coverage')
+FILTER_FIELDS = ('country', 'language', 'engine', 'query', 'region', 'city', 'device', 'after', 'before')
 MAX_ROWS = 2000
 LIMIT = 2 * 1024 * 1024
 
@@ -22,6 +25,11 @@ def create_tables(db):
     db.execute('''CREATE TABLE IF NOT EXISTS research (
         id TEXT PRIMARY KEY, name TEXT NOT NULL, body TEXT NOT NULL
     )''')
+    db.execute('''CREATE TABLE IF NOT EXISTS geo_comparisons (
+        id TEXT PRIMARY KEY, dataset TEXT NOT NULL, name TEXT NOT NULL, created TEXT NOT NULL,
+        settings TEXT NOT NULL
+    )''')
+    db.execute('CREATE INDEX IF NOT EXISTS geo_comparisons_dataset ON geo_comparisons(dataset)')
 
 def list_datasets(db):
     return [dict(row) for row in db.execute('SELECT id,name FROM research ORDER BY rowid DESC')]
@@ -127,6 +135,50 @@ def weights_from(raw):
         raise ValueError('Установите ненулевой вес хотя бы одного фактора.')
     return raw
 
+
+def comparison_filters(raw):
+    if (not isinstance(raw, dict) or set(raw) - set(FILTER_FIELDS)
+            or any(not isinstance(value, str) or len(value) > (1000 if key == 'country' else 500)
+                   for key, value in raw.items())):
+        raise ValueError('Некорректные параметры исследования.')
+    filters = {key: raw[key].strip() for key in FILTER_FIELDS if key in raw and raw[key].strip()}
+    if 'country' in filters:
+        codes = dict.fromkeys(item.strip().upper() for item in filters['country'].split(',') if item.strip())
+        if not codes or any(not re.fullmatch(r'[A-Z]{2}', code) for code in codes):
+            raise ValueError('Используйте двухбуквенные коды стран через запятую.')
+        filters['country'] = ','.join(codes)
+    for key in ('after', 'before'):
+        if key in filters:
+            try:
+                if date.fromisoformat(filters[key]).isoformat() != filters[key]:
+                    raise ValueError
+            except ValueError as exc:
+                raise ValueError('Укажите дату в формате YYYY-MM-DD.') from exc
+    if filters.get('after', '') > filters.get('before', '9999-12-31'):
+        raise ValueError('Дата начала должна предшествовать дате окончания или совпадать с ней.')
+    return filters
+
+
+def save_comparison(db, dataset, data):
+    name = data.get('name')
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 140:
+        raise ValueError('Укажите название сравнения длиной до 140 символов.')
+    filters = comparison_filters(data.get('filters', {}))
+    weights = weights_from(data.get('weights'))
+    if not db.execute('SELECT 1 FROM research WHERE id=?', (dataset,)).fetchone():
+        raise KeyError('Исследование не найдено.')
+    result = dict(id=uuid4().hex, name=name.strip(), created=datetime.now(UTC).isoformat(),
+                  filters=filters, weights=weights)
+    db.execute('INSERT INTO geo_comparisons VALUES (?,?,?,?,?)',
+               (result['id'], dataset, result['name'], result['created'],
+                json.dumps({'filters': filters, 'weights': weights}, ensure_ascii=False)))
+    return result
+
+
+def comparisons(db, dataset):
+    return [dict(id=row['id'], name=row['name'], created=row['created'], **json.loads(row['settings']))
+            for row in db.execute('SELECT * FROM geo_comparisons WHERE dataset=? ORDER BY rowid DESC', (dataset,))]
+
 def scored(row, weights):
     volume = row['volume']
     scores = {
@@ -143,7 +195,8 @@ def scored(row, weights):
     return dict(row, score=value, coverage=round(100 * coverage / total))
 
 def filtered_rows(rows, filters):
-    if not isinstance(filters, dict) or any(not isinstance(v, str) or len(v) > 500 for v in filters.values()):
+    if not isinstance(filters, dict) or any(not isinstance(v, str) or len(v) > (1000 if k == 'country' else 500)
+                                             for k, v in filters.items()):
         raise ValueError('Некорректный фильтр.')
     exact = ('engine', 'language', 'device', 'region', 'city')
     countries = {item.strip().upper() for item in filters.get('country', '').split(',') if item.strip()}
@@ -158,6 +211,29 @@ def select_rows(rows, filters, weights):
     return [scored(row, weights) for row in filtered_rows(rows, filters)]
 
 
+def summarize_countries(rows):
+    totals = {}
+    for row in rows:
+        counts = totals.setdefault(row['country'], {'rows': 0, 'scored': 0, 'sources': set()})
+        counts['rows'] += 1
+        counts['scored'] += row['score'] is not None
+        counts['sources'].add((row['engine'], row['source'].casefold()))
+    return [{'country': country, 'rows': counts['rows'], 'scored': counts['scored'], 'sources': len(counts['sources'])}
+            for country, counts in sorted(totals.items())]
+
+
+def draft_project(rows, selection):
+    if type(selection) is not int or not 0 <= selection < len(rows):
+        raise ValueError('Выберите наблюдение из результатов исследования.')
+    row = rows[selection]
+    title = ' '.join(row['query'].split())[:240].strip()
+    name = title[:133].rstrip() + ' · ' + row['country']
+    draft = project(name, '', '#192125', '#ffc678', [block('header', title), block('hero', title)])
+    draft.update(title=title, lang=row['language'], motion=False,
+                 organization={'geo': row['country'], 'topic': title[:100]})
+    return draft
+
+
 def spreadsheet_cell(value):
     if isinstance(value, str) and value.lstrip().startswith(('=', '+', '-', '@')):
         return "'" + value
@@ -167,8 +243,43 @@ def spreadsheet_cell(value):
 def export_csv(rows):
     output = StringIO(newline='')
     writer = csv.writer(output)
-    columns = FIELDS + ('score', 'coverage')
-    writer.writerow(columns)
+    writer.writerow(REPORT_FIELDS)
     for row in rows:
-        writer.writerow(spreadsheet_cell(row.get(key)) for key in columns)
+        writer.writerow(spreadsheet_cell(row.get(key)) for key in REPORT_FIELDS)
     return output.getvalue().encode('utf-8-sig')
+
+
+def export_excel(dataset, rows, filters, weights):
+    try:
+        from xlsxwriter import Workbook
+    except ImportError as exc:
+        raise ValueError('Для экспорта Excel установите зависимости из requirements-code.txt.') from exc
+    output = BytesIO()
+    with Workbook(output, {'in_memory': True, 'strings_to_formulas': False, 'strings_to_urls': False}) as workbook:
+        heading = workbook.add_format({'bold': True, 'bg_color': '#E6EBF7'})
+        table = workbook.add_worksheet('Наблюдения')
+        table.write_row(0, 0, REPORT_FIELDS, heading)
+        table.freeze_panes(1, 0)
+        table.set_column(0, len(REPORT_FIELDS) - 1, 15)
+        table.set_column(3, 4, 42)
+        for index, row in enumerate(rows, 1):
+            table.write_row(index, 0, [row.get(key) for key in REPORT_FIELDS])
+        table.autofilter(0, 0, len(rows), len(REPORT_FIELDS) - 1)
+        summary = workbook.add_worksheet('Сравнение GEO')
+        summary.write_row(0, 0, ('GEO', 'Наблюдения', 'С оценкой', 'Источники'), heading)
+        summary.set_column(0, 3, 16)
+        for index, record in enumerate(summarize_countries(rows), 1):
+            summary.write_row(index, 0, [record[k] for k in ('country', 'rows', 'scored', 'sources')])
+        settings = workbook.add_worksheet('Параметры')
+        settings.set_column(0, 0, 25)
+        settings.set_column(1, 1, 48)
+        settings.write_row(0, 0, ('Исследование', dataset), heading)
+        settings.write_row(2, 0, ('Активный фильтр', 'Значение'), heading)
+        applied = [(key, filters[key]) for key in FILTER_FIELDS if filters.get(key)]
+        for index, entry in enumerate(applied, 3):
+            settings.write_row(index, 0, entry)
+        row = len(applied) + 4
+        settings.write_row(row, 0, ('Фактор Opportunity Score', 'Вес'), heading)
+        for index, factor in enumerate(FACTORS, row + 1):
+            settings.write_row(index, 0, (factor, weights[factor]))
+    return output.getvalue()

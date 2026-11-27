@@ -550,16 +550,35 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Некорректная страница результатов.')
             result['rows'] = result['rows'][offset:offset + keyword_research.PAGE_SIZE]
             return self.json(result)
-        if path in {'/api/research/query', '/api/research/export'}:
+        if path in {'/api/research/comparisons', '/api/research/comparisons/save'}:
+            with store.connect() as db:
+                dataset = data.get('id')
+                if not isinstance(dataset, str):
+                    raise ValueError('Выберите исследование.')
+                if path.endswith('/save'):
+                    return self.json(research.save_comparison(db, dataset, data), 201)
+                return self.json(research.comparisons(db, dataset))
+        if path == '/api/research/project':
             with store.connect() as db:
                 dataset = research.get_dataset(db, data.get('id'))
-            rows = research.select_rows(dataset['rows'], data.get('filters', {}), research.weights_from(data.get('weights')))
+            rows = research.filtered_rows(dataset['rows'], data.get('filters', {}))
+            return self.json(store.create(research.draft_project(rows, data.get('row'))), 201)
+        if path in {'/api/research/query', '/api/research/export', '/api/research/export-xlsx'}:
+            with store.connect() as db:
+                dataset = research.get_dataset(db, data.get('id'))
+            filters, weights = data.get('filters', {}), research.weights_from(data.get('weights'))
+            rows = research.select_rows(dataset['rows'], filters, weights)
             if path.endswith('/export'):
                 return self.reply(research.export_csv(rows), 'text/csv; charset=utf-8', download='geo-research.csv')
+            if path.endswith('/export-xlsx'):
+                return self.reply(research.export_excel(dataset['name'], rows, filters, weights),
+                                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                  download='geo-research.xlsx')
             offset = data.get('offset', 0)
             if type(offset) is not int or offset < 0:
                 raise ValueError('Некорректная страница результатов.')
-            return self.json({'total': len(rows), 'rows': rows[offset:offset + 50]})
+            return self.json({'total': len(rows), 'rows': rows[offset:offset + 50],
+                              'countries': research.summarize_countries(rows)})
         if path == '/api/publish':
             project = store.get(data.get('id'))
             if project['revision'] != data.get('revision'):

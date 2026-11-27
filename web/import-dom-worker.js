@@ -2,10 +2,7 @@
 globalThis.addEventListener('message', async ({data: {input, token}}) => {
   const send = globalThis.postMessage.bind(globalThis);
   const execute = globalThis.eval;
-  const makeBlob = globalThis.URL.createObjectURL.bind(globalThis.URL);
-  const revokeBlob = globalThis.URL.revokeObjectURL.bind(globalThis.URL);
   const wait = globalThis.setTimeout.bind(globalThis);
-  const Source = globalThis.Blob;
   const {parseHTML, ...constructors} = studioVirtualDOM;
   const globals = input.source ? {location: new URL(input.source)} : null;
   let view = parseHTML(input.html, globals);
@@ -20,11 +17,8 @@ globalThis.addEventListener('message', async ({data: {input, token}}) => {
   let errors = 0;
   for (const {code, module} of input.scripts) {
     try {
-      if (module) {
-        const url = makeBlob(new Source([code], {type: 'text/javascript'}));
-        try { await import(url); }
-        finally { revokeBlob(url); }
-      } else execute(code);
+      if (module) await import(module);
+      else execute(code);
     }
     catch (_) { errors += 1; }
   }

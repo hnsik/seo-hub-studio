@@ -1,6 +1,12 @@
 import unittest
+from io import BytesIO
+from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
-from research import FACTORS, export_csv, read_csv, select_rows, weights_from
+from research import (FACTORS, comparisons, comparison_filters, create_tables, draft_project, export_csv,
+                      export_excel, read_csv, save_comparison, save_dataset, select_rows, weights_from)
+from storage import Store, clean
 
 HEADER = 'country,language,engine,query,source,date'
 ROW = 'br,pt-BR,google,termo,Search Console,2026-11-25'
@@ -36,6 +42,53 @@ class ResearchTests(unittest.TestCase):
         rows = read_csv((HEADER + '\n' + ROW.replace('termo', '=1+1')).encode())
         scored = select_rows(rows, {}, weights_from(dict.fromkeys(FACTORS, 1)))
         self.assertIn(b"'=1+1", export_csv(scored))
+
+    def test_comparison_survives_a_profile_reopen_and_is_scoped_to_the_dataset(self):
+        rows = read_csv((HEADER + '\n' + ROW).encode())
+        weights = dict.fromkeys(FACTORS, 2)
+        with TemporaryDirectory() as directory:
+            store = Store(directory)
+            with store.connect() as db:
+                create_tables(db)
+                first = save_dataset(db, 'Study', rows)['id']
+                second = save_dataset(db, 'Other', rows)['id']
+                item = save_comparison(db, first, {'name': ' Demand ', 'weights': weights,
+                                                   'filters': {'country': 'br, ID, BR', 'after': '2026-11-25'}})
+            with Store(directory).connect() as db:
+                self.assertEqual(comparisons(db, first), [item])
+                self.assertEqual(comparisons(db, second), [])
+        self.assertEqual(item['filters'], {'country': 'BR,ID', 'after': '2026-11-25'})
+        self.assertEqual(item['name'], 'Demand')
+        for filters in ({'country': 'Brasil'}, {'after': '2026-11-24', 'before': '2026-11-20'}):
+            with self.subTest(filters=filters), self.assertRaises(ValueError):
+                comparison_filters(filters)
+
+    def test_excel_keeps_evidence_text_and_numbers_in_their_correct_types(self):
+        first = ROW.replace('termo', '=1+1')
+        second = 'ID,id,yandex,other,Yandex,2026-11-26,'
+        rows = read_csv((HEADER + ',volume\n' + first + ',40\n' + second).encode())
+        weights = {**dict.fromkeys(FACTORS, 0), 'demand': 1}
+        blob = export_excel('Study', select_rows(rows, {}, weights), {'country': 'BR,ID'}, weights)
+        with ZipFile(BytesIO(blob)) as book:
+            sheets = book.read('xl/workbook.xml').decode()
+            for title in ('Наблюдения', 'Сравнение GEO', 'Параметры'):
+                self.assertIn(title, sheets)
+            self.assertIn(b'=1+1', book.read('xl/sharedStrings.xml'))
+            table = ElementTree.fromstring(book.read('xl/worksheets/sheet1.xml'))
+            namespace = {'x': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+            self.assertIsNone(table.find('.//x:f', namespace))
+            self.assertEqual(table.find('.//x:c[@r="D2"]', namespace).get('t'), 's')
+            self.assertIn(b'<v>40</v>', book.read('xl/worksheets/sheet1.xml'))
+
+    def test_project_draft_preserves_geography_and_omits_research_source_from_page(self):
+        rows = read_csv((HEADER + '\n' + ROW).encode())
+        result = clean(draft_project(rows, 0))
+        self.assertEqual(result['lang'], 'pt-BR')
+        self.assertEqual(result['organization']['geo'], 'BR')
+        self.assertEqual(result['title'], 'termo')
+        self.assertNotIn(rows[0]['source'], str(result))
+        with self.assertRaises(ValueError):
+            draft_project(rows, 1)
 
     def test_incorrect_data_rejected(self):
         for row in (ROW.replace('google', 'unknown'), ROW.replace('2026-11-25', '2026-02-30'), ROW + ',extra'):

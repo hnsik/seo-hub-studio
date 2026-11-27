@@ -265,6 +265,7 @@ class BrowserSession:
         self.serial = 0
         self.deadline = monotonic() + 24
         self.phase = 'настройка браузера'
+        self.on_event = None
 
     def send(self, method, **parameters):
         self.serial += 1
@@ -279,6 +280,8 @@ class BrowserSession:
                 if 'error' in reply:
                     raise ValueError('Chromium не смог подготовить страницу для снимка.')
                 return reply.get('result', {})
+            if self.on_event is not None and 'method' in reply:
+                self.on_event(reply['method'], reply.get('params', {}))
 
     def photograph(self, url, width, height):
         self.phase = 'переход к локальному снимку'
