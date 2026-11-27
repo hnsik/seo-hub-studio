@@ -115,4 +115,15 @@ async function openAutoResponsive() {
   showAfter();
 }
 
+async function switchToAutoResponsive() {
+  const panel = $('dialog');
+  if (panel.open) {
+    await new Promise(resolve => {
+      panel.addEventListener('close', resolve, {once: true});
+      panel.close();
+    });
+  }
+  await openAutoResponsive();
+}
+
 $('auto-responsive').onclick = action(openAutoResponsive);

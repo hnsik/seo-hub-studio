@@ -273,7 +273,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(research.list_datasets(db))
             if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
-            if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js', '/auto-responsive.js'}:
+            if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
+                        '/auto-responsive.js', '/mobile-audit.js'}:
                 return self.file(WEB / path[1:])
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))

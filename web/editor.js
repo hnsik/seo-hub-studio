@@ -2352,16 +2352,11 @@ $('page-remove').onclick = action(async () => {
   open(result, '', true);
 });
 
-function localAudit(mobile) {
-  return action(async () => {
-    const checks = await api(mobile ? 'audit-mobile' : 'audit', { ...state.project, audit_page: state.slug });
-    const items = checks.map(([label, ok]) => element('p', (ok ? '✓ ' : '△ ') + label, ok ? 'pass' : 'warn'));
-    if (mobile) items.push(element('small', 'Проверки структуры и ресурсов. Скорость загрузки здесь не измеряется.'));
-    dialog(mobile ? 'Мобильные проверки' : 'Локальный SEO-аудит', items);
-  });
-}
-$('audit').onclick = localAudit(false);
-$('audit-mobile').onclick = localAudit(true);
+$('audit').onclick = action(async () => {
+  const checks = await api('audit', {...state.project, audit_page: state.slug});
+  const items = checks.map(([label, ok]) => element('p', (ok ? '✓ ' : '△ ') + label, ok ? 'pass' : 'warn'));
+  dialog('Локальный SEO-аудит', items);
+});
 $('mobile-performance').onclick = action(async () => {
   const report = await api('mobile-performance', { ...state.project, audit_page: state.slug });
   const format = new Intl.NumberFormat('ru', {minimumFractionDigits: 1, maximumFractionDigits: 1});
@@ -2462,14 +2457,7 @@ $('import').onclick = () => {
       const warnings = element('ul');
       for (const warning of report.warnings) warnings.append(element('li', warning));
       const adapt = element('button', 'Предложения по мобильной адаптации');
-      adapt.onclick = action(async () => {
-        const panel = $('dialog');
-        await new Promise(resolve => {
-          panel.addEventListener('close', resolve, {once: true});
-          panel.close();
-        });
-        await openAutoResponsive();
-      });
+      adapt.onclick = action(switchToAutoResponsive);
       $('dialog-title').textContent = 'Результат импорта';
       $('dialog-body').replaceChildren(summary, ...[icon, report.warnings.length ? warnings : null].filter(Boolean), adapt);
       $('close').focus();
@@ -2530,39 +2518,52 @@ $('history').onclick = action(async () => {
 $('close').onclick = () => $('dialog').close();
 document.querySelectorAll('[data-tab]').forEach((button) => { button.onclick = () => setTab(button.dataset.tab); });
 const widthPicker = $('viewport');
-const deviceHeights = new Map([[360, 800], [375, 812], [390, 844], [414, 896], [430, 932], [768, 1024]]);
-const deviceLabels = {360: 'Android', 375: 'iPhone', 390: 'iPhone', 414: 'iPhone', 430: 'iPhone', 768: 'Планшет'};
+const deviceHeights = new Map([[320, 568], [360, 800], [375, 812], [390, 844], [414, 896], [430, 932],
+  [768, 1024], [1024, 768], [1366, 768], [1440, 900], [1920, 1080]]);
+const deviceLabels = {320: 'Смартфон', 360: 'Android', 375: 'iPhone', 390: 'iPhone', 414: 'iPhone', 430: 'iPhone',
+  768: 'Планшет', 1024: 'Планшет', 1366: 'Ноутбук', 1440: 'Десктоп', 1920: 'Десктоп'};
 [320, 360, 375, 390, 414, 430, 599, 768, 1024, 1366, 1440, 1600, 1920]
   .forEach((width) => {
     const profile = deviceLabels[width];
     const label = profile ? `${profile} · ${width} × ${deviceHeights.get(width)}` : `${width} px`;
     widthPicker.add(new Option(label, width));
   });
-widthPicker.add(new Option('Пользовательская ширина', 'custom'));
+widthPicker.add(new Option('Пользовательский размер', 'custom'));
 const customViewport = $('custom-viewport');
+const customViewportHeight = $('custom-viewport-height');
 widthPicker.title = 'Эмуляция размеров в браузере. Для приёмки проверьте реальные устройства.';
 
 const rotatePreview = $('rotate-preview');
+const previewStage = $('preview-stage');
 let landscape = false;
 
+function viewportHeight() {
+  if (customViewport.hidden) return deviceHeights.get(targetWidth);
+  if (customViewportHeight.validity.valid && customViewportHeight.value) return customViewportHeight.valueAsNumber;
+  return undefined;
+}
+
 function fitViewport() {
-  const area = preview.parentElement.clientWidth - 12;
+  const area = previewStage.parentElement.clientWidth - 12;
   if (area <= 0) return;
-  const height = customViewport.hidden ? deviceHeights.get(targetWidth) : undefined;
-  const width = landscape && height ? height : targetWidth;
+  const portraitHeight = viewportHeight();
+  const width = landscape && portraitHeight ? portraitHeight : targetWidth;
+  const height = landscape && portraitHeight ? targetWidth : portraitHeight || 600;
+  const scale = Math.min(1, area / width);
   preview.style.width = width + 'px';
-  preview.style.height = height ? (landscape ? targetWidth : height) + 'px' : '';
-  preview.classList.toggle('device-frame', Boolean(height));
-  preview.style.zoom = Math.min(1, area / width);
+  preview.style.height = height + 'px';
+  preview.style.transform = `scale(${scale})`;
+  previewStage.style.width = width * scale + 'px';
+  previewStage.style.height = height * scale + 'px';
 }
 
 function setViewport(width, custom = false) {
   targetWidth = width;
   landscape = false;
-  rotatePreview.disabled = custom || !deviceHeights.has(width);
-  rotatePreview.setAttribute('aria-pressed', 'false');
   widthPicker.value = custom ? 'custom' : String(width);
-  customViewport.hidden = !custom;
+  customViewport.hidden = customViewportHeight.hidden = !custom;
+  rotatePreview.disabled = !viewportHeight();
+  rotatePreview.setAttribute('aria-pressed', 'false');
   document.querySelectorAll('[data-size]').forEach((button) => {
     button.setAttribute('aria-pressed', String(Number(button.dataset.size) === width));
   });
@@ -2585,10 +2586,13 @@ widthPicker.onchange = () => {
 customViewport.oninput = () => {
   if (customViewport.validity.valid) setViewport(customViewport.valueAsNumber, true);
 };
+customViewportHeight.oninput = () => {
+  if (customViewportHeight.validity.valid && customViewport.validity.valid) setViewport(customViewport.valueAsNumber, true);
+};
 document.querySelectorAll('[data-size]').forEach((button) => {
   button.onclick = () => setViewport(Number(button.dataset.size));
 });
-new ResizeObserver(fitViewport).observe(preview.parentElement);
+new ResizeObserver(fitViewport).observe(previewStage.parentElement);
 setViewport(1366);
 window.addEventListener('beforeunload', (event) => { if (state.dirty || state.saveTask) event.preventDefault(); });
 document.addEventListener('keydown', (event) => {

@@ -54,6 +54,97 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_preview_profiles_and_custom_dimensions_rotate_at_the_exact_size(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            expect(page.frame_locator('#preview').locator('h1')).to_have_text('Aviamasters')
+            frame = page.locator('#preview').element_handle().content_frame()
+            profile = page.get_by_label('Ширина предпросмотра')
+            rotate = page.get_by_role('button', name='Повернуть экран', exact=True)
+            def expect_size(width, height):
+                frame.wait_for_function('([width, height]) => innerWidth === width && innerHeight === height',
+                                        arg=[width, height], timeout=5000)
+
+            profiles = [(320, 568), (360, 800), (375, 812), (390, 844), (414, 896), (430, 932),
+                        (768, 1024), (1024, 768), (1366, 768), (1440, 900), (1920, 1080)]
+            for width, height in profiles:
+                profile.select_option(str(width))
+                expect_size(width, height)
+                expect(rotate).to_be_enabled()
+            profile.select_option('1024')
+            rotate.click()
+            expect_size(768, 1024)
+            profile.select_option('custom')
+            page.get_by_label('Пользовательская ширина, px').fill('333')
+            height = page.get_by_label('Пользовательская высота, px')
+            expect(rotate).to_be_disabled()
+            height.fill('711')
+            expect_size(333, 711)
+            rotate.click()
+            expect_size(711, 333)
+            height.fill('')
+            frame.wait_for_function('innerWidth === 333', timeout=5000)
+            expect(rotate).to_be_disabled()
+            browser.close()
+
+    def test_mobile_audit_measures_rendered_devices_and_desktop_content(self):
+        from presets import block, project
+        from test_image_processing import raster_fixture
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            png = raster_fixture()
+            name = sha256(png).hexdigest() + '.png'
+            (server.store.assets / name).write_bytes(png)
+            hero = dict(block('hero', 'Audited landing'), image=name, alt='Small source image')
+            nav = block('navigation', 'Menu', 'About|https://example.org/about')
+            small = dict(block('text', 'Reading sample', 'Tiny type to check in the mobile report.'),
+                         layout={'mobile': {'text_size': 14}})
+            hidden = dict(block('text', 'Desktop instructions', 'Read this information before proceeding.'),
+                          layout={'mobile': {'hidden': True}})
+            overlap = dict(block('text', 'Moved section', 'Block with a vertical offset.'),
+                           layout={'mobile': {'position': 'relative', 'relative_offset': -65}})
+            site = project('Rendered audit', '', '#112233', '#654880', [hero, nav, small, hidden, overlap])
+            site['page_code'] = dict(html='<p>Layout sample</p>',
+                css='@media (max-width:599px){.page-code-fragment{width:calc(100% + 30px)}}', js='')
+            saved = server.store.create(site)
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Rendered audit', exact=True).click()
+            expect(page.locator('#name')).to_have_text('Rendered audit')
+            page.get_by_role('button', name='Мобильные проверки', exact=True).click()
+            result = page.get_by_role('dialog', name='Мобильные проверки')
+            expect(result.get_by_role('status')).to_have_text('Браузерные измерения завершены.', timeout=15000)
+            expect(result.locator('.mobile-audit-width')).to_have_count(3)
+            for width in (320, 390, 430):
+                summary = result.get_by_text(re.compile(rf'^{width} px · '))
+                expect(summary).to_be_visible()
+            result.get_by_text(re.compile(r'^320 px · ')).click()
+            report = result.locator('.mobile-audit-width').first
+
+            def metric(label):
+                return report.get_by_text(label, exact=True).locator('xpath=following-sibling::dd[1]')
+
+            expect(metric('Viewport для ширины устройства')).to_have_text('Да')
+            expect(metric('Видимые заголовки H1')).to_have_text('1')
+            expect(metric('Горизонтальная прокрутка')).to_have_text(re.compile(r'^[1-9]\d* px$'))
+            expect(metric('Перекрытия блоков')).to_have_text(re.compile(r'^[1-9]\d*$'))
+            expect(metric('Отличия от основного контента десктопа')).to_have_text('1')
+            expect(metric('Готовность DOM')).to_have_text(re.compile(r'^\d+ мс$'))
+            expect(metric('Загрузка локального предпросмотра')).to_have_text(re.compile(r'^\d+ мс$'))
+            expect(report.get_by_text('Tiny type to check in the mobile report.', exact=True)).to_be_visible()
+            expect(report.get_by_text('Desktop instructions', exact=True)).to_be_visible()
+            taps = report.get_by_text('Мелкие ссылки и элементы управления', exact=True).locator('xpath=following-sibling::ul[1]')
+            expect(taps.get_by_text('About', exact=True)).to_be_visible()
+            expect(report.get_by_text(re.compile(r'^Small source image · 96 → \d+ px$'))).to_be_visible()
+            self.assertEqual(server.store.get(saved['id'])['revision'], saved['revision'])
+            result.get_by_role('button', name='Посмотреть предложения по адаптации').click()
+            expect(page.get_by_role('dialog', name='Мобильная адаптация страницы')).to_be_visible()
+            browser.close()
+
     def test_imported_page_shows_mobile_changes_before_selective_apply(self):
         html = b"""<!doctype html><html lang="en"><head><title>Adaptive import test</title></head><body>
         <h1>Adaptive import test</h1>
