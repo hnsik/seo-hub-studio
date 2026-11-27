@@ -375,6 +375,12 @@ python app.py --data "C:\путь\к\восстановленному-профи
 
 Версия сборки задаётся в `release_manifest.py`. Для Windows-сборки передайте 32-байтовый открытый ключ Ed25519 в HEX через `STUDIO_UPDATE_PUBLIC_KEY`. Для CI используется одноимённая переменная GitHub Actions. Закрытый PEM-ключ хранится отдельно у выпускающего. Сборки без открытого ключа показывают состояние канала в окне обновлений.
 
+Получить публичную часть существующего ключа можно на машине выпуска. Команда выводит только открытый ключ. Для PEM без пароля нажмите Enter.
+
+```powershell
+python -c "from pathlib import Path; from getpass import getpass; from cryptography.hazmat.primitives.serialization import load_pem_private_key; key = load_pem_private_key(Path(r'C:\закрытый-каталог\release.pem').read_bytes(), getpass('Пароль PEM: ').encode() or None); print(key.public_key().public_bytes_raw().hex())"
+```
+
 После установленного прогона и проверки установщика выполните команду на машине с закрытым ключом. Файл изменений UTF-8 содержит по одной записи в строке. Для зашифрованного PEM добавьте флаг `--encrypted-key`, чтобы ввести пароль интерактивно.
 
 ```powershell
