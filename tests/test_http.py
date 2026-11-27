@@ -297,6 +297,35 @@ class HttpTests(unittest.TestCase):
         status, reused = self.request('/api/media', asset.read_bytes())
         self.assertEqual((status, reused), (200, {'name': name, 'existed': True}))
 
+    def test_media_thumbnail_cache_and_missing_project_filter(self):
+        from PIL import Image
+        from image_processing import convert
+
+        _, data = self.request('/api/library')
+        project = self.server.store.get(data['projects'][0]['id'])
+        missing = '0' * 64 + '.png'
+        project['blocks'][1]['image'] = missing
+        saved = self.server.store.save(project['id'], project, project['revision'])
+        status, result = self.request('/api/media-library/' + saved['id'] + '?scope=missing')
+        self.assertEqual(status, 200)
+        self.assertEqual([item['filename'] for item in result['items']], [missing])
+        self.assertIsNone(result['items'][0]['size'])
+        source = BytesIO()
+        with Image.new('RGB', (640, 400), 'red') as image:
+            image.save(source, 'PNG')
+        _, uploaded = self.request('/api/media', source.getvalue())
+        path = '/api/media-library/thumbnail/'
+        with patch('image_processing.convert', wraps=convert) as converter:
+            status, thumbnail = self.request(path + uploaded['name'])
+            self.assertEqual(status, 200)
+            self.assertEqual(self.request(path + uploaded['name']), (200, thumbnail))
+            self.assertEqual(converter.call_count, 1)
+        with Image.open(BytesIO(thumbnail)) as image:
+            self.assertEqual(image.format, 'WEBP')
+            self.assertEqual(max(image.size), 320)
+        self.assertEqual(self.request(path + missing)[0], 400)
+        self.assertEqual(self.request(path + '../avia.webp')[0], 400)
+
     def test_cloudflare_history_stores_no_token(self):
         _, data = self.request('/api/library')
         project = data['projects'][0]

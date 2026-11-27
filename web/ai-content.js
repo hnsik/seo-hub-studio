@@ -7,9 +7,10 @@ $('ai-content').onclick = action(async () => {
   const slug = state.slug;
   const currentPage = activePage();
   const chosen = currentPage.blocks.find((item) => item.id === state.selected);
+  const visual = chosen?.image && Object.hasOwn(catalog.imageProcessing.formats, chosen.image.split('.').at(-1));
   const provider = selectFrom({openai: 'OpenAI', gemini: 'Google Gemini', anthropic: 'Anthropic Claude'});
-  const operation = selectFrom({rewrite: 'Переписать', translate: 'Перевести', summarize: 'Сократить',
-    expand: 'Расширить', generate: 'Написать новый текст'});
+  const operation = selectFrom({rewrite: 'Переписать', translate: 'Перевести', summarize: 'Сократить', expand: 'Расширить',
+    generate: 'Написать новый текст', ...(visual ? {describe_image: 'Описать изображение для ALT'} : {})});
   const field = selectFrom({
     ...(chosen ? {body: 'Текст выбранного блока', block_title: 'Заголовок выбранного блока',
       ...(chosen.image ? {alt: 'Alt изображения'} : {})} : {}),
@@ -33,6 +34,12 @@ $('ai-content').onclick = action(async () => {
   goal.placeholder = 'Тон, GEO, ключевые слова, подтверждённые факты и источники';
   const consent = element('input');
   consent.type = 'checkbox';
+  const help = element('small');
+  const picture = element('img', undefined, 'ai-image-preview');
+  picture.alt = 'Изображение выбранного блока';
+  const consentText = document.createTextNode('');
+  const consentLabel = element('label');
+  consentLabel.append(consentText, consent);
   const information = element('p');
   information.setAttribute('role', 'status');
   const compare = element('div', undefined, 'geo-fields');
@@ -42,6 +49,7 @@ $('ai-content').onclick = action(async () => {
   let entries = await api('ai/drafts/' + project.id);
   const game = element('select');
   game.add(new Option('Без карточки игры', ''));
+  const gameField = label('Карточка игры для контекста (будет отправлена AI)', game);
   const catalogGames = await api('games');
   for (const entry of catalogGames.items) game.add(new Option(entry.name, entry.id));
   let active = null;
@@ -57,6 +65,24 @@ $('ai-content').onclick = action(async () => {
     wrapper.append(input);
     return wrapper;
   }
+
+  operation.onchange = () => {
+    const describe = operation.value === 'describe_image';
+    if (describe) {
+      field.value = 'alt';
+      if (!picture.hasAttribute('src')) loadThumbnail(picture, chosen.image);
+    }
+    picture.hidden = !describe;
+    game.disabled = gameField.hidden = field.disabled = describe;
+    consent.checked = false;
+    consentText.data = describe
+      ? 'Разрешаю отправку копии изображения, контекста и возможную оплату одного запроса провайдеру'
+      : 'Разрешаю отправку текста и возможную оплату одного запроса провайдеру';
+    help.textContent = describe
+      ? 'Провайдер получит уменьшенную копию выбранного изображения. Перед применением проверьте описание.'
+      : 'Передаётся текст выбранного поля и дополнительное задание. Перед применением проверьте черновик и факты.';
+    goal.placeholder = describe ? 'Необязательный контекст изображения на странице' : 'Тон, GEO, ключевые слова, подтверждённые факты и источники';
+  };
 
   function renderDraft() {
     active = entries.find((draft) => draft.id === history.value) ?? null;
@@ -91,7 +117,7 @@ $('ai-content').onclick = action(async () => {
       const draft = await api('ai/generate', { id: project.id, revision: project.revision, block: chosen?.id, page: slug,
         provider: provider.value, operation: operation.value, field: field.value,
         key: key.value, model: model.value, language: language.value, goal: goal.value,
-        game: game.value, max_tokens: Number(tokens.value), confirmed: consent.checked });
+        game: game.disabled ? '' : game.value, max_tokens: Number(tokens.value), confirmed: consent.checked });
       entries = [draft, ...entries].slice(0, 50);
       listDrafts(draft.id);
     } catch (error) {
@@ -120,9 +146,8 @@ $('ai-content').onclick = action(async () => {
   const settings = element('div', undefined, 'geo-fields');
   settings.append(label('Провайдер', provider), label('Модель', model), label('Ключ API', key),
     label('Действие', operation), label('Поле', field), label('Язык', language), label('Макс. токенов ответа', tokens));
-  dialog('AI-редактор', [element('small', 'Передаётся текст выбранного поля и дополнительное задание. Перед применением проверьте черновик и факты.'),
-    settings, label('Карточка игры для контекста (будет отправлена AI)', game), label('Дополнительное задание и материалы', goal),
-    label('Разрешаю отправку текста и возможную оплату одного запроса провайдеру', consent),
+  operation.onchange();
+  dialog('AI-редактор', [help, settings, picture, gameField, label('Дополнительное задание и материалы', goal), consentLabel,
     submit, label('История черновиков', history), information, compare, apply]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => { key.value = ''; $('dialog').classList.remove('geo-dialog'); }, { once: true });

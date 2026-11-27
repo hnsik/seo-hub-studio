@@ -232,6 +232,9 @@ class Handler(BaseHTTPRequestHandler):
                 store.get(ident)
                 with store.connect() as db:
                     return self.json(cloudflare_pages.history(db, ident))
+            if path.startswith('/api/media-library/thumbnail/'):
+                name = path.removeprefix('/api/media-library/thumbnail/')
+                return self.reply(image_processing.thumbnail(name, directory), 'image/webp')
             if path.startswith('/api/media-library/'):
                 ident = path.removeprefix('/api/media-library/')
                 project = store.get(ident)
@@ -465,10 +468,10 @@ class Handler(BaseHTTPRequestHandler):
             if project['revision'] != data.get('revision'):
                 raise Conflict('Открыта устаревшая версия проекта.')
             context = ''
-            if data.get('game'):
+            if data.get('game') and data.get('operation') != 'describe_image':
                 with store.connect() as db:
                     context = games.ai_context(games.lookup(db, data['game']))
-            draft = ai_content.make_draft(project, data, context)
+            draft = ai_content.make_draft(project, data, context, directory=directory)
             with store.connect() as db:
                 ai_content.save_draft(db, draft)
             return self.json(draft)

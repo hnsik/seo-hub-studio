@@ -11,7 +11,7 @@ def create_tables(db):
     )''')
 
 def catalog(db, project, directory, query='', scope='all', offset=0):
-    if len(query) > 240 or scope not in {'all', 'project', 'image', 'video'} or not 0 <= offset <= 100_000:
+    if len(query) > 240 or scope not in {'all', 'project', 'image', 'video', 'missing'} or not 0 <= offset <= 100_000:
         raise ValueError('Некорректный фильтр библиотеки.')
     names = {entry.name for root in (directory, WEB / 'assets') for entry in root.iterdir()
              if ASSET.fullmatch(entry.name) and entry.is_file()}
@@ -21,7 +21,7 @@ def catalog(db, project, directory, query='', scope='all', offset=0):
     found = []
     for name in sorted(names):
         video = name.endswith('.mp4')
-        if (scope == 'project' and name not in used or scope == 'image' and video
+        if (scope in {'project', 'missing'} and name not in used or scope == 'image' and video
                 or scope == 'video' and not video):
             continue
         entry = metadata.get(name, {})
@@ -29,6 +29,8 @@ def catalog(db, project, directory, query='', scope='all', offset=0):
         if query.casefold() not in ' '.join((name, *values.values())).casefold():
             continue
         path = asset_path(name, directory)
+        if scope == 'missing' and path is not None:
+            continue
         found.append(dict(values, filename=name, kind='video' if video else 'image',
                           project=name in used, size=path.stat().st_size if path else None))
     return dict(total=len(found), items=found[offset:offset + 24])

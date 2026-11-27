@@ -67,8 +67,7 @@ $('site-center').onclick = action(async () => {
     if (!row.thumbnail) return element('span', '—');
     const image = element('img', undefined, 'site-thumb');
     image.alt = '';
-    image.loading = 'lazy';
-    image.src = '/assets/' + encodeURIComponent(row.thumbnail);
+    loadThumbnail(image, row.thumbnail);
     return image;
   }
   function showEditor(row) {

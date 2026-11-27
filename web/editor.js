@@ -36,6 +36,16 @@ async function api(path, data, raw = false) {
   return json ? response.json() : response.blob();
 }
 
+function loadThumbnail(image, filename) {
+  const encoded = encodeURIComponent(filename);
+  const original = '/assets/' + encoded;
+  image.loading = 'lazy';
+  if (Object.hasOwn(catalog.imageProcessing.formats, filename.split('.').at(-1))) {
+    image.addEventListener('error', () => { image.src = original; }, {once: true});
+    image.src = '/api/media-library/thumbnail/' + encoded;
+  } else image.src = original;
+}
+
 function action(callback) {
   return async (...args) => {
     try { await callback(...args); } catch (error) { status(error.message, true); }

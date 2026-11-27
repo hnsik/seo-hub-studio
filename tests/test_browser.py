@@ -53,6 +53,54 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_visual_alt_draft_is_reviewed_and_exported(self):
+        from io import BytesIO
+
+        from PIL import Image
+
+        description = 'Самолёт над облаками.'
+        response = {'status': 'completed', 'output': [{'type': 'message', 'content': [
+            {'type': 'output_text', 'text': description}]}]}
+        with (TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools,
+              patch('ai_content.request', return_value=response) as provider):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.locator('#blocks button').nth(1).click()
+            image = page.frame_locator('#preview').locator('.hero img')
+            original = image.get_attribute('alt')
+            page.get_by_role('button', name='AI-редактор', exact=True).click()
+            dialog = page.get_by_role('dialog', name='AI-редактор')
+            dialog.get_by_role('combobox', name='Действие', exact=True).select_option('describe_image')
+            expect(dialog.get_by_role('combobox', name='Поле', exact=True)).to_have_value('alt')
+            expect(dialog.get_by_role('img', name='Изображение выбранного блока')).to_be_visible()
+            dialog.get_by_label('Модель', exact=True).fill('test-vision')
+            dialog.get_by_label('Ключ API', exact=True).fill('sample-test-key')
+            generate = dialog.get_by_role('button', name='Сгенерировать черновик')
+            generate.click()
+            expect(dialog.get_by_text('Подтвердите отправку данных и возможную оплату запроса.')).to_be_visible()
+            provider.assert_not_called()
+            dialog.get_by_label('Ключ API', exact=True).fill('sample-test-key')
+            dialog.get_by_label('Разрешаю отправку копии изображения', exact=False).check()
+            generate.click()
+            expect(dialog.get_by_label('Черновик', exact=True)).to_have_value(description)
+            expect(image).to_have_attribute('alt', original)
+            data = provider.call_args.args[-1]
+            uri = data['input'][0]['content'][1]['image_url']
+            with Image.open(BytesIO(b64decode(uri.split(',', 1)[1]))) as jpeg:
+                self.assertEqual(jpeg.format, 'JPEG')
+                self.assertLessEqual(max(jpeg.size), 768)
+            dialog.get_by_role('button', name='Применить выбранный черновик').click()
+            expect(image).to_have_attribute('alt', description)
+            page.reload()
+            expect(image).to_have_attribute('alt', description)
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(download.value.path()) as website:
+                self.assertIn(f'alt="{description}"'.encode(), website.read('index.html'))
+            browser.close()
+
     def test_media_library_batch_crops_and_exports_avif_copies(self):
         from test_image_processing import raster_fixture
 
@@ -93,9 +141,10 @@ class BrowserTests(unittest.TestCase):
             copy.get_by_text('Источник и данные о правах').click()
             expect(copy.get_by_label('Источник')).to_have_value('Studio artist')
             expect(copy.get_by_label('Права использования')).to_have_value('Public export permitted')
-            asset = copy.get_by_role('img').get_attribute('src')
+            asset = copy.get_by_role('link', name='Открыть оригинал').get_attribute('href')
             relative_asset = asset.removeprefix('/')
             self.assertTrue(asset.endswith('.avif'))
+            expect(copy.get_by_role('img')).to_have_attribute('src', '/api/media-library/thumbnail/' + asset.rsplit('/', 1)[-1])
             response = page.request.get(origin + asset)
             self.assertEqual(response.headers['content-type'], 'image/avif')
             raw = response.body()

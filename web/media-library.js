@@ -30,7 +30,8 @@ $('media-library').onclick = action(async () => {
   let busy = false;
   let listed = [];
   const active = () => state.project === project && $('dialog').open && results.isConnected;
-  for (const [key, name] of Object.entries({all: 'Все', project: 'Этот проект', image: 'Изображения', video: 'Видео'})) {
+  for (const [key, name] of Object.entries({all: 'Все', project: 'Этот проект', image: 'Изображения',
+    video: 'Видео', missing: 'Отсутствуют в проекте'})) {
     scope.add(new Option(name, key));
   }
   function labelled(title, control) {
@@ -73,10 +74,15 @@ $('media-library').onclick = action(async () => {
     const panel = element('div', undefined, 'media-card');
     if (item.size !== null && item.kind === 'image') {
       const img = element('img');
-      img.src = '/assets/' + item.filename;
-      img.loading = 'lazy';
       img.alt = item.title;
-      panel.append(img);
+      loadThumbnail(img, item.filename);
+      const view = element('a');
+      view.href = '/assets/' + encodeURIComponent(item.filename);
+      view.target = '_blank';
+      view.rel = 'noopener noreferrer';
+      view.setAttribute('aria-label', 'Открыть оригинал');
+      view.append(img);
+      panel.append(view);
     } else {
       panel.append(element('p', item.size === null ? 'Файл отсутствует' : 'Видео MP4'));
     }
@@ -196,6 +202,7 @@ $('media-library').onclick = action(async () => {
       query.value = saved.name;
       offset = 0;
       await refresh();
+      if (saved.existed && active()) info.textContent = 'Такой файл уже есть в медиатеке. Показана существующая запись.';
     } catch (error) { info.textContent = error.message; }
     finally { upload.disabled = false; }
   };

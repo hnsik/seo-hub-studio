@@ -1,4 +1,5 @@
 """Bounded, local conversion of still raster images into new media assets."""
+from functools import lru_cache
 from hashlib import sha256
 from io import BytesIO
 from threading import BoundedSemaphore
@@ -13,10 +14,32 @@ BATCH_LIMIT = 8
 MAX_SOURCE_PIXELS = 24_000_000
 MAX_OUTPUT_BYTES = 32 * 1024 * 1024
 WORKER = BoundedSemaphore(1)
+THUMBNAIL_WORKER = BoundedSemaphore(1)
 
 
 def catalog():
     return dict(formats={suffix: name for suffix, name in FORMATS.items()}, batchLimit=BATCH_LIMIT)
+
+
+def is_raster(name):
+    return isinstance(name, str) and ASSET.fullmatch(name) and name.rsplit('.', 1)[-1] in FORMATS
+
+
+def read_source(path):
+    with path.open('rb') as stream:
+        raw = stream.read(MEDIA_LIMIT + 1)
+    if len(raw) > MEDIA_LIMIT:
+        raise ValueError('Исходное изображение превышает 15 МБ.')
+    return raw
+
+
+def raster_path(name, directory):
+    if not is_raster(name):
+        raise ValueError('Выберите локальное изображение PNG, JPEG, WebP или AVIF.')
+    path = asset_path(name, directory)
+    if path is None:
+        raise ValueError(f'Файл отсутствует: {name}.')
+    return path
 
 
 def settings(data):
@@ -24,8 +47,7 @@ def settings(data):
     extension, ratio, anchor = (data.get(name) for name in ('format', 'ratio', 'anchor'))
     long_edge, quality = data.get('long_edge'), data.get('quality')
     if (not isinstance(files, list) or not 1 <= len(files) <= BATCH_LIMIT or
-            any(not isinstance(name, str) or not ASSET.fullmatch(name) or name.rsplit('.', 1)[-1] not in FORMATS
-                for name in files) or len(set(files)) != len(files)):
+            not all(map(is_raster, files)) or len(set(files)) != len(files)):
         raise ValueError(f'Выберите от 1 до {BATCH_LIMIT} разных растровых изображений.')
     if (not all(isinstance(value, str) for value in (extension, ratio, anchor)) or
             extension not in FORMATS or ratio not in RATIOS or anchor not in ANCHORS or
@@ -86,13 +108,7 @@ def prepare(data, directory):
         total = 0
         prepared = []
         for name in names:
-            path = asset_path(name, directory)
-            if path is None:
-                raise ValueError(f'Файл отсутствует: {name}.')
-            with path.open('rb') as stream:
-                raw = stream.read(MEDIA_LIMIT + 1)
-            if len(raw) > MEDIA_LIMIT:
-                raise ValueError('Исходное изображение превышает 15 МБ.')
+            raw = read_source(raster_path(name, directory))
             try:
                 payload, (width, height) = convert(raw, extension, ratio, anchor, long_edge, quality)
             except ValueError as exc:
@@ -106,3 +122,20 @@ def prepare(data, directory):
         return prepared
     finally:
         WORKER.release()
+
+
+@lru_cache(maxsize=96)
+def cached_thumbnail(path, modified, size):
+    return convert(read_source(path), 'webp', None, ANCHORS['center'], 320, 72)[0]
+
+
+def thumbnail(name, directory):
+    path = raster_path(name, directory)
+    with THUMBNAIL_WORKER:
+        info = path.stat()
+        return cached_thumbnail(path, info.st_mtime_ns, info.st_size)
+
+
+def vision_image(name, directory):
+    raw = read_source(raster_path(name, directory))
+    return convert(raw, 'jpg', None, ANCHORS['center'], 768, 82)[0]
