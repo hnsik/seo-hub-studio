@@ -5,6 +5,7 @@ from mimetypes import guess_type
 from pathlib import Path
 from struct import unpack
 import os
+import re
 from tempfile import TemporaryDirectory
 from threading import Thread
 from zipfile import ZipFile
@@ -53,6 +54,83 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_page_code_preview_source_export_and_undo(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_role('button', name='Код страницы', exact=True).click()
+            lab = page.get_by_role('dialog', name='Редактор кода страницы')
+            lab.get_by_text('Сгенерированный HTML', exact=True).click()
+            expect(lab.get_by_label('Сгенерированный HTML', exact=True)).to_have_value(
+                re.compile(r'<h1[^>]*>Aviamasters</h1>'))
+            lab.get_by_label('HTML страницы').fill('<p id="custom-note">Static page note</p>')
+            lab.get_by_role('button', name='CSS', exact=True).click()
+            css = lab.get_by_label('CSS страницы')
+            css.fill('body{background-image:url(https://example.org/cover.png)}')
+            lab.get_by_role('button', name='Проверить код').click()
+            expect(lab.get_by_text('CSS · Сетевые ресурсы в коде страницы отключены.')).to_be_visible()
+            css.fill('.hero h1,#custom-note{color:rgb(51, 102, 153)}')
+            lab.get_by_role('button', name='JavaScript', exact=True).click()
+            lab.get_by_label('JavaScript страницы').fill(
+                "document.querySelector('.hero h1').textContent = 'Sandbox heading'")
+            lab.get_by_role('button', name='Запустить предпросмотр').click()
+            sandbox = lab.frame_locator('iframe')
+            expect(sandbox.locator('.hero h1')).to_have_text('Sandbox heading')
+            expect(sandbox.locator('.hero h1')).to_have_css('color', 'rgb(51, 102, 153)')
+            sandbox_image = sandbox.locator('.hero img')
+            self.assertTrue(sandbox_image.get_attribute('src').startswith('data:image/webp;base64,'))
+            self.assertEqual(sandbox.locator('body').evaluate('() => window.origin'), 'null')
+            lab.get_by_role('button', name='Сохранить код').click()
+            expect(lab.get_by_role('status')).to_have_text('Код сохранён в истории проекта.')
+            lab.get_by_role('button', name='Закрыть', exact=True).click()
+            preview = page.frame_locator('#preview')
+            expect(preview.locator('.hero h1')).to_have_text('Aviamasters')
+            expect(preview.locator('#custom-note')).to_have_css('color', 'rgb(51, 102, 153)')
+            page.get_by_role('button', name='Отменить правку').click()
+            expect(preview.locator('#custom-note')).to_have_count(0)
+            page.get_by_role('button', name='Повторить правку').click()
+            expect(preview.locator('#custom-note')).to_have_text('Static page note')
+            with page.expect_download() as output:
+                page.get_by_role('button', name='Экспорт ZIP', exact=True).click()
+            with ZipFile(output.value.path()) as archive:
+                html = archive.read('index.html')
+                self.assertIn(b'Static page note', html)
+                self.assertIn(b'.hero h1,#custom-note{color:rgb(51, 102, 153)}', html)
+                self.assertNotIn(b'Sandbox heading', html)
+            page.reload()
+            expect(preview.locator('#custom-note')).to_have_text('Static page note')
+            browser.close()
+
+    def test_responsive_block_dimension_ranges_apply_in_export(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_label('Тип блока').select_option('text')
+            page.locator('#add').click()
+            page.get_by_label('Заголовок блока', exact=True).fill('Constraint example')
+            page.get_by_role('button', name='Адаптивность', exact=True).click()
+            page.get_by_role('combobox', name='Устройство', exact=True).select_option('mobile')
+            for label, value in (('Ширина блока, %', '50'), ('Минимальная ширина блока, px', '240'),
+                                 ('Максимальная ширина блока, px', '280'), ('Высота блока, px', '150'),
+                                 ('Минимальная высота блока, px', '120'), ('Максимальная высота блока, px', '145')):
+                page.get_by_label(label, exact=True).fill(value)
+            frame = page.frame_locator('#preview')
+            target = frame.locator('section').filter(has=frame.get_by_role('heading', name='Constraint example'))
+            expect(target).to_have_css('width', '240px')
+            expect(target).to_have_css('height', '145px')
+            expect(target).to_have_css('overflow-y', 'auto')
+            with page.expect_download() as output:
+                page.get_by_role('button', name='Экспорт ZIP', exact=True).click()
+            exported = open_exported_page(browser, output.value.path(), 390)
+            target = exported.locator('section').filter(has=exported.get_by_role('heading', name='Constraint example'))
+            expect(target).to_have_css('width', '240px')
+            expect(target).to_have_css('height', '145px')
+            browser.close()
+
     def test_generated_banner_background_and_logo_are_reviewed_and_exported(self):
         from test_ai_images import provider_response
         from test_image_processing import raster_fixture

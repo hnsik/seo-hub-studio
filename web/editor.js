@@ -961,8 +961,12 @@ function responsiveFields(box, page) {
     ['padding', 'Вертикальный отступ, px', 0, 128, kind !== 'mobile_cta'],
     ['padding_inline', 'Горизонтальный внутренний отступ, px', 0, 64, contentSize],
     ['margin_block', 'Внешний вертикальный отступ, px', 0, 128, contentSize],
+    ['width', 'Ширина блока, %', 20, 100, contentSize],
+    ['min_width', 'Минимальная ширина блока, px', 0, 1600, contentSize],
     ['max_width', 'Максимальная ширина блока, px', 160, 1600, contentSize],
+    ['height', 'Высота блока, px', 80, 1600, contentSize],
     ['min_height', 'Минимальная высота блока, px', 0, 800, contentSize],
+    ['max_height', 'Максимальная высота блока, px', 80, 1600, contentSize],
     ['border_radius', 'Радиус углов, px', 0, 64, contentSize],
     ['text_size', 'Размер текста, px', 14, 40, true],
     ['heading_size', 'Размер заголовков, px', 18, 96, true],
@@ -997,8 +1001,18 @@ function responsiveFields(box, page) {
     const input = element('input');
     Object.assign(input, {type: 'number', min, max, placeholder: 'По теме', value: layout[key] ?? ''});
     input.oninput = () => {
-      if (input.validity.valid) update(key, input.value === '' ? null : Number(input.value));
-      else status(`Укажите целое число от ${min} до ${max}.`, true);
+      if (!input.validity.valid) { status(`Укажите целое число от ${min} до ${max}.`, true); return; }
+      const value = input.value === '' ? null : input.valueAsNumber;
+      const paired = /^(min|max)_(width|height)$/.exec(key);
+      if (paired && value !== null) {
+        const [, kind, axis] = paired;
+        const other = block.layout?.[responsiveDevice]?.[`${kind === 'min' ? 'max' : 'min'}_${axis}`];
+        if (typeof other === 'number' && (kind === 'min' ? value > other : value < other)) {
+          status('Минимальный размер должен быть меньше максимального или равен ему.', true);
+          return;
+        }
+      }
+      update(key, value);
     };
     return wrap(label, input);
   }
@@ -2312,6 +2326,7 @@ function pageForm(copy, localized = false) {
 }
 
 $('page-new').onclick = () => { if (state.project) pageForm(false); };
+$('page-code').onclick = action(async () => { if (state.project) await openCodeEditor(state.project, activePage()); });
 $('page-copy').onclick = () => { if (state.project) pageForm(true); };
 $('page-localize').onclick = () => { if (state.project) pageForm(true, true); };
 $('page-remove').onclick = action(async () => {

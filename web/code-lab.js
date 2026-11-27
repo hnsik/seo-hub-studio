@@ -36,6 +36,27 @@ function validateCss(css) {
 window.navigation?.addEventListener('navigate', (event) => {
   if (event.cancelable) event.preventDefault();
 });
+
+function paintPage(context) {
+  const page = new DOMParser().parseFromString(context.html, 'text/html');
+  page.querySelectorAll('script, iframe, source, video').forEach(node => node.remove());
+  for (const image of page.body.querySelectorAll('img')) {
+    const encoded = context.images[image.getAttribute('src')];
+    image.removeAttribute('srcset');
+    if (encoded) image.src = encoded;
+    else image.removeAttribute('src');
+  }
+  document.head.querySelector('style').remove();
+  const siteCss = document.createElement('style');
+  siteCss.textContent = [context.stylesheet, ...Array.from(page.head.querySelectorAll('style'), rule => rule.textContent)]
+    .join('\n').replace(/\/assets\/[a-zA-Z0-9_.-]+/g, name => context.images[name] ?? name);
+  document.head.append(siteCss);
+  document.documentElement.lang = page.documentElement.lang;
+  document.documentElement.dir = page.documentElement.dir;
+  document.body.className = page.body.className;
+  document.body.replaceChildren(...page.body.childNodes);
+}
+
 function receive(event) {
   if (event.source !== window.parent || event.origin !== siteOrigin || event.data?.type !== 'code-fragment') return;
   window.removeEventListener('message', receive);
@@ -46,7 +67,8 @@ function receive(event) {
   let script;
   try { script = new Function(js); }
   catch (error) { errors.push('JavaScript · ' + error.message); }
-  document.querySelector('main').innerHTML = html;
+  if (event.data.document) paintPage(event.data.document);
+  else document.querySelector('main').innerHTML = html;
   if (!styleError) {
     const style = document.createElement('style');
     style.textContent = css;

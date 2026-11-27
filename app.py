@@ -23,9 +23,10 @@ from site_fonts import FONT_FILE, FONT_LIMIT, MIME as FONT_MIME, inspect_font
 from icons import icon_catalog
 from importer import MAX_BYTES as IMPORT_LIMIT, import_file, import_url
 from pages import change_page
+from page_code import FIELDS as CODE_FIELDS, code_fields, css_error
 from block_catalog import FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH, editor_catalog
 from presets import TYPES, block, default_body, presets
-from render import WEB, asset_path, audit, export, mobile_audit, mobile_performance, render
+from render import WEB, asset_path, audit, export, mobile_audit, mobile_performance, page_data, render
 from site_audit import check_site
 from storage import Conflict, Store, clean
 import ai_content
@@ -93,7 +94,8 @@ class Handler(BaseHTTPRequestHandler):
         origin = f'http://127.0.0.1:{self.server.server_port}'
         if code_lab:
             policy = (f"default-src 'none'; script-src {origin}/code-lab.js 'unsafe-eval'; "
-                      "style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'; sandbox allow-scripts")
+                      "style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; "
+                      "frame-ancestors 'self'; sandbox allow-scripts")
         elif preview:
             script_sources = f'{origin}/site-order.js {origin}/site-motion.js'
             if edit_preview:
@@ -283,6 +285,10 @@ class Handler(BaseHTTPRequestHandler):
                                       aiImages=ai_images.catalog()))
             if path == '/code-lab':
                 return self.reply((WEB / 'code-lab.html').read_bytes(), 'text/html; charset=utf-8', code_lab=True)
+            if path == '/api/page-source':
+                project = store.get(query.get('id', [''])[0])
+                html, _ = render(project, directory, slug=query.get('page', [''])[0])
+                return self.json({'html': html})
             if path.startswith('/preview/'):
                 ident = path.removeprefix('/preview/')
                 version = preview_version(query['version'][0]) if 'version' in query else None
@@ -742,6 +748,24 @@ class Handler(BaseHTTPRequestHandler):
             if any(not isinstance(data.get(key), str) or len(data[key]) > 12000 for key in ('html', 'css', 'js')):
                 raise ValueError('Максимум 12 000 символов в каждом поле кода.')
             return self.json(code_fragment(data['html']))
+        if path == '/api/code-page':
+            project = store.get(data.get('id'))
+            slug = data.get('page', '')
+            if not isinstance(slug, str) or type(data.get('revision')) is not int:
+                raise ValueError('Выберите страницу и её текущую версию.')
+            if project['revision'] != data['revision']:
+                raise Conflict('Проект изменился. Откройте актуальную версию.')
+            fields = code_fields({key: data.get(key) for key in CODE_FIELDS})
+            result = code_fragment(fields['html'])
+            if error := css_error(fields['css']):
+                result['errors'].append(error)
+            if data.get('preview') is True and not result['errors']:
+                html, assets = render(project, directory, preview=True, slug=slug, code_override={'html': fields['html']})
+                result['document'] = dict(html=html, stylesheet=(WEB / 'site.css').read_text(encoding='utf-8'),
+                                          images=image_processing.code_preview_images(assets, directory))
+            else:
+                page_data(project, slug)
+            return self.json(result)
         if path == '/api/restore':
             return self.json(store.restore(data.get('id'), data.get('version'), data.get('revision')))
         if path == '/api/backup':

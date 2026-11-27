@@ -22,7 +22,11 @@ function highlightCode(input, mirror, language) {
 
 async function openCodeEditor(project, page, block) {
   await save();
-  if (state.project !== project || activePage() !== page || !page.blocks.includes(block)) return;
+  const wholePage = !block;
+  const matches = () => state.project === project && activePage() === page && (wholePage || page.blocks.includes(block));
+  if (!matches()) return;
+  const scope = wholePage ? 'страницы' : 'фрагмента';
+  const pageCode = page.page_code ?? {};
 
   const root = $('dialog');
   const tabs = element('div', undefined, 'segments');
@@ -36,11 +40,11 @@ async function openCodeEditor(project, page, block) {
     const input = element('textarea');
     const mirror = element('pre');
     mirror.setAttribute('aria-hidden', 'true');
-    input.setAttribute('aria-label', title + ' фрагмента');
+    input.setAttribute('aria-label', title + ' ' + scope);
     input.wrap = 'off';
     input.spellcheck = false;
     input.maxLength = 12000;
-    input.value = language === 'html' ? block.body : block.code?.[language] ?? '';
+    input.value = (wholePage ? pageCode[language] : language === 'html' ? block.body : block.code?.[language]) ?? '';
     const wrap = element('div', undefined, 'code-field');
     wrap.append(mirror, input);
     input.oninput = () => highlightCode(input, mirror, language);
@@ -73,6 +77,22 @@ async function openCodeEditor(project, page, block) {
   let frame = null;
   let pending = null;
   let closed = false;
+  const sourcePanel = element('details');
+  const sourceView = element('textarea');
+  sourceView.readOnly = true;
+  sourceView.wrap = 'off';
+  sourceView.rows = 8;
+  sourceView.setAttribute('aria-label', 'Сгенерированный HTML');
+  sourcePanel.append(element('summary', 'Сгенерированный HTML'), sourceView);
+  async function refreshSource() {
+    if (!sourcePanel.open) return;
+    try {
+      const params = new URLSearchParams({id: project.id, page: page.slug ?? ''});
+      const result = await api('page-source?' + params);
+      if (!closed) sourceView.value = result.html;
+    } catch (error) { if (!closed) feedback.textContent = error.message; }
+  }
+  sourcePanel.ontoggle = refreshSource;
 
   function finish(error, messages) {
     if (!pending) return;
@@ -97,13 +117,15 @@ async function openCodeEditor(project, page, block) {
   }
 
   async function assess(draft, run) {
-    const result = await api('code-fragment', draft);
+    const result = wholePage
+      ? await api('code-page', {...draft, id: project.id, revision: project.revision, page: page.slug ?? '', preview: run})
+      : await api('code-fragment', draft);
     if (closed) return null;
     frame = element('iframe', undefined, 'code-preview');
     frame.title = 'Предпросмотр кода';
     frame.setAttribute('sandbox', 'allow-scripts');
     const errors = await new Promise((resolve, reject) => {
-      pending = {resolve, reject, payload: {type: 'code-fragment', html: result.html,
+      pending = {resolve, reject, payload: {type: 'code-fragment', html: result.html, document: result.document,
         css: draft.css, js: draft.js, run: run && !result.errors.length},
         timer: setTimeout(() => finish(Error('Предпросмотр кода не ответил.')), 10000)};
       frame.src = '/code-lab';
@@ -130,20 +152,32 @@ async function openCodeEditor(project, page, block) {
         feedback.textContent = mode === 'preview' ? 'Предпросмотр запущен.' : 'Синтаксическая проверка пройдена.';
         return;
       }
-      const previous = {body: block.body, code: block.code, dirty: state.dirty};
-      block.body = draft.html;
-      block.code = {css: draft.css, js: draft.js};
+      if (!matches()) return;
+      const previous = {body: block?.body, code: wholePage ? page.page_code : block.code, dirty: state.dirty};
+      if (wholePage) {
+        if (Object.values(draft).some(Boolean)) page.page_code = draft;
+        else delete page.page_code;
+      } else {
+        block.body = draft.html;
+        block.code = {css: draft.css, js: draft.js};
+      }
       state.dirty = true;
       try { await save(); }
       catch (error) {
-        block.body = previous.body;
-        if (previous.code) block.code = previous.code;
-        else delete block.code;
+        if (wholePage) {
+          if (previous.code) page.page_code = previous.code;
+          else delete page.page_code;
+        } else {
+          block.body = previous.body;
+          if (previous.code) block.code = previous.code;
+          else delete block.code;
+        }
         state.dirty = previous.dirty;
         throw error;
       }
       rememberEdit();
       fields();
+      if (wholePage) await refreshSource();
       feedback.textContent = 'Код сохранён в истории проекта.';
     } catch (error) {
       if (!closed) feedback.textContent = error.message;
@@ -154,7 +188,8 @@ async function openCodeEditor(project, page, block) {
   previewCode.onclick = () => run('preview');
   keep.onclick = () => run('save');
   window.addEventListener('message', receive);
-  dialog('Редактор кода фрагмента', [tabs, editors, controls, feedback, diagnostics, resultPanel]);
+  const content = wholePage ? [sourcePanel, element('p', 'HTML дополняет блоки, CSS оформляет страницу. JavaScript запускается в изолированном предпросмотре.')] : [];
+  dialog('Редактор кода ' + scope, [...content, tabs, editors, controls, feedback, diagnostics, resultPanel]);
   root.classList.add('code-dialog');
   root.addEventListener('close', () => {
     closed = true;

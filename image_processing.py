@@ -1,4 +1,5 @@
 """Bounded, local conversion of still raster images into new media assets."""
+from base64 import b64encode
 from functools import lru_cache
 from hashlib import sha256
 from io import BytesIO
@@ -152,6 +153,25 @@ def thumbnail(name, directory):
     with THUMBNAIL_WORKER:
         info = path.stat()
         return cached_thumbnail(path, info.st_mtime_ns, info.st_size)
+
+
+def code_preview_images(paths, directory):
+    images = {}
+    remaining = 800 * 1024
+    for path in sorted(paths):
+        if len(images) >= 16 or not remaining:
+            break
+        if not is_raster(path.name):
+            continue
+        try:
+            raw = thumbnail(path.name, directory)
+        except (OSError, ValueError):
+            continue
+        encoded = b64encode(raw).decode('ascii')
+        if len(encoded) <= remaining:
+            images['/assets/' + path.name] = 'data:image/webp;base64,' + encoded
+            remaining -= len(encoded)
+    return images
 
 
 def vision_image(name, directory):

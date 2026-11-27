@@ -135,10 +135,14 @@ def code_fragment(value):
     return dict(html=parser.fragment(), errors=parser.errors[:20], warnings=list(dict.fromkeys(parser.warnings))[:20])
 
 
+def style_tag(css):
+    return '<style>' + re.sub(r'</style', lambda _: r'\3c /style', css, flags=re.I) + '</style>'
+
+
 def html_frame(value, title, lang, css=None):
     parser = CodeFragment() if css is not None else StaticFragment()
     parser.feed(value)
-    user_styles = '' if css is None else '<style>' + re.sub(r'</style', lambda _: r'\3c /style', css, flags=re.I) + '</style>'
+    user_styles = '' if css is None else style_tag(css)
     document = (
         f'<!doctype html><html lang="{escape(lang)}"><meta charset="utf-8">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; '

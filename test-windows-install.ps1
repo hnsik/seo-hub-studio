@@ -43,15 +43,25 @@ function Stop-Studio {
     if (-not $program.HasExited) { $program.Kill($true); $program.WaitForExit() }
 }
 
-function Test-InstalledImageProcessing {
+function Test-InstalledEditor {
     $connection = Get-NetTCPConnection -OwningProcess $program.Id -State Listen |
         Where-Object LocalAddress -eq '127.0.0.1' | Select-Object -First 1
     if (-not $connection) { throw 'The installed editor is not listening on loopback.' }
     $origin = 'http://127.0.0.1:' + $connection.LocalPort
     $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
     $headers = @{ Origin = $origin; 'X-Studio' = '1' }
+    $page = $library.projects[0]
+    $code = @{
+        id = $page.id; revision = $page.revision; page = ''; html = '<p>A local code check</p>';
+        css = '@media (max-width: 599px) { p { color: #334455 } }'; js = ''; preview = $false
+    } | ConvertTo-Json -Compress
+    $check = Invoke-RestMethod -Method Post -Uri "$origin/api/code-page" -Headers $headers `
+        -Body $code -ContentType 'application/json' -TimeoutSec 10
+    if ($check.errors.Count -ne 0 -or $check.html -ne '<p>A local code check</p>') {
+        throw 'The installed editor could not validate page HTML and CSS.'
+    }
     $body = @{
-        id = $library.projects[0].id; files = @('avia.webp'); format = 'avif'; ratio = 'square';
+        id = $page.id; files = @('avia.webp'); format = 'avif'; ratio = 'square';
         anchor = 'center'; long_edge = 64; quality = 80
     } | ConvertTo-Json -Compress
     $result = Invoke-RestMethod -Method Post -Uri "$origin/api/media-library/transform" -Headers $headers `
@@ -117,7 +127,7 @@ try {
     } else {
         python -c $fixture $database create
     }
-    $convertedImage = Test-InstalledImageProcessing
+    $convertedImage = Test-InstalledEditor
     Stop-Studio
     $uninstall = Start-Process -FilePath (Join-Path $installDirectory 'unins000.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -PassThru
     Wait-Setup $uninstall 'Uninstaller'

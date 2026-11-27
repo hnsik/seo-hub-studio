@@ -32,8 +32,12 @@ NUMERIC = {
     'bar_max_width': (320, 599),
     'bar_scroll': (0, 4000),
     'order': (1, 100),
+    'width': (20, 100),
+    'min_width': (0, 1600),
     'max_width': (160, 1600),
+    'height': (80, 1600),
     'min_height': (0, 800),
+    'max_height': (80, 1600),
     'margin_block': (0, 128),
     'padding_inline': (0, 64),
     'border_radius': (0, 64),
@@ -47,7 +51,9 @@ NUMERIC = {
 }
 BLOCK_LENGTHS = {
     'max_width': 'max-width',
+    'height': 'height',
     'min_height': 'min-height',
+    'max_height': 'max-height',
     'margin_block': 'margin-block',
     'padding_inline': 'padding-inline',
     'border_radius': 'border-radius',
@@ -100,6 +106,10 @@ def clean_layout(raw):
             if type(value) is not int or not minimum <= value <= maximum:
                 raise ValueError(f'Параметр {key} должен быть целым числом от {minimum} до {maximum}.')
             settings[key] = value
+        for axis in ('width', 'height'):
+            low, high = settings.get('min_' + axis), settings.get('max_' + axis)
+            if low is not None and high is not None and low > high:
+                raise ValueError('Минимальный размер должен быть меньше максимального или равен ему.')
         for key in FLAGS:
             value = entry.get(key, False)
             if type(value) is not bool:
@@ -291,6 +301,12 @@ def styles(blocks):
             content_block = block['kind'] not in FIXED_ORDER_TYPES and block['kind'] != 'divider'
             if content_block:
                 lengths = ''.join(f'{prop}:{settings[key]}px;' for key, prop in BLOCK_LENGTHS.items() if key in settings)
+                if 'width' in settings:
+                    lengths += f'width:{settings["width"]}%;margin-inline:auto;'
+                if 'min_width' in settings:
+                    lengths += f'min-width:min(100%,{settings["min_width"]}px);'
+                if 'height' in settings or 'max_height' in settings:
+                    lengths += 'overflow-y:auto;'
                 if lengths:
                     rules.append(f'{selector}{{{lengths}}}')
             rules.extend(block_appearance(selector, settings, content_block))

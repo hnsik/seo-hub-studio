@@ -10,7 +10,8 @@ from io import BytesIO
 from block_catalog import IMAGE_LIST_TYPES, FIXED_ORDER_TYPES, HERO_TYPES, VARIANTS, shared_container_depth
 from animations import watches_viewport
 from backgrounds import background_assets, background_motion, layer_css
-from block_markup import html_frame, rich_text, table_rows
+from block_markup import code_fragment, html_frame, rich_text, style_tag, table_rows
+from page_code import css_error
 from demo import demo_enabled, demo_markup
 from icons import svg_icon
 from favicons import icon_links, site_icons
@@ -200,8 +201,9 @@ def has_block_anchor(block):
     return block['kind'] in {'text', 'rich_text'} and bool(block['title'] or block['body'])
 
 
-def render(project, directory, preview=False, slug='', version=None, edit_channel='', icon_files=None):
+def render(project, directory, preview=False, slug='', version=None, edit_channel='', icon_files=None, code_override=None):
     page = page_data(project, slug)
+    page_code = page.get('page_code', {}) if code_override is None else code_override
     extra = project.get('pages', [])
     locales = translations(project, slug)
     version_query = f'&version={version}' if version is not None else ''
@@ -470,6 +472,10 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
                 sections[-1] = sections[-1].replace('>', '>' + decoration, 1)
                 background_rules.append(css)
     sections.append('</div>' * len(previous_path))
+    if page_code.get('html'):
+        fragment = code_fragment(page_code['html'])['html']
+        if fragment:
+            sections.append(f'<section class="page-code-fragment wrap">{fragment}</section>')
     base = canonical(project)
     alternates = ''
     if base:
@@ -536,6 +542,8 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
                    + ''.join(background_rules)
                    + styles(page['blocks'])
                    + font_styles(project.get('custom_fonts', {}), asset_prefix, directory, asset_path, assets))
+    user_css = page_code.get('css', '')
+    static_styles = style_tag(user_css) if user_css and not css_error(user_css) else ''
     html = f"""<!doctype html>
 <html lang="{escape(page['lang'])}"{direction}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -543,7 +551,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
 <meta name="description" content="{escape(page['description'])}">
 {social}{favicon_tag}
 {robots}{canonical_tag}{alternates}{structured}<link rel="stylesheet" href="{css_path}">
-<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{page_styles}</style>{behavior_script}{edit_resources}
+<style>:root{{--accent:{project['accent']};--bg:{project['background']}}}{page_styles}</style>{static_styles}{behavior_script}{edit_resources}
 </head><body class="site{motion}{" has-mobile-cta" if sticky_button else ""}">{''.join(sections)}</body></html>"""
     return html, assets
 
