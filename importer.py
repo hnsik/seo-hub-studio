@@ -271,7 +271,7 @@ class Document(HTMLParser):
                 self.locale = source_language(content)
             platform, _, field = (property_name or name).partition(':')
             limits = {'title': 240, 'description': 700, 'image': 2000,
-                      'image:url': 2000, 'image:secure_url': 2000, 'image:alt': 240}
+                      'image:url': 2000, 'image:secure_url': 2000, 'image:alt': 240, 'card': 24}
             if platform in self.social and field in limits and content.strip():
                 self.social[platform].setdefault(field, content.strip()[:limits[field]])
             if name in {'robots', 'googlebot', 'bingbot', 'yandex'} and detect_noindex(content):
@@ -445,6 +445,9 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         value = next((card[field] for card in cards if field in card), '')
         if value:
             social['social_' + field] = value
+    card = doc.social['twitter'].get('card', '').lower()
+    if card in ('summary', 'summary_large_image'):
+        social['twitter_card'] = card
     title = doc.title.strip()[:240] or social.get('social_title') or headline
     description = doc.description or social.get('social_description', '')
     hero = block('hero', headline, description)

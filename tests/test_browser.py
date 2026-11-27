@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from hashlib import sha256
 from mimetypes import guess_type
 from pathlib import Path
+from struct import unpack
 import os
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -52,6 +53,83 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_social_profiles_and_raster_vector_favicons_survive_export(self):
+        from backup import make_backup, restore_backup
+        from favicons import png_size
+        from presets import block, project
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            site = project('Sharing test', 'Fallback description', '#112233', '#6644aa', [block('hero', 'Sharing')])
+            saved = server.store.create(dict(site, base='https://example.org'))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            choose = page.get_by_role('button', name='Sharing test', exact=True)
+            choose.click()
+            expect(page.locator('#name')).to_have_text('Sharing test')
+            page.get_by_role('button', name='SEO', exact=True).click()
+            page.get_by_text('Соцсети и favicon', exact=True).click()
+            page.get_by_label('Заголовок карточки').fill('Local <card>')
+            page.get_by_label('Описание карточки').fill('Share description')
+            page.get_by_label('Alt изображения карточки').fill('Sample cover')
+            photo = Path(__file__).resolve().parents[1] / 'web/assets/avia.webp'
+            page.get_by_label('Изображение карточки', exact=True).set_input_files(photo)
+            card = page.locator('.social-card')
+            expect(card.locator('img')).to_have_attribute('alt', 'Sample cover')
+            platform = page.get_by_label('Платформа предпросмотра карточки')
+            expect(card).to_have_attribute('data-platform', 'telegram')
+            platform.select_option('facebook')
+            expect(card).to_have_attribute('data-platform', 'facebook')
+            platform.select_option('x')
+            page.get_by_label('Формат карточки X', exact=True).select_option('summary')
+            expect(card).to_have_attribute('data-card', 'summary')
+            expect(card).to_contain_text('example.org')
+            page.get_by_label('Создать favicon для сайта из изображения').set_input_files(photo)
+            expect(page.get_by_role('img', name='Favicon сайта')).to_be_visible()
+            with page.expect_download() as first:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(first.value.path()) as archive:
+                self.assertEqual(png_size(archive.read('favicon-16.png')), (16, 16))
+                self.assertEqual(png_size(archive.read('favicon-32.png')), (32, 32))
+                self.assertEqual(png_size(archive.read('favicon-48.png')), (48, 48))
+                self.assertEqual(png_size(archive.read('apple-touch-icon.png')), (180, 180))
+                self.assertEqual(unpack('<HHH', archive.read('favicon.ico')[:6]), (0, 1, 3))
+                self.assertIn(b'data:image/png;base64,', archive.read('favicon.svg'))
+                html = archive.read('index.html')
+                self.assertIn(b'name="twitter:card" content="summary"', html)
+                self.assertIn(b'content="Local &lt;card&gt;"', html)
+                self.assertIn(b'rel="apple-touch-icon" sizes="180x180"', html)
+            page.get_by_role('button', name='Создать favicon из значка').click()
+            dialog = page.get_by_role('dialog', name='Значок favicon')
+            dialog.get_by_label('Значок favicon', exact=True).select_option('check')
+            dialog.get_by_label('Цвет значка favicon', exact=True).fill('#aabbdd')
+            dialog.get_by_role('button', name='Создать набор значков').click()
+            expect(dialog).to_be_hidden()
+            expect(page.locator('#status')).to_have_text('✓ Сохранено')
+            with page.expect_download() as second:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(second.value.path()) as archive:
+                svg = archive.read('favicon.svg')
+                self.assertIn(b'<path', svg)
+                self.assertIn(b'stroke="#aabbdd"', svg)
+                self.assertNotIn(b'data:image/png', svg)
+                ico = archive.read('favicon.ico')
+                for index, size in enumerate((16, 32, 48)):
+                    width, height, _, _, _, _, length, offset = unpack('<BBBBHHII', ico[6 + 16 * index:22 + 16 * index])
+                    self.assertEqual((width, height), (size, size))
+                    self.assertEqual(png_size(ico[offset:offset + length]), (size, size))
+            page.reload()
+            choose.click()
+            expect(page.locator('#name')).to_have_text('Sharing test')
+            page.get_by_role('button', name='SEO', exact=True).click()
+            expect(page.get_by_label('Формат карточки X', exact=True)).to_have_value('summary')
+            project_data = server.store.get(saved['id'])
+            self.assertEqual(project_data['favicon_vector'], {'symbol': 'check', 'color': '#aabbdd'})
+            restored = restore_backup(make_backup(project_data, server.store.assets), server.store)
+            self.assertEqual(restored['favicon_sizes'], project_data['favicon_sizes'])
+            self.assertEqual(restored['favicon_vector'], project_data['favicon_vector'])
+            browser.close()
+
     def test_background_video_plays_only_while_visible_and_motion_is_enabled(self):
         from presets import block, project
 

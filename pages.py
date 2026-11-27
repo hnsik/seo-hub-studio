@@ -30,7 +30,7 @@ def change_page(store, data):
             entry = {key: deepcopy(source[key]) for key in ('title', 'description', 'lang', 'blocks')}
             if source.get('container_layout'):
                 entry['container_layout'] = deepcopy(source['container_layout'])
-            for key in ('social_title', 'social_description', 'social_image', 'social_alt', 'noindex'):
+            for key in ('social_title', 'social_description', 'social_image', 'social_alt', 'twitter_card', 'noindex'):
                 if source.get(key):
                     entry[key] = source[key]
             if action == 'localize':

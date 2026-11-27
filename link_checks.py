@@ -59,6 +59,7 @@ def inventory(project, directory):
         files = {filename for item in page['blocks'] for filename in block_media_names(item)}
         if project.get('favicon'):
             files.add(project['favicon'])
+        files.update(project.get('favicon_sizes', {}).values())
         if logo := page_logo_asset(project, page):
             files.add(logo)
         if page.get('social_image'):

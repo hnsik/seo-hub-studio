@@ -36,6 +36,12 @@ class SocialTests(TestCase):
             clean(dict(project, social_image='a' * 64 + '.mp4'))
         with self.assertRaises(ValueError):
             clean(dict(project, favicon='crash.webp'))
+        with self.assertRaises(ValueError):
+            clean(dict(project, favicon_sizes={'72': 'a' * 64 + '.png'}))
+        with self.assertRaises(ValueError):
+            clean(dict(project, favicon_vector={'symbol': '<path>', 'color': '#aabbcc'}))
+        with self.assertRaises(ValueError):
+            clean(dict(project, twitter_card='player'))
 
 
     def test_imported_png_icon_survives_export_and_backup(self):
@@ -45,7 +51,8 @@ class SocialTests(TestCase):
         store = Store(self.enterContext(TemporaryDirectory()))
         icon = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
         oversized = icon[:16] + (513).to_bytes(4, 'big') + icon[20:]
-        html = ('<head><link rel="icon" type="image/svg+xml" href="/excluded.svg">'
+        html = ('<head><meta name="twitter:card" content="summary">'
+                '<link rel="icon" type="image/svg+xml" href="/excluded.svg">'
                 '<link rel="icon" href="/too-big.png"><link rel="shortcut icon" href="/logo.png"></head>'
                 '<h1>With an icon</h1><img src="/not-requested.webp">')
         source = 'https://example.org/page'
@@ -64,6 +71,7 @@ class SocialTests(TestCase):
                          ['https://example.org/too-big.png', 'https://example.org/logo.png'])
         name = sha256(icon).hexdigest() + '.png'
         self.assertEqual(imported['favicon'], name)
+        self.assertEqual(imported['twitter_card'], 'summary')
         self.assertTrue(report['favicon'])
         self.assertEqual(imported['blocks'][1]['image'], '')
         with ZipFile(BytesIO(export(imported, store.assets))) as archive:

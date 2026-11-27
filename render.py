@@ -13,6 +13,7 @@ from backgrounds import background_assets, background_motion, layer_css
 from block_markup import html_frame, rich_text, table_rows
 from demo import demo_enabled, demo_markup
 from icons import svg_icon
+from favicons import icon_links, site_icons
 from logos import HEADER_TYPES, logo_markup
 from responsive import DEVICES, QUERIES, container_styles, styles, theme_styles, visible
 
@@ -118,6 +119,7 @@ def media_names(project):
     names.update(page['social_image'] for page in [project, *project.get('pages', [])] if page.get('social_image'))
     if project.get('favicon'):
         names.add(project['favicon'])
+    names.update(project.get('favicon_sizes', {}).values())
     if project.get('logo', {}).get('asset'):
         names.add(project['logo']['asset'])
     return names
@@ -193,7 +195,7 @@ def has_block_anchor(block):
     return block['kind'] in {'text', 'rich_text'} and bool(block['title'] or block['body'])
 
 
-def render(project, directory, preview=False, slug='', version=None, edit_channel=''):
+def render(project, directory, preview=False, slug='', version=None, edit_channel='', icon_files=None):
     page = page_data(project, slug)
     extra = project.get('pages', [])
     locales = translations(project, slug)
@@ -491,7 +493,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
                    f'<meta property="og:image:alt" content="{image_alt}">'
                    f'<meta name="twitter:image" content="{image_url}">'
                    f'<meta name="twitter:image:alt" content="{image_alt}">'
-                   '<meta name="twitter:card" content="summary_large_image">')
+                   f'<meta name="twitter:card" content="{page.get("twitter_card") or "summary_large_image"}">')
     else:
         social += '<meta name="twitter:card" content="summary">'
     favicon_tag = ''
@@ -500,6 +502,9 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
         assets.add(favicon)
         icon_url = asset_prefix + favicon.name
         favicon_tag = f'<link rel="icon" type="image/png" href="{icon_url}">'
+    if not preview:
+        icons = icon_files if icon_files is not None else site_icons(project, directory, asset_path)
+        favicon_tag += icon_links(icons, resource_prefix)
     allow_index = not preview and bool(base) and indexable(page)
     robots = '' if allow_index else '<meta name="robots" content="noindex">'
     structured = structured_page(project, page, root, base) if allow_index else ''
@@ -547,7 +552,8 @@ def canonical(project):
 
 def audit(project, directory, slug=''):
     page = page_data(project, slug)
-    extra_media = [page.get('social_image'), project.get('favicon'), page_logo_asset(project, page)]
+    extra_media = [page.get('social_image'), project.get('favicon'), page_logo_asset(project, page),
+                   *project.get('favicon_sizes', {}).values()]
     return [
         ('SEO-заголовок (рекомендуется 1–60 символов)', 0 < len(page['title'].strip()) <= 60),
         ('Описание (рекомендуется 1–160 символов)', 0 < len(page['description'].strip()) <= 160),
@@ -647,9 +653,10 @@ def missing_page(project):
 
 def site_files(project, directory):
     pages = [('', 'index.html')] + [(p['slug'], p['slug'] + '.html') for p in project.get('pages', [])]
-    files = {'site.css': WEB / 'site.css'}
+    icons = site_icons(project, directory, asset_path)
+    files = {'site.css': WEB / 'site.css', **icons}
     for slug, filename in pages:
-        html, assets = render(project, directory, slug=slug)
+        html, assets = render(project, directory, slug=slug, icon_files=icons)
         page = page_data(project, slug)
         if uses_responsive_order(page) or any(
                 block['kind'] == 'mobile_cta' and mobile_cta_scroll(block) for block in page['blocks']):

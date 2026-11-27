@@ -1044,14 +1044,143 @@ function mobileImageDialog(block, page, project) {
     element('small', 'Копия статическая. Исходник сохраняется в проекте.'), apply, feedback]);
 }
 
+const faviconJobs = new WeakMap();
+
+async function generateFavicons(source, project, vector, isCurrent = () => true) {
+  if (source.size > 15 * 1024 * 1024) throw Error('Файл превышает 15 МБ.');
+  const job = {};
+  faviconJobs.set(project, job);
+  const url = vector ? URL.createObjectURL(source) : '';
+  const picture = vector ? new Image() : await createImageBitmap(source);
+  const sizes = [16, 32, 48, 64, 180];
+  try {
+    if (url) {
+      picture.src = url;
+      await picture.decode();
+    }
+    const side = Math.min(picture.width, picture.height);
+    const icons = await Promise.all(sizes.map(async (size) => {
+      const canvas = element('canvas');
+      canvas.width = canvas.height = size;
+      canvas.getContext('2d').drawImage(picture, (picture.width - side) / 2, (picture.height - side) / 2,
+        side, side, 0, 0, size, size);
+      const png = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!png) throw Error('Не удалось создать PNG.');
+      return [size, (await api('media', png, true)).name];
+    }));
+    if (state.project !== project || faviconJobs.get(project) !== job || !isCurrent()) return false;
+    const files = Object.fromEntries(icons);
+    project.favicon = files[64];
+    delete files[64];
+    project.favicon_sizes = files;
+    if (vector) project.favicon_vector = vector;
+    else delete project.favicon_vector;
+    changed();
+    fields();
+    return true;
+  } finally {
+    if (url) URL.revokeObjectURL(url);
+    else picture.close();
+  }
+}
+
+function faviconControls(project) {
+  const panel = element('div', undefined, 'favicon-controls');
+  const source = element('input');
+  source.type = 'file';
+  source.accept = 'image/png,image/jpeg,image/webp';
+  source.onchange = action(async () => {
+    if (!source.files.length) return;
+    source.disabled = true;
+    try { await generateFavicons(source.files[0], project); }
+    finally { source.disabled = false; }
+  });
+  const input = element('label', 'Создать favicon для сайта из изображения');
+  input.append(source);
+  const vectorButton = element('button', 'Создать favicon из значка');
+  vectorButton.onclick = () => {
+    const symbol = element('select');
+    symbol.setAttribute('aria-label', 'Значок favicon');
+    for (const [key, name] of Object.entries(catalog.icons)) symbol.add(new Option(name, key));
+    symbol.value = project.favicon_vector?.symbol || project.logo?.symbol || 'star';
+    const color = element('input');
+    color.type = 'color';
+    color.value = project.favicon_vector?.color || project.logo?.color || project.accent;
+    const label = element('label', 'Цвет значка favicon');
+    label.append(color);
+    const apply = element('button', 'Создать набор значков', 'primary');
+    const feedback = element('p');
+    feedback.setAttribute('role', 'status');
+    apply.onclick = async () => {
+      apply.disabled = true;
+      try {
+        const vector = {symbol: symbol.value, color: color.value};
+        const blob = await api('favicon-vector', vector);
+        if (!$('dialog').open || !apply.isConnected || state.project !== project) return;
+        if (await generateFavicons(blob, project, vector, () => $('dialog').open && apply.isConnected)) $('dialog').close();
+      } catch (error) {
+        feedback.textContent = error.message;
+      } finally {
+        apply.disabled = false;
+      }
+    };
+    dialog('Значок favicon', [symbol, label, apply, feedback]);
+  };
+  panel.append(input, vectorButton);
+  if (project.favicon) {
+    const icon = element('img');
+    icon.width = icon.height = 32;
+    icon.alt = 'Favicon сайта';
+    icon.src = '/assets/' + project.favicon;
+    const remove = element('button', 'Убрать favicon');
+    remove.onclick = () => {
+      faviconJobs.delete(project);
+      delete project.favicon;
+      delete project.favicon_sizes;
+      delete project.favicon_vector;
+      changed();
+      fields();
+    };
+    panel.append(icon, remove);
+  }
+  return panel;
+}
+
+let socialPreviewPlatform = 'telegram';
+
 function socialSettings(page, project) {
   const card = element('div', undefined, 'social-card');
+  const platform = element('select');
+  platform.setAttribute('aria-label', 'Платформа предпросмотра карточки');
+  for (const [key, name] of [['telegram', 'Telegram'], ['facebook', 'Facebook'], ['x', 'X']]) {
+    platform.add(new Option(name, key));
+  }
+  platform.value = socialPreviewPlatform;
+  const platformLabel = element('label', 'Платформа предпросмотра карточки');
+  platformLabel.append(platform);
   const image = element('img');
+  const text = element('div', undefined, 'social-card-text');
+  const domain = element('small');
   const title = element('strong');
   const description = element('p');
-  card.append(image, title, description);
+  text.append(domain, title, description);
+  card.append(image, text);
+
+  const cardType = element('select');
+  cardType.setAttribute('aria-label', 'Формат карточки X');
+  for (const [key, name] of [['', 'Автоматически'], ['summary', 'Сводка'], ['summary_large_image', 'Большое изображение']]) {
+    cardType.add(new Option(name, key));
+  }
+  cardType.value = page.twitter_card ?? '';
+  const typeLabel = element('label', 'Формат карточки X');
+  typeLabel.append(cardType);
 
   function redraw() {
+    card.dataset.platform = platform.value;
+    card.dataset.card = page.social_image ? (page.twitter_card || 'summary_large_image') : 'summary';
+    try { domain.textContent = new URL(project.base).hostname; }
+    catch { domain.textContent = ''; }
+    domain.hidden = !domain.textContent;
     title.textContent = page.social_title || page.title;
     description.textContent = page.social_description || page.description;
     image.hidden = !page.social_image;
@@ -1059,6 +1188,8 @@ function socialSettings(page, project) {
     else image.removeAttribute('src');
     image.alt = page.social_alt || '';
   }
+  platform.onchange = () => { socialPreviewPlatform = platform.value; redraw(); };
+  cardType.onchange = () => { page.twitter_card = cardType.value; redraw(); changed(); };
 
   function inputField(text, key, limit, multiline = false) {
     const control = field(text, page, key, { limit, multiline });
@@ -1066,8 +1197,8 @@ function socialSettings(page, project) {
     return control;
   }
 
-  function upload(text, target, key, convert = false) {
-    const wrapper = element('label', text);
+  function upload() {
+    const wrapper = element('label', 'Изображение карточки');
     const input = element('input');
     input.type = 'file';
     input.accept = 'image/png,image/jpeg,image/webp';
@@ -1075,23 +1206,10 @@ function socialSettings(page, project) {
       if (!input.files.length) return;
       const chosen = input.files[0];
       if (chosen.size > 15 * 1024 * 1024) throw Error('Файл превышает 15 МБ.');
-      let file = chosen;
-      if (convert) {
-        const source = await createImageBitmap(chosen);
-        try {
-          const canvas = element('canvas');
-          canvas.width = canvas.height = 64;
-          const side = Math.min(source.width, source.height);
-          canvas.getContext('2d').drawImage(source, (source.width - side) / 2,
-            (source.height - side) / 2, side, side, 0, 0, 64, 64);
-          file = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
-          if (!file) throw Error('Не удалось создать PNG.');
-        } finally { source.close(); }
-      }
-      const uploaded = await api('media', file, true);
+      const uploaded = await api('media', chosen, true);
       if (state.project !== project) return;
-      if (!convert && uploaded.name.endsWith('.mp4')) throw Error('Выберите изображение.');
-      target[key] = uploaded.name;
+      if (uploaded.name.endsWith('.mp4')) throw Error('Выберите изображение.');
+      page.social_image = uploaded.name;
       changed();
       fields();
     });
@@ -1099,30 +1217,21 @@ function socialSettings(page, project) {
     return wrapper;
   }
 
-  function clear(text, target, key) {
-    const button = element('button', text);
-    button.onclick = () => { target[key] = ''; changed(); fields(); };
-    return button;
-  }
-
   redraw();
   const group = element('details');
-  group.append(element('summary', 'Соцсети и favicon'), card,
+  group.append(element('summary', 'Соцсети и favicon'), platformLabel, card, typeLabel,
     inputField('Заголовок карточки', 'social_title', 240),
     inputField('Описание карточки', 'social_description', 700, true),
     inputField('Alt изображения карточки', 'social_alt', 240),
-    upload('Изображение карточки', page, 'social_image'));
-  if (page.social_image) group.append(clear('Убрать изображение карточки', page, 'social_image'));
-  group.append(upload('Создать favicon для сайта из изображения', project, 'favicon', true));
-  if (project.favicon) {
-    const icon = element('img');
-    icon.width = icon.height = 32;
-    icon.alt = 'Favicon сайта';
-    icon.src = '/assets/' + project.favicon;
-    group.append(icon, clear('Убрать favicon', project, 'favicon'));
+    upload());
+  if (page.social_image) {
+    const remove = element('button', 'Убрать изображение карточки');
+    remove.onclick = () => { delete page.social_image; changed(); fields(); };
+    group.append(remove);
   }
+  group.append(faviconControls(project));
   group.open = Boolean(page.social_title || page.social_description || page.social_image || project.favicon);
-  group.append(element('small', 'Картинка карточки получает публичный адрес при экспорте сайта с заданным доменом.'));
+  group.append(element('small', 'Предпросмотр приблизительный. Картинка карточки получает публичный адрес при экспорте сайта с заданным доменом.'));
   return group;
 }
 

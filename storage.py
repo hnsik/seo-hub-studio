@@ -11,6 +11,7 @@ from block_catalog import ADAPTIVE_IMAGE_TYPES, FIXED_ORDER_TYPES, MAX_CONTAINER
 from backgrounds import supports_background
 from demo import clean_demo
 from icons import clean_icon
+from favicons import clean_sizes, clean_vector
 from logos import clean_logo
 from responsive import clean_container_layouts, clean_layout, clean_theme_style
 from presets import TYPES, presets
@@ -72,12 +73,20 @@ def clean(data):
                 raise ValueError('Для карточки соцсетей требуется изображение.')
             if value:
                 target[key] = value
+        card = field(source, 'twitter_card', 24)
+        if card not in ('', 'summary', 'summary_large_image'):
+            raise ValueError('Выберите формат карточки X.')
+        if card:
+            target['twitter_card'] = card
 
     favicon = field(data, 'favicon', 80)
     if favicon:
         if not ASSET.fullmatch(favicon) or not favicon.endswith('.png'):
             raise ValueError('Favicon должен быть файлом PNG.')
         result['favicon'] = favicon
+    for key, validate in [('favicon_sizes', clean_sizes), ('favicon_vector', clean_vector)]:
+        if settings := validate(data.get(key, {})):
+            result[key] = settings
     add_social(result, data)
     if data.get('noindex') is True:
         result['noindex'] = True

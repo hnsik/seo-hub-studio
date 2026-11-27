@@ -17,6 +17,7 @@ from block_markup import code_fragment
 import animations
 import backgrounds
 from demo import clean_demo
+from favicons import clean_vector, vector_svg
 from icons import icon_catalog
 from importer import MAX_BYTES as IMPORT_LIMIT, import_file, import_url
 from pages import change_page
@@ -622,6 +623,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(dict(block(kind, TYPES[kind], default_body(kind)), alt=''))
         if path == '/api/demo-settings':
             return self.json(clean_demo(data))
+        if path == '/api/favicon-vector':
+            vector = clean_vector(data)
+            if not vector:
+                raise ValueError('Выберите значок и цвет.')
+            return self.reply(vector_svg(vector), 'image/svg+xml')
         if path == '/api/animations/save':
             with store.connect() as db:
                 return self.json(animations.save_preset(db, data))
