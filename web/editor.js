@@ -1029,6 +1029,22 @@ function responsiveFields(box, page) {
   for (const [key, label, min, max, supported] of numbers) {
     if (supported) box.append(number(key, label, min, max));
   }
+  if (responsiveDevice === 'mobile') {
+    for (const [key, caption, available] of [
+      ['fit_media', 'Сохранять пропорции медиа', ['image', 'video'].includes(media) || kind === 'hero'],
+      ['nav_stack', 'Вертикальное меню', kind === 'navigation'],
+    ]) {
+      if (!available) continue;
+      const input = element('input');
+      input.type = 'checkbox';
+      input.checked = layout[key] ?? false;
+      input.onchange = () => update(key, input.checked);
+      box.append(wrap(caption, input));
+    }
+    if (kind === 'data_table') box.append(selection('table_phone', 'Таблица на смартфоне', {
+      fit: 'Вписать в блок', scroll: 'Прокрутка внутри таблицы'
+    }));
+  }
   if (isGroupable(block)) {
     box.append(element('small', `Текущая позиция ${page.blocks.indexOf(block) + 1}. Сортировка действует между соседними блоками на одном уровне. Контейнеры и закреплённые части страницы разделяют порядок. При равных позициях действует исходная последовательность.`));
   }
@@ -2445,8 +2461,17 @@ $('import').onclick = () => {
       const icon = report.favicon ? element('p', 'Значок сайта перенесён.') : null;
       const warnings = element('ul');
       for (const warning of report.warnings) warnings.append(element('li', warning));
+      const adapt = element('button', 'Предложения по мобильной адаптации');
+      adapt.onclick = action(async () => {
+        const panel = $('dialog');
+        await new Promise(resolve => {
+          panel.addEventListener('close', resolve, {once: true});
+          panel.close();
+        });
+        await openAutoResponsive();
+      });
       $('dialog-title').textContent = 'Результат импорта';
-      $('dialog-body').replaceChildren(summary, ...[icon, report.warnings.length ? warnings : null].filter(Boolean));
+      $('dialog-body').replaceChildren(summary, ...[icon, report.warnings.length ? warnings : null].filter(Boolean), adapt);
       $('close').focus();
     } catch (error) {
       progress.textContent = error.message;

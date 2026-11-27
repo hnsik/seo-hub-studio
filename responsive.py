@@ -18,7 +18,7 @@ FONTS = {'system': 'system-ui,sans-serif', 'serif': 'Georgia,serif', 'mono': 'ui
 SHADOWS = {'none': 'none', 'soft': '0 4px 16px #0004', 'strong': '0 10px 28px #0008'}
 COLORS = ('button_color', 'text_color', 'background_color', 'border_color', 'gradient_from', 'gradient_to',
           'link_hover_color', 'link_focus_color')
-FLAGS = ('hidden', 'calm', 'gradient', 'link_hover_underline')
+FLAGS = ('hidden', 'calm', 'gradient', 'link_hover_underline', 'nav_stack', 'fit_media')
 THEME_COLORS = ('text_color', 'paragraph_color', 'link_hover_color', 'link_focus_color')
 NUMERIC = {
     'padding': (0, 128),
@@ -90,7 +90,7 @@ def clean_layout(raw):
         raise ValueError('Некорректные настройки адаптивности.')
     result = {}
     keys = {*NUMERIC, *COLORS, *FLAGS, 'align', 'image', 'crop', 'placement', 'font', 'shadow', 'weight',
-            'position', 'animation', 'background'}
+            'position', 'animation', 'background', 'table_phone'}
     for device, entry in raw.items():
         if not isinstance(entry, dict) or set(entry) - keys:
             raise ValueError('Некорректный параметр адаптивности.')
@@ -123,6 +123,11 @@ def clean_layout(raw):
             if value:
                 settings[key] = value
         settings.update(clean_colors(entry, COLORS))
+        table_phone = entry.get('table_phone', '')
+        if table_phone not in ('', 'fit', 'scroll'):
+            raise ValueError('Выберите режим мобильной таблицы.')
+        if table_phone:
+            settings['table_phone'] = table_phone
         for key, choices in (('font', FONTS), ('shadow', SHADOWS), ('weight', ('400', '500', '600', '700')),
                              ('position', ('relative', 'sticky'))):
             value = entry.get(key, '')
@@ -341,6 +346,17 @@ def styles(blocks):
             if 'columns' in settings:
                 rules.append(f'{selector} .cards,{selector}.gallery:not(.carousel,.image_comparison) .image-strip'
                              f'{{grid-template-columns:repeat({settings["columns"]},minmax(0,1fr))}}')
+            if settings.get('nav_stack'):
+                rules.append(f'{selector} nav,{selector} nav :is(ul,ol)'
+                             '{display:flex;flex-direction:column;align-items:stretch;gap:4px}')
+                rules.append(f'{selector} nav a{{display:flex;align-items:center;min-height:44px;overflow-wrap:anywhere}}')
+            if settings.get('fit_media'):
+                rules.append(f'{selector} :is(img,video){{max-width:100%;height:auto;object-fit:contain}}')
+            if settings.get('table_phone') == 'fit':
+                rules.append(f'{selector} .table-scroll table{{width:100%;min-width:0;table-layout:fixed}}'
+                             f'{selector} :is(td,th){{min-width:0;overflow-wrap:anywhere}}')
+            elif settings.get('table_phone') == 'scroll':
+                rules.append(f'{selector} .table-scroll{{overflow-x:auto;overscroll-behavior-inline:contain}}')
             if 'video_width' in settings and block['kind'] != 'background_video':
                 rules.append(f'{selector} video{{width:{settings["video_width"]}%}}')
             if 'crop' in settings:

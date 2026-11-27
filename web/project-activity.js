@@ -4,6 +4,7 @@ const projectActionNames = {created: 'Создание проекта', saved: '
     page_changed: 'Изменение страниц', links_changed: 'Изменение ссылок', replaced: 'Поиск и замена',
     ai_applied: 'Применение черновика ИИ', mcp_applied: 'Применение предложения MCP',
     styles_changed: 'Массовое обновление оформления', components_changed: 'Замена компонентов',
+    mobile_layout_applied: 'Мобильная адаптация',
     technical_fixed: 'Технические исправления', organization_changed: 'Организация проекта'};
 
 function revisionNotes(project, revision) {

@@ -404,7 +404,8 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
                 header = f'<thead><tr>{cells}</tr></thead>'
             content = [''.join(f'<td>{escape(value)}</td>' for value in row) for row in rows]
             body_rows = ''.join(f'<tr>{row}</tr>' for row in content)
-            sections.append(f'{prefix}>{heading}<div class="table-scroll" tabindex="0">'
+            table_label = title or 'Table'
+            sections.append(f'{prefix}>{heading}<div class="table-scroll" tabindex="0" role="region" aria-label="{table_label}">'
                             f'<table>{header}<tbody>{body_rows}</tbody></table></div></section>')
         elif kind == 'date':
             stamp = b['body'].strip()

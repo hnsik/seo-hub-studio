@@ -54,6 +54,79 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_imported_page_shows_mobile_changes_before_selective_apply(self):
+        html = b"""<!doctype html><html lang="en"><head><title>Adaptive import test</title></head><body>
+        <h1>Adaptive import test</h1>
+        <nav><a href="#offers">Offers</a><a href="https://example.org/docs">Documentation</a></nav>
+        <h2 id="offers">Offers</h2>
+        <table><tr><th>Plan</th><th>Price</th></tr><tr><td>Standard</td><td>20</td></tr></table>
+        </body></html>"""
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_role('button', name='Импорт HTML', exact=True).click()
+            importer = page.get_by_role('dialog', name='Импорт HTML')
+            importer.get_by_label('Локальный HTML-файл').set_input_files(
+                {'name': 'adaptive.html', 'mimeType': 'text/html', 'buffer': html})
+            importer.get_by_role('button', name='Импортировать файл').click()
+            imported = page.get_by_role('dialog', name='Результат импорта')
+            imported.get_by_role('button', name='Предложения по мобильной адаптации').click()
+            lab = page.get_by_role('dialog', name='Мобильная адаптация страницы')
+            lab.get_by_label('Ширина мобильного сравнения', exact=True).select_option('320')
+            expect(lab.get_by_label('Вертикальное меню', exact=True)).to_be_checked()
+            expect(lab.get_by_label('Таблицы для узкого экрана', exact=True)).to_be_checked()
+            before = lab.frame_locator('iframe[title="До адаптации"]')
+            after = lab.frame_locator('iframe[title="С выбранной адаптацией"]')
+            expect(before.locator('.navigation ul')).to_have_css('flex-direction', 'row')
+            expect(after.locator('.navigation ul')).to_have_css('flex-direction', 'column')
+            expect(after.locator('.navigation a').first).to_have_css('min-height', '44px')
+            expect(after.locator('.table-scroll table')).to_have_css('table-layout', 'fixed')
+            width_delta = 'el => el.scrollWidth - el.clientWidth'
+            self.assertGreater(before.locator('.table-scroll').evaluate(width_delta), 0)
+            self.assertEqual(after.locator('.table-scroll').evaluate(width_delta), 0)
+            expect(lab.get_by_text('Горизонтальный выход 0 px · Перекрытия блоков 0', exact=True)).to_have_count(2)
+            current = next(row for row in server.store.list() if row['name'] == 'Adaptive import test')
+            self.assertEqual(current['revision'], 1)
+            lab.get_by_label('Вертикальное меню', exact=True).uncheck()
+            expect(after.locator('.navigation ul')).to_have_css('flex-direction', 'row')
+            lab.get_by_role('button', name='Применить выбранную адаптацию').click()
+            expect(lab).to_be_hidden()
+            with page.expect_download() as downloaded:
+                page.get_by_role('button', name='Экспорт ZIP', exact=True).click()
+            exported = open_exported_page(browser, downloaded.value.path(), 320)
+            expect(exported.locator('.table-scroll table')).to_have_css('table-layout', 'fixed')
+            expect(exported.locator('.navigation ul')).to_have_css('flex-direction', 'row')
+            page.reload()
+            page.get_by_role('button', name='Adaptive import test', exact=True).click()
+            page.get_by_role('button', name='Мобильная адаптация', exact=True).click()
+            expect(lab.get_by_label('Вертикальное меню', exact=True)).to_be_checked()
+            expect(lab.get_by_label('Таблицы для узкого экрана', exact=True)).to_have_count(0)
+            browser.close()
+
+    def test_mobile_comparison_measures_and_previews_an_overlapping_block_fix(self):
+        from presets import block, project
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            first = block('text', 'First section', 'A paragraph. ' * 40)
+            second = dict(block('text', 'Second section', 'Another paragraph. ' * 12),
+                          layout=dict(mobile=dict(position='relative', relative_offset=-120)))
+            site = project('Measured mobile', '', '#112233', '#654880', [first, second])
+            original = server.store.create(site)
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Measured mobile', exact=True).click()
+            expect(page.locator('#name')).to_have_text('Measured mobile')
+            page.get_by_role('button', name='Мобильная адаптация', exact=True).click()
+            lab = page.get_by_role('dialog', name='Мобильная адаптация страницы')
+            expect(lab.locator('.mobile-plan-screen').first).to_contain_text('Перекрытия блоков 1')
+            expect(lab.locator('.mobile-plan-screen').last).to_contain_text('Перекрытия блоков 0')
+            expect(lab.get_by_text('Second section · Снять вертикальное смещение блока')).to_be_visible()
+            self.assertEqual(server.store.get(original['id'])['revision'], original['revision'])
+            browser.close()
+
     def test_page_code_preview_source_export_and_undo(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
@@ -111,6 +184,7 @@ class BrowserTests(unittest.TestCase):
             expect(page.locator('#name')).to_have_text('Aviamasters')
             page.get_by_label('Тип блока').select_option('text')
             page.locator('#add').click()
+            expect(page.locator('#blocks button[aria-current="true"]')).to_contain_text('Текст')
             page.get_by_label('Заголовок блока', exact=True).fill('Constraint example')
             page.get_by_role('button', name='Адаптивность', exact=True).click()
             page.get_by_role('combobox', name='Устройство', exact=True).select_option('mobile')

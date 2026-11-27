@@ -57,6 +57,7 @@ import research
 import trends
 import finance
 import activity
+import auto_responsive
 import batch_publish
 import bulk_styles
 import bulk_updates
@@ -272,7 +273,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(research.list_datasets(db))
             if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
-            if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js'}:
+            if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js', '/auto-responsive.js'}:
                 return self.file(WEB / path[1:])
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -289,6 +290,13 @@ class Handler(BaseHTTPRequestHandler):
                 project = store.get(query.get('id', [''])[0])
                 html, _ = render(project, directory, slug=query.get('page', [''])[0])
                 return self.json({'html': html})
+            if path == '/api/auto-responsive/view':
+                requested = dict(id=query.get('id', [''])[0], page=query.get('page', [''])[0],
+                                 revision=preview_version(query.get('revision', [''])[0]),
+                                 groups=query.get('groups', [''])[0].split(',') if query.get('groups', [''])[0] else [])
+                project, slug, _ = auto_responsive.proposed_project(store, requested)
+                html, _ = render(clean(project), directory, preview=True, slug=slug)
+                return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)
             if path.startswith('/preview/'):
                 ident = path.removeprefix('/preview/')
                 version = preview_version(query['version'][0]) if 'version' in query else None
@@ -803,6 +811,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(mobile_performance(clean(data), directory, data.get('audit_page', '')))
         if path == '/api/audit-mobile':
             return self.json(mobile_audit(clean(data), directory, data.get('audit_page', '')))
+        if path == '/api/auto-responsive/plan':
+            return self.json(auto_responsive.plan(store, data))
+        if path == '/api/auto-responsive/apply':
+            return self.json(auto_responsive.apply(store, data))
         if path == '/api/audit':
             return self.json(audit(clean(data), directory, data.get('audit_page', '')))
         if path == '/api/export':
