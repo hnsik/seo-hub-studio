@@ -1,7 +1,6 @@
 """Cloudflare Pages Direct Upload previews for existing projects."""
 from base64 import b64encode
 from datetime import UTC, datetime
-from http.client import HTTPSConnection, HTTPException
 import json
 import mimetypes
 from pathlib import Path
@@ -9,6 +8,7 @@ import re
 from uuid import uuid4
 
 import deployment_manifest
+from cloudflare_api import request as api, token_from as api_token
 from render import asset_path, project_assets, site_files
 
 MAX_TOTAL = 32 * 1024 * 1024
@@ -52,43 +52,7 @@ def update(db, old, result):
     return get(db, old['studio_id'], old['id'])
 
 def token_from(raw):
-    value = raw.get('token', '')
-    if not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_.-]{8,2048}', value):
-        raise ValueError('Введите API Token Cloudflare с правом Pages Write.')
-    return value
-
-def api(method, path, token, body=None, content_type='application/json'):
-    connector = HTTPSConnection('api.cloudflare.com', timeout=25)
-    if body is not None and not isinstance(body, bytes):
-        body = json.dumps(body).encode()
-    try:
-        connector.request(method, '/client/v4' + path, body, {
-            'Authorization': 'Bearer ' + token, 'Content-Type': content_type,
-            'Accept': 'application/json', 'User-Agent': 'SEOHubStudio',
-        })
-        response = connector.getresponse()
-        if response.status in {401, 403}:
-            raise ValueError('Cloudflare отклонил токен или права на проект.')
-        if response.status == 404:
-            raise ValueError('Проект или деплой Cloudflare не найден.')
-        if response.status == 429:
-            raise ValueError('Cloudflare ограничил частоту запросов.')
-        if not 200 <= response.status < 300:
-            raise ValueError(f'Cloudflare вернул HTTP {response.status}.')
-        data = response.read(1_048_577)
-        if len(data) > 1_048_576:
-            raise ValueError('Слишком большой ответ Cloudflare.')
-        try:
-            decoded = json.loads(data)
-        except (ValueError, UnicodeError) as exc:
-            raise ValueError('Cloudflare вернул ответ неожиданного формата.') from exc
-        if not isinstance(decoded, dict) or decoded.get('success') is not True:
-            raise ValueError('Cloudflare отклонил операцию. Проверьте проект, права и лимиты.')
-        return decoded.get('result')
-    except (OSError, HTTPException) as exc:
-        raise ValueError('Соединение прервано. Проверьте историю деплоев Cloudflare перед повтором.') from exc
-    finally:
-        connector.close()
+    return api_token(raw, 'Pages Write')
 
 def files_for(project, directory):
     if any(not asset_path(name, directory) for name in project_assets(project)):

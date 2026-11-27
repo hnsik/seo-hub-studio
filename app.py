@@ -44,6 +44,8 @@ import duplicate_content
 import content_refresh
 import deployment_checks
 import domain_expiration
+import dns_diagnostics
+import dns_manager
 import internal_links
 import link_checks
 import games
@@ -243,6 +245,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/domain-registration/reminders':
                 with store.connect() as db:
                     return self.json(domain_expiration.reminders(db))
+            if path.startswith('/api/dns/history/'):
+                ident = path.removeprefix('/api/dns/history/')
+                store.get(ident)
+                with store.connect() as db:
+                    return self.json(dns_manager.history(db, ident))
             if path.startswith('/api/domain-registration/'):
                 ident = path.removeprefix('/api/domain-registration/')
                 store.get(ident)
@@ -299,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/domain-registration.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/domain-registration.js', '/dns.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
@@ -691,6 +698,16 @@ class Handler(BaseHTTPRequestHandler):
             project = store.get(data.get('id'))
             with store.connect() as db:
                 return self.json(domain_expiration.configure(db, project['id'], data.get('domain'), data.get('days')))
+        if path == '/api/dns/inspect':
+            store.get(data.get('id'))
+            return self.json(dns_diagnostics.inspect(data))
+        if path == '/api/dns/cloudflare':
+            store.get(data.get('id'))
+            return self.json(dns_manager.read(data))
+        if path == '/api/dns/prepare':
+            return self.json(dns_manager.prepare(store, store.get(data.get('id')), data))
+        if path == '/api/dns/apply':
+            return self.json(dns_manager.commit(store, store.get(data.get('id')), data))
         if path == '/api/indexing/inspect':
             project = store.get(data.get('id'))
             report = indexing.inspect(data)
@@ -1000,6 +1017,7 @@ def make_server(root, port=0):
         competitors.create_tables(db)
         site_health.create_tables(db)
         domain_expiration.create_tables(db)
+        dns_manager.create_tables(db)
         health_scheduler.create_tables(db)
         link_checks.create_tables(db)
         indexing.create_tables(db)

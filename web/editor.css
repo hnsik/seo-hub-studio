@@ -109,6 +109,8 @@ dialog::backdrop{background:#05070bbb}
 .mobile-audit-width ul{margin-block:4px 8px;padding-inline-start:22px}
 .geo-fields{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
 .geo-fields label{min-width:110px;flex:1}
+.geo-fields label[hidden]{display:none}
+.dns-proposal{white-space:pre-wrap;overflow-wrap:anywhere}
 .geo-fields button{margin-bottom:9px}
 .geo-table{max-height:42vh;overflow:auto}
 .geo-table table{border-collapse:collapse;width:100%;font-size:12px}

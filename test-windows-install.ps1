@@ -59,6 +59,11 @@ function Test-InstalledEditor {
     $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
     $headers = @{ Origin = $origin; 'X-Studio' = '1' }
     $page = $library.projects[0]
+    $dns = Invoke-WebRequest -Uri "$origin/dns.js" -TimeoutSec 10
+    $dnsHistory = Invoke-WebRequest -Uri "$origin/api/dns/history/$($page.id)" -TimeoutSec 10
+    if ($dns.Content -notmatch 'dnsPlanActions' -or $dnsHistory.Content -ne '[]') {
+        throw 'The installed DNS manager or its local history is unavailable.'
+    }
     $code = @{
         id = $page.id; revision = $page.revision; page = ''; html = '<p>A local code check</p>';
         css = '@media (max-width: 599px) { p { color: #334455 } }'; js = ''; preview = $false

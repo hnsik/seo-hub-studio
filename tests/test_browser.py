@@ -2792,6 +2792,65 @@ class BrowserTests(unittest.TestCase):
             expect(modal.get_by_label('Vercel Access Token')).to_have_value('')
             browser.close()
 
+    def test_dns_checks_public_alias_and_confirms_cloudflare_change_with_downloadable_history(self):
+        import json
+        from test_dns import Cloudflare, INITIAL, OWNER, TOKEN, ZONE, ZONE_ID
+
+        provider = Cloudflare()
+
+        def public_dns(name, kind):
+            self.assertEqual(name, OWNER)
+            rows = [dict(name=name, type='CNAME', content='target.example.net', ttl=120)] if kind == 'CNAME' else []
+            return dict(type=kind, state='ok', authenticated=False, records=rows)
+
+        with (TemporaryDirectory() as directory, patch('dns_manager.api', side_effect=provider),
+              patch('dns_diagnostics.public_query', side_effect=public_dns),
+              browser_server(directory) as server, sync_playwright() as tools):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(accept_downloads=True, viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            control = page.get_by_role('button', name='DNS домена', exact=True)
+            control.click()
+            modal = page.get_by_role('dialog', name='DNS домена')
+            modal.get_by_label('Имя для проверки').fill(OWNER)
+            modal.get_by_label('Тип ожидаемой записи').select_option('CNAME')
+            modal.get_by_label('Ожидаемый IP или CNAME').fill('target.example.net.')
+            modal.get_by_role('button', name='Проверить публичный DNS').click()
+            expect(modal.get_by_text('Ожидаемая запись найдена.', exact=False)).to_be_visible()
+            expect(modal.get_by_role('table', name='Ответ для CNAME')).to_contain_text('target.example.net')
+
+            modal.locator('summary').filter(has_text='Зона Cloudflare').click()
+            modal.get_by_label('Имя зоны Cloudflare').fill(ZONE)
+            modal.get_by_label('Zone ID Cloudflare').fill(ZONE_ID)
+            modal.get_by_label('Имя записи в зоне').fill(OWNER)
+            modal.get_by_label('API Token для DNS').fill(TOKEN)
+            modal.get_by_role('button', name='Загрузить записи Cloudflare').click()
+            expect(modal.get_by_role('table', name='Записи в зоне Cloudflare')).to_contain_text(INITIAL['content'])
+            modal.get_by_label('Действие DNS').select_option('edit')
+            modal.get_by_label('Значение записи').fill('192.0.2.42')
+            modal.get_by_role('button', name='Подготовить изменение DNS').click()
+            submit = modal.get_by_role('button', name='Применить изменение DNS')
+            expect(submit).to_be_disabled()
+            self.assertTrue(all(call[0] == 'GET' for call in provider.calls))
+            expect(modal.get_by_role('table', name='Предыдущая запись')).to_contain_text(INITIAL['content'])
+            modal.get_by_label('Подтверждаю изменение DNS для ' + OWNER).check()
+            submit.click()
+            expect(modal.get_by_text('Cloudflare подтвердил изменение DNS.', exact=True)).to_be_visible()
+            self.assertEqual(provider.records[0]['content'], '192.0.2.42')
+
+            page.reload()
+            control.click()
+            modal.locator('summary').filter(has_text='История изменений DNS').click()
+            modal.locator('summary').filter(has_text='Применено').click()
+            with page.expect_download() as saved:
+                modal.get_by_role('button', name='Скачать снимок DNS').click()
+            snapshot = json.loads(Path(saved.value.path()).read_bytes())
+            self.assertEqual(snapshot['records'], [INITIAL])
+            self.assertNotIn(TOKEN, json.dumps(snapshot))
+            modal.locator('summary').filter(has_text='Зона Cloudflare').click()
+            expect(modal.get_by_label('API Token для DNS')).to_have_value('')
+            browser.close()
+
     def test_domain_registration_saves_rdap_date_and_configurable_reminders(self):
         from datetime import UTC, datetime, timedelta
 
