@@ -1,5 +1,60 @@
 'use strict';
 
+const certificateStatuses = {
+  valid: 'Сертификат соответствует домену',
+  http: 'Итоговый адрес использует HTTP',
+  hostname_mismatch: 'Сертификат не соответствует домену',
+  invalid: 'Не удалось подтвердить подлинность сертификата',
+  expired: 'Сертификат просрочен',
+  not_yet_valid: 'Сертификат ещё не вступил в силу',
+  elapsed: 'Истёк срок ранее проверенного сертификата',
+  expiring: 'Сертификат истекает в ближайшие 30 дней'
+};
+const certificateDate = (value) => new Date(value).toLocaleString('ru');
+
+function certificateText(check) {
+  return [check.host, certificateStatuses[check.state],
+    ...(check.expires ? ['Действует до ' + certificateDate(check.expires)] : [])].join(' · ');
+}
+
+const certificateBell = $('certificate-notices');
+const certificateCount = $('certificate-notice-count');
+let certificateRefresh = 0;
+async function updateCertificateNotices() {
+  const generation = ++certificateRefresh;
+  const notices = await api('site-health/notifications');
+  if (generation === certificateRefresh) {
+    certificateBell.hidden = notices.length === 0;
+    const message = notices.length ? 'Уведомлений SSL: ' + notices.length : '';
+    if (certificateCount.textContent !== message) {
+      certificateBell.textContent = message;
+      certificateCount.textContent = message;
+    }
+  }
+  return notices;
+}
+
+certificateBell.onclick = action(async () => {
+  const results = element('div', undefined, 'deployments');
+  const refresh = element('button', 'Обновить уведомления');
+  async function render() {
+    const notices = await updateCertificateNotices();
+    const entries = element('ul');
+    for (const notice of notices) {
+      entries.append(element('li', [notice.project, certificateText(notice),
+        'Последняя проверка ' + certificateDate(notice.created)].join(' · ')));
+    }
+    results.replaceChildren(notices.length ? entries : element('p', 'Активных уведомлений SSL нет.'));
+  }
+  refresh.onclick = action(render);
+  dialog('Уведомления SSL', [refresh, results]);
+  await render();
+});
+function pollCertificateNotices() {
+  updateCertificateNotices().catch(() => {}).finally(() => setTimeout(pollCertificateNotices, 15000));
+}
+pollCertificateNotices();
+
 $('site-health').onclick = action(async () => {
   const project = state.project;
   if (!project) return;
@@ -75,8 +130,14 @@ $('site-health').onclick = action(async () => {
         ...(report.source === 'scheduled' ? ['По расписанию'] : []),
         report.http ? 'HTTP ' + report.http : 'HTTP неизвестен', report.url].join(' · ')));
       if (report.headers_ms !== null) card.append(element('p', 'До заголовков ответа: ' + report.headers_ms + ' мс'));
-      if (report.tls_failed) card.append(element('p', 'Не удалось проверить HTTPS-сертификат.', 'warn'));
-      if (report.tls_expires) card.append(element('p', 'Сертификат действителен до ' + new Date(report.tls_expires).toLocaleString()));
+      if (report.tls?.length) {
+        for (const check of report.tls) {
+          card.append(element('p', certificateText(check), check.state === 'valid' ? undefined : 'warn'));
+        }
+      } else {
+        if (report.tls_failed) card.append(element('p', 'Не удалось проверить HTTPS-сертификат.', 'warn'));
+        if (report.tls_expires) card.append(element('p', 'Сертификат действителен до ' + certificateDate(report.tls_expires)));
+      }
       if (report.robots) card.append(element('p', 'robots.txt — ' + robots[report.robots]));
       if (report.sitemap) card.append(element('p', 'Sitemap — ' + sitemap[report.sitemap]));
       if (report.error) card.append(element('p', report.error, 'warn'));
@@ -100,6 +161,7 @@ $('site-health').onclick = action(async () => {
     reload.disabled = true;
     try {
       await refresh();
+      await updateCertificateNotices();
       statusLine.textContent = 'История обновлена.';
     } catch (error) { statusLine.textContent = error.message; }
     finally { reload.disabled = false; }
@@ -110,6 +172,7 @@ $('site-health').onclick = action(async () => {
     try {
       await api('site-health/check', { id: project.id, url: url.value });
       await refresh();
+      await updateCertificateNotices();
       statusLine.textContent = 'Результат сохранён.';
     } catch (error) { statusLine.textContent = error.message; }
     finally { scan.disabled = false; }

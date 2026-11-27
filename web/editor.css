@@ -21,6 +21,7 @@ h1{font-size:clamp(20px,2vw,27px);letter-spacing:-.02em;overflow-wrap:anywhere}
 h2{font-size:15px}
 .library h2,.library nav{margin-bottom:18px}
 .library button,.library label{width:100%}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .library nav{display:grid;gap:5px;max-height:40vh;overflow:auto}
 .library nav button{background:none;text-align:left;overflow-wrap:anywhere}
 .library nav button[aria-current=true],#blocks button[aria-current=true]{border-color:#9b72fe;background:#30234c}

@@ -80,13 +80,25 @@ def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None, *
             connection._create_connection = lambda _address, wait, source=None: socket.create_connection(
                 (endpoint, port), wait, source)
             try:
+                track_certificates = observation is not None and 'certificates' in observation
+                certificate = {}
+                if track_certificates and parts.scheme == 'https':
+                    certificates = observation['certificates']
+                    try:
+                        connection.connect()
+                    except ssl.SSLCertVerificationError as exc:
+                        certificates[host] = {'verify_code': getattr(exc, 'verify_code', 0)}
+                        observation.update(url=url, status=None, headers_ms=None, expires=None)
+                        raise
+                    certificate = connection.sock.getpeercert()
+                    certificates[host] = {'expires': certificate.get('notAfter')}
                 path = quote(parts.path or '/', safe="/:@%+;,=-._~!()*'")
                 if parts.query:
                     path += '?' + quote(parts.query, safe="/?:@%+;,=&-._~!()*'")
                 connection.request('GET', path, headers={'Accept': accept,
                                                          'User-Agent': 'SEOHubStudio/1'})
-                certificate = (connection.sock.getpeercert()
-                               if observation is not None and isinstance(connection.sock, ssl.SSLSocket) else {})
+                if not track_certificates and observation is not None and isinstance(connection.sock, ssl.SSLSocket):
+                    certificate = connection.sock.getpeercert()
                 response = connection.getresponse()
                 if status_chain is not None:
                     status_chain.append(response.status)

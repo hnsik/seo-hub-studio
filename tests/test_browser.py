@@ -2792,6 +2792,46 @@ class BrowserTests(unittest.TestCase):
             expect(modal.get_by_label('Vercel Access Token')).to_have_value('')
             browser.close()
 
+    def test_ssl_notification_survives_reload_and_clears_after_verification(self):
+        from datetime import UTC, datetime, timedelta
+
+        address = 'https://example.org/'
+        failed = dict(host='example.org', state='hostname_mismatch', matches_host=False, expires=None)
+        renewed = dict(host='example.org', state='valid', matches_host=True,
+                       expires=(datetime.now(UTC) + timedelta(days=90)).isoformat())
+        report = dict(requested=address, url=address, http=None, headers_ms=None, findings=[])
+        observations = [dict(report, tls=[failed]), dict(report, http=200, tls=[renewed])]
+        with (TemporaryDirectory() as directory, patch('site_health.capture', side_effect=observations),
+              browser_server(directory) as server, sync_playwright() as tools):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            health = page.get_by_role('button', name='Проверить опубликованный URL')
+            modal = page.get_by_role('dialog', name='Проверка опубликованного URL')
+            notice = page.get_by_role('button', name='Уведомлений SSL: 1')
+
+            health.click()
+            modal.get_by_label('Публичный URL').fill(address)
+            modal.get_by_role('button', name='Запустить проверку').click()
+            expect(modal.get_by_text('example.org · Сертификат не соответствует домену', exact=True)).to_be_visible()
+            modal.get_by_role('button', name='Закрыть').click()
+            expect(notice).to_be_visible()
+
+            page.reload()
+            notice.click()
+            notices = page.get_by_role('dialog', name='Уведомления SSL')
+            expect(notices.get_by_role('listitem')).to_contain_text(
+                'Aviamasters · example.org · Сертификат не соответствует домену · Последняя проверка')
+            notices.get_by_role('button', name='Закрыть').click()
+            health.click()
+            modal.get_by_label('Публичный URL').fill(address)
+            modal.get_by_role('button', name='Запустить проверку').click()
+            expect(modal.get_by_text('example.org · Сертификат соответствует домену', exact=False)).to_be_visible()
+            modal.get_by_role('button', name='Закрыть').click()
+            expect(notice).to_have_count(0)
+            browser.close()
+
     def test_automatic_site_check_reaches_shared_history_and_can_be_paused(self):
         from test_health_scheduler import REPORT, URL
 

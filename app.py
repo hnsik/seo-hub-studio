@@ -236,6 +236,9 @@ class Handler(BaseHTTPRequestHandler):
                 store.get(ident)
                 with store.connect() as db:
                     return self.json(health_scheduler.get(db, ident))
+            if path == '/api/site-health/notifications':
+                with store.connect() as db:
+                    return self.json(site_health.certificate_notifications(db))
             if path.startswith('/api/site-health/'):
                 ident = path.removeprefix('/api/site-health/')
                 store.get(ident)

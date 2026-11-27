@@ -52,6 +52,8 @@ function Test-InstalledEditor {
     if ($catalog.Content -notmatch 'const hostingComparisonDate' -or $catalog.Content -notmatch 'Cloudflare Pages Free') {
         throw 'The installed hosting comparison catalog is missing.'
     }
+    $notices = Invoke-WebRequest -Uri "$origin/api/site-health/notifications" -TimeoutSec 10
+    if ($notices.Content -ne '[]') { throw 'An empty installation reported certificate notifications.' }
     $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
     $headers = @{ Origin = $origin; 'X-Studio' = '1' }
     $page = $library.projects[0]
