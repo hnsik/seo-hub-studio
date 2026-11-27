@@ -214,7 +214,13 @@ $('media-library').onclick = action(async () => {
     labelled('Фокус обрезки', anchor), labelled('Длинная сторона, px', longEdge), labelled('Качество', quality), transform, clear);
   batch.append(batchTitle, controls, batchStatus);
   updateBatch();
-  dialog('Медиатека', [filters, uploader, batch, info, results, navigation]);
+  const composition = aiImageComposer(project, {useImage: async (filename) => {
+    scope.value = 'all';
+    query.value = filename;
+    offset = 0;
+    await refresh();
+  }});
+  dialog('Медиатека', [filters, uploader, composition, batch, info, results, navigation]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => $('dialog').classList.remove('geo-dialog'), { once: true });
   await refresh();

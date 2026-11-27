@@ -29,6 +29,7 @@ from render import WEB, asset_path, audit, export, mobile_audit, mobile_performa
 from site_audit import check_site
 from storage import Conflict, Store, clean
 import ai_content
+import ai_images
 import analytics
 import traffic_analytics
 import cloudflare_pages
@@ -251,6 +252,10 @@ class Handler(BaseHTTPRequestHandler):
                 store.get(ident)
                 with store.connect() as db:
                     return self.json(ai_content.drafts(db, ident))
+            if path == '/api/ai/images/preview':
+                project = store.get(query.get('project', [''])[0])
+                _, raw, content_type = self.server.ai_image_drafts.get(project['id'], query.get('draft', [''])[0])
+                return self.reply(raw, content_type)
             if path.startswith('/api/analytics/'):
                 ident = path.removeprefix('/api/analytics/')
                 store.get(ident)
@@ -265,7 +270,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(research.list_datasets(db))
             if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
-            if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js'}:
+            if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js'}:
                 return self.file(WEB / path[1:])
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -274,7 +279,8 @@ class Handler(BaseHTTPRequestHandler):
                                       types=TYPES, variants=editor_catalog(), fixedOrderTypes=sorted(FIXED_ORDER_TYPES),
                                       maxContainerDepth=MAX_CONTAINER_DEPTH, icons=icon_catalog(),
                                       animations=animations.catalog(), backgrounds=backgrounds.catalog(),
-                                      googleFonts=google_fonts.catalog(), imageProcessing=image_processing.catalog()))
+                                      googleFonts=google_fonts.catalog(), imageProcessing=image_processing.catalog(),
+                                      aiImages=ai_images.catalog()))
             if path == '/code-lab':
                 return self.reply((WEB / 'code-lab.html').read_bytes(), 'text/html; charset=utf-8', code_lab=True)
             if path.startswith('/preview/'):
@@ -480,6 +486,14 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 draft = ai_content.get_draft(db, project['id'], data.get('draft'))
             return self.json(ai_content.apply_draft(store, project, draft, data.get('revision')))
+        if path == '/api/ai/images/generate':
+            project = store.get(data.get('id'))
+            return self.json(self.server.ai_image_drafts.create(project['id'], data))
+        if path == '/api/ai/images/keep':
+            project = store.get(data.get('id'))
+            draft = self.server.ai_image_drafts.get(project['id'], data.get('draft'))
+            with store.connect() as db:
+                return self.json(ai_images.keep(db, directory, draft, data))
         if path == '/api/mcp/review':
             return self.json(mcp_proposals.review(store, data.get('id'), data.get('proposal'),
                                                   data.get('decision'), data.get('revision')))
@@ -788,6 +802,7 @@ class StudioServer(ThreadingHTTPServer):
 def make_server(root, port=0):
     server = StudioServer(('127.0.0.1', port), Handler)
     server.store = Store(root)
+    server.ai_image_drafts = ai_images.Drafts()
     with server.store.connect() as db:
         research.create_tables(db)
         cluster_plans.create_tables(db)

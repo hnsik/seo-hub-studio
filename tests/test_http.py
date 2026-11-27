@@ -297,6 +297,37 @@ class HttpTests(unittest.TestCase):
         status, reused = self.request('/api/media', asset.read_bytes())
         self.assertEqual((status, reused), (200, {'name': name, 'existed': True}))
 
+    def test_ai_image_preview_is_separate_from_commit_and_keeps_provenance(self):
+        from test_ai_images import provider_response
+        from test_image_processing import raster_fixture
+
+        _, library = self.request('/api/library')
+        first, second, *_ = library['projects']
+        raw = raster_fixture()
+        data = dict(id=first['id'], provider='gemini', model='test-image', key='sample-test-key',
+                    purpose='banner', ratio='3:2', prompt='A studio test banner', confirmed=True)
+        before = set(self.server.store.assets.iterdir())
+        with patch('ai_content.request', return_value=provider_response('gemini', raw)) as requests:
+            status, draft = self.request('/api/ai/images/generate', data)
+            self.assertEqual(status, 200)
+            self.assertEqual(set(self.server.store.assets.iterdir()), before)
+            preview = '/api/ai/images/preview?draft=' + draft['draft'] + '&project='
+            self.assertEqual(self.request(preview + first['id']), (200, raw))
+            self.assertEqual(self.request(preview + second['id'])[0], 404)
+            keep = dict(id=first['id'], draft=draft['draft'], title='Cover', rights='Permission to publish')
+            self.assertEqual(self.request('/api/ai/images/keep', dict(keep, id=second['id']))[0], 404)
+            status, item = self.request('/api/ai/images/keep', keep)
+            self.assertEqual(status, 200)
+            self.assertEqual(self.request('/api/ai/images/keep', dict(keep, rights='Repeated'))[0], 200)
+            requests.assert_called_once()
+        name = item['filename']
+        self.assertEqual((self.server.store.assets / name).read_bytes(), raw)
+        status, found = self.request('/api/media-library/' + first['id'] + '?query=' + name)
+        self.assertEqual(status, 200)
+        item, = found['items']
+        self.assertEqual((item['title'], item['source'], item['rights']),
+                         ('Cover', 'Google Gemini · test-image · Баннер', 'Permission to publish'))
+
     def test_media_thumbnail_cache_and_missing_project_filter(self):
         from PIL import Image
         from image_processing import convert

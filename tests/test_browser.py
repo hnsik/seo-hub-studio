@@ -53,6 +53,91 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_generated_banner_background_and_logo_are_reviewed_and_exported(self):
+        from test_ai_images import provider_response
+        from test_image_processing import raster_fixture
+
+        images = [raster_fixture((0, 72, 250, 160)), raster_fixture((20, 130, 30, 250)),
+                  raster_fixture((220, 30, 170, 125))]
+        names = [sha256(image).hexdigest() + '.png' for image in images]
+        answers = [provider_response('gemini', images[0]), provider_response('openai', images[1]),
+                   provider_response('openai', images[2])]
+        with (TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools,
+              patch('ai_content.request', side_effect=answers) as provider):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.locator('#blocks button').nth(1).click()
+            hero = page.frame_locator('#preview').locator('.hero')
+
+            def create_draft(modal, index, provider_id, purpose, title):
+                modal.get_by_label('Провайдер изображений', exact=True).select_option(provider_id)
+                expect(modal.get_by_label('Назначение изображения', exact=True)).to_have_value(purpose)
+                modal.get_by_label('Модель изображения').fill('test-model')
+                modal.get_by_label('Ключ API изображений').fill('sample-test-key')
+                modal.get_by_label('Описание для генерации').fill('Geometric editorial graphic')
+                trigger = modal.get_by_role('button', name='Сгенерировать', exact=True)
+                if index == 0:
+                    trigger.click()
+                    expect(modal.get_by_text('Подтвердите отправку описания и возможную оплату запроса.')).to_be_visible()
+                    provider.assert_not_called()
+                modal.get_by_label('Разрешаю отправку описания', exact=False).check()
+                trigger.click()
+                preview = modal.get_by_role('img', name='Предпросмотр сгенерированного изображения')
+                self.assertEqual(preview.evaluate('async el => { await el.decode(); return el.naturalWidth; }'), 96)
+                self.assertFalse((server.store.assets / names[index]).exists())
+                modal.get_by_label('Название копии').fill(title)
+                modal.get_by_label('Права на использование копии').fill('Author approval')
+
+            page.get_by_role('button', name='Медиатека', exact=True).click()
+            media = page.get_by_role('dialog', name='Медиатека')
+            media.get_by_text('Сгенерировать изображение с ИИ', exact=True).click()
+            media.get_by_label('Назначение изображения', exact=True).select_option('banner')
+            create_draft(media, 0, 'gemini', 'banner', 'Generated Banner')
+            media.get_by_role('button', name='Сохранить в медиатеку').click()
+            card = media.locator('.media-card').filter(has_text='Generated Banner')
+            card.get_by_text('Источник и данные о правах').click()
+            expect(card.get_by_label('Источник')).to_have_value('Google Gemini · test-model · Баннер')
+            expect(card.get_by_label('Права использования')).to_have_value('Author approval')
+            card.get_by_role('button', name='В выбранный блок').click()
+            expect(hero.locator('img')).to_have_attribute('src', '/assets/' + names[0])
+
+            page.get_by_role('button', name='Фон', exact=True).click()
+            page.get_by_label('Устройство фона').select_option('desktop')
+            page.get_by_role('button', name='Добавить слой').click()
+            layer = page.locator('.background-stack > details').last
+            layer.get_by_label('Тип слоя').select_option('image')
+            layer.get_by_role('button', name='Сгенерировать фоновое изображение').click()
+            background = page.get_by_role('dialog', name='Фоновое изображение')
+            create_draft(background, 1, 'openai', 'background', 'Generated Background')
+            background.get_by_role('button', name='Сохранить в медиатеку').click()
+            expect(background).to_be_hidden()
+            expect(hero.locator('[data-bg-device="desktop"]').last).to_have_css(
+                'background-image', f'url("http://127.0.0.1:{server.server_port}/assets/{names[1]}")')
+
+            page.get_by_role('button', name='Дизайн', exact=True).click()
+            page.get_by_role('button', name='Логотип сайта').click()
+            logo = page.get_by_role('dialog', name='Логотип сайта')
+            logo.get_by_text('Сгенерировать логотип с ИИ', exact=True).click()
+            create_draft(logo, 2, 'openai', 'logo', 'Generated Mark')
+            logo.get_by_role('button', name='Сохранить и выбрать для логотипа').click()
+            expect(logo.locator('.logo-image-preview')).to_have_attribute('src', '/assets/' + names[2])
+            logo.get_by_role('button', name='Применить логотип').click()
+            header = page.frame_locator('#preview').locator('header .site-logo img')
+            expect(header).to_have_attribute('src', '/assets/' + names[2])
+            self.assertEqual(provider.call_count, 3)
+            self.assertEqual(provider.call_args.args[-1]['background'], 'transparent')
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(download.value.path()) as website:
+                for name, raw in zip(names, images):
+                    self.assertEqual(website.read('assets/' + name), raw)
+            page.reload()
+            expect(header).to_have_attribute('src', '/assets/' + names[2])
+            expect(hero.locator('img')).to_have_attribute('src', '/assets/' + names[0])
+            browser.close()
+
     def test_visual_alt_draft_is_reviewed_and_exported(self):
         from io import BytesIO
 

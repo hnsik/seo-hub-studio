@@ -79,8 +79,8 @@ def configuration(raw):
         raise ValueError('Подтвердите отправку данных и возможную оплату запроса.')
     return provider, model, key, cap
 
-def request(provider, path, headers, body):
-    connection = HTTPSConnection(PROVIDERS[provider], timeout=35)
+def request(provider, path, headers, body, *, response_limit=512_000, timeout=35):
+    connection = HTTPSConnection(PROVIDERS[provider], timeout=timeout)
     try:
         connection.request('POST', path, json.dumps(body, ensure_ascii=False).encode(), {
             'Content-Type': 'application/json', 'Accept': 'application/json',
@@ -97,8 +97,8 @@ def request(provider, path, headers, body):
                 429: 'Исчерпан лимит или квота провайдера.',
             }
             raise ValueError(explanation.get(response.status, f'Провайдер вернул HTTP {response.status}.'))
-        result = response.read(512_001)
-        if len(result) > 512_000:
+        result = response.read(response_limit + 1)
+        if len(result) > response_limit:
             raise ValueError('Ответ слишком большой.')
         try:
             value = json.loads(result)

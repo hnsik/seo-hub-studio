@@ -887,6 +887,10 @@ function editLogo(project) {
   });
   addField('Изображение логотипа', upload);
   form.append(image, clearImage);
+  const composition = aiImageComposer(project, {logo: true, useImage: (filename) => {
+    settings.asset = filename;
+    redrawImage();
+  }});
   redrawImage();
   const text = element('input');
   Object.assign(text, {maxLength: 100, value: settings.text ?? ''});
@@ -926,7 +930,7 @@ function editLogo(project) {
     $('dialog').close();
     changed();
   };
-  dialog('Логотип сайта', [form]);
+  dialog('Логотип сайта', [composition, form]);
 }
 
 function responsiveFields(box, page) {
@@ -1688,6 +1692,19 @@ function backgroundFields(box, project, page) {
         repeat.checked = layer.repeat ?? false;
         repeat.onchange = () => update('repeat', repeat.checked);
         row.append(wrap(video ? 'Видео слоя' : 'Изображение слоя', input));
+        if (!video) {
+          const generate = element('button', 'Сгенерировать фоновое изображение');
+          generate.onclick = () => {
+            const composition = aiImageComposer(project, {initialPurpose: 'background', useImage: (filename) => {
+              if (!stack.isConnected || !layers.includes(layer) || layer.kind !== 'image') return;
+              update('asset', filename, true);
+              $('dialog').close();
+            }});
+            composition.open = true;
+            dialog('Фоновое изображение', [composition]);
+          };
+          row.append(generate);
+        }
         if (layer.asset) {
           const remove = element('button', video ? 'Убрать видео слоя' : 'Убрать изображение слоя');
           remove.onclick = () => update('asset', '', true);

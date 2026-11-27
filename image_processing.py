@@ -69,6 +69,27 @@ def crop_box(size, ratio, anchor):
     return left, top, left + crop_width, top + crop_height
 
 
+def check_still(source):
+    if source.width * source.height > MAX_SOURCE_PIXELS:
+        raise ValueError('Изображение превышает 24 мегапикселя.')
+    if getattr(source, 'is_animated', False):
+        raise ValueError('Выберите статическое изображение.')
+
+
+def inspect_still(raw, extension):
+    try:
+        from PIL import Image
+    except ImportError as exc:
+        raise ValueError('Для обработки изображений установите зависимости из requirements-media.txt.') from exc
+    try:
+        with Image.open(BytesIO(raw), formats=[FORMATS[extension]]) as source:
+            check_still(source)
+            source.load()
+            return source.size
+    except (Image.DecompressionBombError, OSError, SyntaxError) as exc:
+        raise ValueError('Провайдер вернул повреждённое изображение.') from exc
+
+
 def convert(raw, extension, ratio, anchor, long_edge, quality):
     try:
         from PIL import Image, ImageOps
@@ -76,10 +97,7 @@ def convert(raw, extension, ratio, anchor, long_edge, quality):
         raise ValueError('Для обработки изображений установите зависимости из requirements-media.txt.') from exc
     try:
         with Image.open(BytesIO(raw), formats=list(FORMATS.values())) as source:
-            if source.width * source.height > MAX_SOURCE_PIXELS:
-                raise ValueError('Изображение превышает 24 мегапикселя.')
-            if getattr(source, 'is_animated', False):
-                raise ValueError('Выберите статическое изображение.')
+            check_still(source)
             ImageOps.exif_transpose(source, in_place=True)
             with source.crop(crop_box(source.size, ratio, anchor)) as cropped, cropped.convert('RGBA') as picture:
                 picture.info.clear()
