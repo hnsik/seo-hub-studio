@@ -12,6 +12,7 @@ function openBatchPublish(projects) {
   mode.add(new Option('Production', 'production'));
   const team = element('input');
   team.placeholder = 'team_…';
+  const automatic = automaticDeploymentCheckOption();
   const options = element('div', undefined, 'geo-fields');
   options.append(field('Среда пакетной публикации', mode), field('Team ID пакета (необязательно)', team));
   const rows = projects.map((project) => {
@@ -58,6 +59,7 @@ function openBatchPublish(projects) {
     const environment = entry.mode === 'production' ? 'Production' : 'Preview';
     panel.append(element('summary', `${environment} · ${time} · ${statusNames[entry.stage]}`));
     if (entry.team) panel.append(element('p', `Команда ${entry.team}`));
+    if (entry.check_after_publish) panel.append(element('p', 'Включена автоматическая проверка доступности.'));
     if (entry.message) panel.append(element('p', entry.message));
     if (['checking', 'running'].includes(entry.stage)) {
       panel.append(element('p', 'При прерванной отправке проверьте Deployments в Vercel перед созданием нового пакета.'));
@@ -127,7 +129,7 @@ function openBatchPublish(projects) {
       : 'Preview закрывается для индексации. Доступ определяется настройками проекта Vercel.';
     sync();
   }
-  for (const input of [mode, team, ...rows.flatMap((row) => [row.target, row.domain])]) input.oninput = invalidate;
+  for (const input of [mode, team, automatic.input, ...rows.flatMap((row) => [row.target, row.domain])]) input.oninput = invalidate;
   approval.onchange = token.oninput = sync;
   prepare.onclick = async () => {
     invalidate();
@@ -135,6 +137,7 @@ function openBatchPublish(projects) {
     sync();
     try {
       batch = await api('batch-publish/prepare', {mode: mode.value, team: team.value.trim(),
+        check_after_publish: automatic.input.checked,
         projects: rows.map(({project, target, domain}) => ({id: project.id, revision: project.revision,
           target: target.value.trim(), confirmation: domain.value.trim()}))});
       report.replaceChildren(renderBatch(batch));
@@ -174,7 +177,7 @@ function openBatchPublish(projects) {
     finally { history.disabled = false; }
   };
   commands.append(...(projects.length ? [prepare, run, progress] : []), history);
-  const setup = projects.length ? [options, notice, ...rows.map((row) => row.form), approvalLabel] : [];
+  const setup = projects.length ? [options, notice, ...rows.map((row) => row.form), automatic.label, approvalLabel] : [];
   dialog('Пакетная публикация Vercel', [...setup, field('Vercel Access Token', token), commands, feedback, report]);
   root.classList.add('geo-dialog');
   root.addEventListener('close', () => {

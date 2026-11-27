@@ -1,5 +1,6 @@
 from base64 import b64decode
 from tempfile import TemporaryDirectory
+from time import time
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
@@ -111,3 +112,50 @@ class DeploymentCheckTests(TestCase):
         self.assertEqual(chain, [302])
         self.assertEqual(lookup.call_count, 1)
         self.assertEqual(connection.call_count, 1)
+
+    def test_automatic_check_survives_restart_waits_for_ready_and_saves_once(self):
+        site = self.add_page(self.project, 'guide')
+        with self.store.connect() as db:
+            waiting = publishing.record(db, site, dict(id='dpl_auto', status='BUILDING', url=''), 'prj_test', '')
+            deployment_checks.schedule(db, 'vercel', waiting)
+        request = dict(provider='vercel', id=site['id'], deployment=waiting['id'], include_automatic=True)
+        self.assertIsNone(deployment_checks.claim(self.store, int(time())))
+        with make_server(self.root) as reopened, reopened.store.connect() as db:
+            self.assertEqual(deployment_checks.history(db, request), {'reports': [], 'automatic': 'waiting'})
+            ready = publishing.update(db, waiting, dict(status='READY', url='https://fixed.vercel.app'))
+            deployment_checks.activate(db, 'vercel', ready)
+        now = int(time())
+        old_job = deployment_checks.claim(self.store, now)
+        self.assertIsNotNone(old_job)
+        self.assertIsNone(deployment_checks.claim(self.store, now))
+        job = deployment_checks.claim(self.store, now + deployment_checks.LEASE_SECONDS)
+        self.assertNotEqual(job['lease'], old_job['lease'])
+
+        def public_html(url, *_args, status_chain, **_kwargs):
+            status_chain.append(200)
+            return b'<h1>Published page</h1>', url, 'utf-8'
+
+        with patch('deployment_checks.fetch_resource', side_effect=public_html) as network:
+            report = deployment_checks.evaluate(self.store, job)
+        self.assertEqual(network.call_count, 2)
+        deployment_checks.complete(self.store, old_job, report)
+        deployment_checks.complete(self.store, job, report)
+        deployment_checks.complete(self.store, job, report)
+        with self.store.connect() as db:
+            deployment_checks.schedule(db, 'vercel', ready)
+            state = deployment_checks.history(db, request)
+        self.assertEqual(state['automatic'], 'complete')
+        self.assertEqual(state['reports'], [dict(report, source='automatic')])
+        self.assertIsNone(deployment_checks.claim(self.store, now + deployment_checks.LEASE_SECONDS * 2))
+
+    def test_automatic_check_skips_failed_cloudflare_deployment(self):
+        with self.store.connect() as db:
+            saved = cloudflare_pages.record(db, self.project, dict(id='00aabbcc-1122-3344-5566-778899aabbcc',
+                status='ACTIVE', url='', account='a' * 32, project='demo', branch='preview'))
+            deployment_checks.schedule(db, 'cloudflare', saved)
+            failed = cloudflare_pages.update(db, saved, dict(status='FAILURE', url=''))
+            deployment_checks.activate(db, 'cloudflare', failed)
+            queue = deployment_checks.history(db, dict(provider='cloudflare', id=self.project['id'],
+                deployment=saved['id'], include_automatic=True))
+        self.assertEqual(queue, {'reports': [], 'automatic': 'unavailable'})
+        self.assertIsNone(deployment_checks.claim(self.store, int(time())))

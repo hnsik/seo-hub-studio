@@ -20,6 +20,7 @@ $('publish').onclick = action(async () => {
   statusLine.setAttribute('role', 'status');
   const latest = element('div', undefined, 'deployments');
   const release = element('button', 'Отправить в Vercel Preview', 'primary');
+  const automatic = automaticDeploymentCheckOption();
 
   function fieldLabel(title, input) {
     const wrapper = element('label', title);
@@ -72,14 +73,17 @@ $('publish').onclick = action(async () => {
 
   release.onclick = async () => {
     release.disabled = true;
+    const check = automatic.input.checked;
     statusLine.textContent = 'Отправляем сохранённую страницу…';
     try {
       const row = await api('publish', {
         id: studio.id, revision: studio.revision,
         target: target.value.trim(), team: team.value.trim(), token: token.value.trim(),
-        mode: mode.value, confirmation: confirmation.value
+        mode: mode.value, confirmation: confirmation.value, check_after_publish: check
       });
-      statusLine.textContent = `Деплой принят. ${stateNames[row.status] || row.status}.`;
+      const readyPending = ['QUEUED', 'INITIALIZING', 'BUILDING', 'UNKNOWN'].includes(row.status);
+      const verification = check && readyPending ? ' Проверка доступности ждёт готовности деплоя.' : '';
+      statusLine.textContent = `Деплой принят. ${stateNames[row.status] || row.status}.${verification}`;
       await history();
     } catch (error) {
       statusLine.textContent = error.message;
@@ -103,7 +107,7 @@ $('publish').onclick = action(async () => {
     fieldLabel('Среда', mode), notice, confirmationLabel,
     fieldLabel('Project ID существующего проекта', target),
     fieldLabel('Team ID (если проект в команде)', team),
-    fieldLabel('Vercel Access Token', token), release, statusLine, latest
+    fieldLabel('Vercel Access Token', token), automatic.label, release, statusLine, latest
   ]);
   $('dialog').addEventListener('close', () => { token.value = ''; }, { once: true });
   await history();

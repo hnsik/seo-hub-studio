@@ -5,6 +5,7 @@ import re
 from uuid import uuid4
 
 from bulk_styles import selected_projects
+import deployment_checks
 import editorial
 import publishing
 from site_center import audit_project
@@ -45,7 +46,7 @@ def prepare(store, raw):
                          target=target, domain=domain, result='waiting', checks=checks,
                          geo=project.get('organization', {}).get('geo', '')))
     batch = dict(id=uuid4().hex, created=datetime.now(UTC).isoformat(), stage='planned',
-                 mode=mode, team=team, projects=rows)
+                 mode=mode, team=team, projects=rows, check_after_publish=raw.get('check_after_publish') is True)
     with store.connect() as db:
         db.execute('INSERT INTO publication_batches VALUES (?,?,?,?)',
                    (batch['id'], batch['created'], batch['stage'], json.dumps(batch, ensure_ascii=False)))
@@ -124,7 +125,9 @@ def run(store, raw):
             row.update(result='unknown', error='Проверьте раздел Deployments в Vercel перед повтором.')
         else:
             with store.connect() as db:
-                publishing.record(db, projects[row['id']], result, row['target'], batch['team'])
+                saved = publishing.record(db, projects[row['id']], result, row['target'], batch['team'])
+                if batch.get('check_after_publish'):
+                    deployment_checks.schedule(db, 'vercel', saved)
                 row.update(result='submitted', deployment_id=result['id'])
                 persist(db, batch)
             continue

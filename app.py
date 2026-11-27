@@ -473,7 +473,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise Conflict('Открыта устаревшая версия проекта. Обновите редактор перед деплоем.')
             result, target, team = publishing.publish(project, directory, data)
             with store.connect() as db:
-                return self.json(publishing.record(db, project, result, target, team))
+                saved = publishing.record(db, project, result, target, team)
+                if data.get('check_after_publish') is True:
+                    deployment_checks.schedule(db, 'vercel', saved)
+            return self.json(saved)
         if path == '/api/publish/status':
             with store.connect() as db:
                 previous = publishing.get_deployment(db, data.get('id'), data.get('deployment'))
@@ -481,7 +484,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(previous)
             result = publishing.refresh(previous, data)
             with store.connect() as db:
-                return self.json(publishing.update(db, previous, result))
+                saved = publishing.update(db, previous, result)
+                deployment_checks.activate(db, 'vercel', saved)
+            return self.json(saved)
         if path == '/api/publish/rollback/prepare':
             return self.json(vercel_rollbacks.prepare(store, data))
         if path == '/api/publish/rollback/run':
@@ -598,7 +603,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise Conflict('Открыта устаревшая версия проекта.')
             result = cloudflare_pages.publish(project, directory, data)
             with store.connect() as db:
-                return self.json(cloudflare_pages.record(db, project, result))
+                saved = cloudflare_pages.record(db, project, result)
+                if data.get('check_after_publish') is True:
+                    deployment_checks.schedule(db, 'cloudflare', saved)
+            return self.json(saved)
         if path == '/api/cloudflare/status':
             with store.connect() as db:
                 previous = cloudflare_pages.get(db, data.get('id'), data.get('deployment'))
@@ -606,7 +614,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(previous)
             result = cloudflare_pages.refresh(previous, data)
             with store.connect() as db:
-                return self.json(cloudflare_pages.update(db, previous, result))
+                saved = cloudflare_pages.update(db, previous, result)
+                deployment_checks.activate(db, 'cloudflare', saved)
+            return self.json(saved)
         if path == '/api/media-library/metadata':
             with store.connect() as db:
                 media_library.update(db, data, directory)
@@ -921,13 +931,16 @@ class StudioServer(ThreadingHTTPServer):
 
     def serve_forever(self, poll_interval=0.5):
         stop = threading.Event()
-        monitor = threading.Thread(target=health_scheduler.monitor, args=(self.store, stop), daemon=True)
-        monitor.start()
+        monitors = [threading.Thread(target=target, args=(self.store, stop), daemon=True)
+                    for target in (health_scheduler.monitor, deployment_checks.monitor)]
+        for monitor in monitors:
+            monitor.start()
         try:
             super().serve_forever(poll_interval)
         finally:
             stop.set()
-            monitor.join(timeout=0.2)
+            for monitor in monitors:
+                monitor.join(timeout=0.2)
 
 
 def make_server(root, port=0):

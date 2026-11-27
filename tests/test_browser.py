@@ -2605,6 +2605,61 @@ class BrowserTests(unittest.TestCase):
             expect(modal.get_by_text('Ревизия подтверждена', exact=False)).to_be_visible()
             browser.close()
 
+    def test_opted_in_publication_checks_after_provider_reports_ready(self):
+        from threading import Event
+
+        import deployment_checks
+        import deployment_manifest
+
+        building = dict(id='dpl_automatic', status='BUILDING', url='')
+        ready = dict(status='READY', url='https://preview.vercel.app')
+        with (TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools,
+              patch('publishing.publish', return_value=(building, 'prj_browser', '')),
+              patch('publishing.refresh', return_value=ready)):
+            ident = next(row['id'] for row in server.store.list() if row['name'] == 'Aviamasters')
+            site = server.store.get(ident)
+            expected, = deployment_manifest.pages(site, markers=True)
+            finished = Event()
+            finish = deployment_checks.complete
+
+            def save_report(*arguments):
+                finish(*arguments)
+                finished.set()
+
+            def response(url, *_args, status_chain, same_origin, **_kwargs):
+                self.assertTrue(same_origin)
+                status_chain.append(200)
+                raw = f'<meta name="{deployment_manifest.META_NAME}" content="{expected["marker"]}">'
+                return raw.encode(), url, 'utf-8'
+
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}', wait_until='networkidle')
+            open_publish = page.get_by_role('button', name='Публикация Vercel', exact=True)
+            open_publish.click()
+            modal = page.get_by_role('dialog', name='Публикация Vercel')
+            modal.get_by_label('Project ID существующего проекта').fill('prj_browser')
+            modal.get_by_label('Vercel Access Token').fill('sample-token')
+            modal.get_by_label('Проверить доступность автоматически после публикации').check()
+            with (patch('deployment_checks.fetch_resource', side_effect=response) as network,
+                  patch('deployment_checks.complete', side_effect=save_report)):
+                modal.get_by_role('button', name='Отправить в Vercel Preview').click()
+                refresh = modal.get_by_role('button', name='Проверить статус', exact=True)
+                expect(refresh).to_be_visible()
+                network.assert_not_called()
+                refresh.click()
+                self.assertTrue(finished.wait(12))
+                network.assert_called_once()
+                self.assertEqual(network.call_args.args[0], 'https://preview.vercel.app/')
+            page.reload(wait_until='networkidle')
+            open_publish.click()
+            expect(modal.get_by_label('Vercel Access Token')).to_have_value('')
+            modal.get_by_text('Доступность страниц', exact=True).click()
+            modal.get_by_role('button', name='История проверок деплоя').click()
+            expect(modal.get_by_text('Автоматическая проверка завершена.')).to_be_visible()
+            expect(modal.get_by_text('Ревизия подтверждена', exact=False)).to_be_visible()
+            browser.close()
+
     def test_production_rollback_requires_confirmation_and_reopens_history(self):
         from test_vercel_rollbacks import DOMAIN, OLD, TOKEN, VercelEndpoint, job, save_deployment
 

@@ -15,6 +15,7 @@ $('cloudflare').onclick = action(async () => {
   statusLine.setAttribute('role', 'status');
   const list = element('div', undefined, 'deployments');
   const publish = element('button', 'Создать Preview', 'primary');
+  const automatic = automaticDeploymentCheckOption();
   const states = { SUCCESS: 'Готов', FAILURE: 'Ошибка', CANCELED: 'Отменён',
     SKIPPED: 'Пропущен', ACTIVE: 'Выполняется', IDLE: 'Ожидает', UNKNOWN: 'Статус неизвестен' };
 
@@ -59,11 +60,14 @@ $('cloudflare').onclick = action(async () => {
 
   publish.onclick = async () => {
     publish.disabled = true;
+    const check = automatic.input.checked;
     statusLine.textContent = 'Загружаем файлы в Cloudflare Pages…';
     try {
-      await api('cloudflare/deploy', { id: project.id, revision: project.revision, account: account.value.trim(),
-        project: target.value.trim(), token: token.value.trim() });
-      statusLine.textContent = 'Деплой принят Cloudflare.';
+      const saved = await api('cloudflare/deploy', { id: project.id, revision: project.revision, account: account.value.trim(),
+        project: target.value.trim(), token: token.value.trim(), check_after_publish: check });
+      const readyPending = !['SUCCESS', 'FAILURE', 'CANCELED', 'SKIPPED'].includes(saved.status);
+      const verification = check && readyPending ? ' Проверка доступности ждёт готовности деплоя.' : '';
+      statusLine.textContent = 'Деплой принят Cloudflare.' + verification;
       await history();
     } catch (error) { statusLine.textContent = error.message; }
     finally { publish.disabled = false; }
@@ -71,7 +75,7 @@ $('cloudflare').onclick = action(async () => {
   dialog('Cloudflare Pages', [
     element('small', 'Выберите существующий проект Direct Upload. Сайт будет отправлен в отдельную ветку Preview. Индексация отключена.'),
     fieldLabel('Account ID', account), fieldLabel('Имя проекта Pages', target),
-    fieldLabel('API Token с правом Pages Write', token), publish, statusLine, list
+    fieldLabel('API Token с правом Pages Write', token), automatic.label, publish, statusLine, list
   ]);
   $('dialog').addEventListener('close', () => { token.value = ''; }, { once: true });
   await history();

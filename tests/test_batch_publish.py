@@ -76,7 +76,7 @@ class BatchPublishTests(TestCase):
         self.assertEqual(result['stage'], 'blocked')
 
     def test_concurrent_submission_keeps_one_attempt_and_records_ambiguous_result(self):
-        batch = batch_publish.prepare(self.store, dict(self.setup, mode='preview'))
+        batch = batch_publish.prepare(self.store, dict(self.setup, mode='preview', check_after_publish=True))
         request = dict(batch=batch['id'], token='sample-token', confirmed=True)
         sending = Event()
         release = Event()
@@ -102,6 +102,9 @@ class BatchPublishTests(TestCase):
         self.assertEqual(network.call_count, 2)
         self.assertEqual([row['result'] for row in result['projects']], ['unknown', 'submitted'])
         self.assertEqual(result['projects'][1]['deployment']['id'], 'dpl_second')
+        with self.store.connect() as db:
+            scheduled = db.execute('SELECT deployment,state FROM deployment_check_queue').fetchall()
+        self.assertEqual([tuple(row) for row in scheduled], [('dpl_second', 'waiting')])
 
     def test_rejects_repeated_hosting_target(self):
         duplicate = dict(self.setup['projects'][1], target=self.setup['projects'][0]['target'])
