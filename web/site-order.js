@@ -60,8 +60,21 @@
 
 
 (() => {
-  const bar = document.querySelector('.mobile_cta[data-show-after]');
-  if (!bar) return;
+  const bar = document.querySelector('.mobile_cta');
+  const headers = [...document.querySelectorAll('header.sticky_header')];
+  if (!bar && !headers.length) return;
+  const root = document.documentElement.style;
+  function measure() {
+    const headerHeight = Math.max(0, ...headers.map(header => header.offsetHeight));
+    root.setProperty('--site-header-space', headerHeight + 'px');
+    if (bar?.offsetHeight) root.setProperty('--site-cta-space', Math.ceil(bar.getBoundingClientRect().height) + 8 + 'px');
+    else root.removeProperty('--site-cta-space');
+  }
+  const observer = new ResizeObserver(measure);
+  for (const header of headers) observer.observe(header);
+  if (bar) observer.observe(bar);
+  measure();
+  if (!bar?.hasAttribute('data-show-after')) return;
   const threshold = Number(bar.dataset.showAfter);
   let frame = 0;
   function update() {
@@ -69,6 +82,7 @@
     // Keep a keyboard user's active link available until focus moves away.
     const focused = bar.contains(document.activeElement);
     bar.classList.toggle('cta-await-scroll', !focused && window.scrollY < threshold);
+    measure();
   }
   function schedule() {
     if (!frame) frame = requestAnimationFrame(update);

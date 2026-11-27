@@ -46,6 +46,7 @@ class Script:
     url: str
     inline: str = ''
     deferred: bool = False
+    module: bool = False
 
 
 class PageScripts(HTMLParser):
@@ -63,14 +64,17 @@ class PageScripts(HTMLParser):
             return
         attrs = dict(attributes)
         kind = (attrs.get('type') or '').partition(';')[0].strip().lower()
-        if kind and kind not in SCRIPT_TYPES:
-            self.skipped += kind == 'module'
+        module = kind == 'module'
+        if kind and not module and kind not in SCRIPT_TYPES:
+            return
+        if not module and 'nomodule' in attrs:
+            self.skipped += 1
             return
         if len(self.scripts) >= SCRIPT_COUNT:
             self.skipped += 1
             return
         url = attrs.get('src') or ''
-        self.current = Script(url, deferred=bool(url and 'defer' in attrs))
+        self.current = Script(url, deferred=module or bool(url and 'defer' in attrs), module=module)
         self.scripts.append(self.current)
 
     def handle_data(self, data):
@@ -90,6 +94,7 @@ def collect_scripts(html, source):
     parser.close()
     result = []
     downloaded = {}
+    modules = set()
     budget = SCRIPT_BUDGET
     deadline = monotonic() + 10
     for script in sorted(parser.scripts, key=lambda entry: entry.deferred):
@@ -99,6 +104,8 @@ def collect_scripts(html, source):
                 url = urldefrag(urljoin(source, script.url))[0]
                 if not source or not external(url) or importer.origin(url) != importer.origin(source):
                     raise ValueError('Несовпадающий адрес скрипта.')
+                if script.module and url in modules:
+                    continue
                 if url not in downloaded:
                     time_left = deadline - monotonic()
                     if time_left <= 0 or remaining <= 0:
@@ -119,8 +126,10 @@ def collect_scripts(html, source):
             parser.skipped += 1
             continue
         if code.strip():
-            result.append(code)
+            result.append({'code': code, 'module': script.module})
             budget -= size
+            if script.module and script.url:
+                modules.add(url)
     return result, parser.skipped
 
 
@@ -153,7 +162,7 @@ def restore(html, source):
     scripts, skipped = collect_scripts(html, source)
     warnings = []
     if skipped:
-        warnings.append(f'Пропущено скриптов: {skipped}. Доступны классические скрипты с того же адреса.')
+        warnings.append(f'Пропущено скриптов: {skipped}. Поддерживаются скрипты того же сайта и встроенные скрипты.')
     if not scripts:
         return html, 0, warnings + ['Поддерживаемые скрипты динамического содержимого отсутствуют.']
     program = browser_program()
@@ -175,7 +184,8 @@ def restore(html, source):
     if output.get('failed') or not output.get('html'):
         return html, 0, warnings + ['Chromium не подготовил динамическое содержимое. Использован статический HTML.']
     if type(output.get('errors')) is int and output['errors'] > 0:
-        warnings.append(f'В изолированном браузере завершились ошибкой скрипты: {output["errors"]}.')
+        warnings.append(f'В изолированном браузере завершились ошибкой скрипты: {output["errors"]}. '
+                        'Внешние зависимости и сетевые запросы внутри скриптов недоступны.')
     if not output.get('changed'):
         warnings.append('Выполнение скриптов не изменило HTML страницы.')
         return html, len(scripts), warnings

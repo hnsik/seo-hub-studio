@@ -341,7 +341,8 @@ def styles(blocks):
                 if max_width < 599:
                     narrow_rules.append(
                         f'@media (min-width: {max_width + 1}px) and (max-width: 599px){{'
-                        f'{selector}{{display:none}}.site.has-mobile-cta:has({selector}){{padding-block-end:0}}}}')
+                        f'{selector}{{display:none}}.site.has-mobile-cta:has({selector})'
+                        '{padding-block-end:var(--site-safe-bottom)}}')
                 if 'button_color' in settings:
                     rules.append(f'{selector} .cta{{--accent:{settings["button_color"]};'
                                  'background:color-mix(in srgb,var(--accent),#151025 60%)}')

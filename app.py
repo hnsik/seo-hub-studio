@@ -64,6 +64,7 @@ import link_checks
 import games
 import media_library
 import import_capture
+import import_queue
 import site_screenshots
 import mobile_load
 import image_processing
@@ -215,6 +216,9 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path == '/api/import-queue':
+                with store.connect() as db:
+                    return self.json(import_queue.jobs(db))
             if path == '/api/updates/status':
                 return self.json(self.server.updates.status())
             if path == '/api/telegram/settings':
@@ -372,7 +376,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
-                        '/import-capture.js'}:
+                        '/import-capture.js', '/import-measurements.js', '/import-queue.js'}:
                 return self.file(WEB / path[1:])
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -483,6 +487,9 @@ class Handler(BaseHTTPRequestHandler):
             report = {}
             imported = store.create(import_file(self.read(IMPORT_LIMIT), report))
             return self.json(dict(imported, import_report=report))
+        if path == '/api/import-queue/file':
+            options = {key: query.get(key, [''])[0] == '1' for key in ('capture_styles', 'render_dynamic')}
+            return self.json(import_queue.enqueue_file(store, query.get('name', [''])[0], self.read(IMPORT_LIMIT), options), 202)
         if path == '/api/import-capture/file':
             options = {'render_dynamic': query.get('dynamic', [''])[0] == '1'}
             token = self.server.import_captures.start(options, html_file=self.read(IMPORT_LIMIT))
@@ -491,6 +498,10 @@ class Handler(BaseHTTPRequestHandler):
         data = json.loads(self.read(limit))
         if not isinstance(data, dict):
             raise ValueError('Некорректный запрос.')
+        if path == '/api/import-queue/urls':
+            return self.json(import_queue.enqueue_urls(store, data), 202)
+        if path == '/api/import-queue/control':
+            return self.json(import_queue.control(store, data))
         if path == '/api/mobile-video/optimize':
             payload, original_bytes = video_processing.optimize(data, directory)
             return self.reply(payload, 'video/mp4', original_bytes=original_bytes)
@@ -1146,6 +1157,7 @@ class StudioServer(ThreadingHTTPServer):
                     for target in (health_scheduler.monitor, deployment_checks.monitor)]
         monitors.append(threading.Thread(target=self.scheduled_publisher.monitor, args=(stop,), daemon=True))
         monitors.append(threading.Thread(target=self.telegram.monitor, args=(stop,), daemon=True))
+        monitors.append(threading.Thread(target=self.import_queue.monitor, args=(stop,), daemon=True))
         for monitor in monitors:
             monitor.start()
         try:
@@ -1162,12 +1174,14 @@ def make_server(root, port=0):
     server.ai_image_drafts = ai_images.Drafts()
     server.mobile_loads = mobile_load.Runs()
     server.import_captures = import_capture.Captures()
+    server.import_queue = import_queue.ImportQueue(server.store)
     server.design_drafts = design_reconstruction.Drafts()
     server.scheduled_publisher = scheduled_publish.Scheduler(server.store)
     server.telegram = telegram_notifications.Notifier(server.store)
     server.updates = desktop_updates.Updates(server.store)
     with server.store.connect() as db:
         research.create_tables(db)
+        import_queue.create_tables(db)
         cluster_plans.create_tables(db)
         publishing.create_tables(db)
         scheduled_publish.create_tables(db)

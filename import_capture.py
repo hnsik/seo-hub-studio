@@ -338,8 +338,7 @@ class Capture:
         report['warnings'].extend(self.dynamic_warnings)
         return components.normalize(project), report
 
-    def create_project(self, store, profiles):
-        directory = store.assets
+    def prepare_project(self, directory, profiles):
         report = {}
         project = importer.import_page(
             self.html, self.source, self.observation,
@@ -353,7 +352,29 @@ class Capture:
             report['dynamic_scripts'] = self.dynamic_scripts
         report['warnings'].extend(self.dynamic_warnings)
         report['warnings'].append('В исходном макете отключены скрипты, внешние шрифты и незагруженные изображения.')
-        return dict(store.create(project), import_report=report)
+        return project, report
+
+
+def load_source(data, html_file=None):
+    if html_file is not None:
+        return importer.decode_html_file(html_file), '', {}
+    return importer.load_page(data.get('url'))
+
+
+def prepare_capture(data, directory, html, source, observation):
+    dynamic_scripts, dynamic_warnings = 0, []
+    if data.get('render_dynamic') is True:
+        html, dynamic_scripts, dynamic_warnings = import_dynamic.restore(html, source)
+    gallery = data.get('include_gallery') is True
+    options = dict(images=gallery or data.get('include_image') is True, gallery=gallery,
+                   favicon=data.get('include_favicon') is True)
+    media = {}
+    if options['images'] and directory is not None and data.get('block_import') is not True:
+        importer.import_page(html, source, observation, directory, gallery, image_cache=media)
+    sections = {}
+    document, probes, loaded, skipped = snapshot(html, source, local_images(media, directory), sections=sections)
+    return Capture(html, source, observation, options, media, document, probes, sections, loaded, skipped,
+                   monotonic() + SNAPSHOT_TTL, dynamic_scripts=dynamic_scripts, dynamic_warnings=dynamic_warnings)
 
 
 class Captures:
@@ -369,24 +390,7 @@ class Captures:
                 raise ValueError('Дождитесь завершения подготовки другого исходного макета.')
             self.active += 1
         try:
-            dynamic_scripts, dynamic_warnings = 0, []
-            if html_file is not None:
-                html, source, observation = importer.decode_html_file(html_file), '', {}
-            else:
-                html, source, observation = importer.load_page(data.get('url'))
-            if data.get('render_dynamic') is True:
-                html, dynamic_scripts, dynamic_warnings = import_dynamic.restore(html, source)
-            gallery = data.get('include_gallery') is True
-            options = dict(images=gallery or data.get('include_image') is True, gallery=gallery,
-                           favicon=data.get('include_favicon') is True)
-            media = {}
-            if options['images'] and directory is not None and data.get('block_import') is not True:
-                importer.import_page(html, source, observation, directory, gallery, image_cache=media)
-            sections = {}
-            document, probes, loaded, skipped = snapshot(html, source, local_images(media, directory), sections=sections)
-            capture = Capture(html, source, observation, options, media, document, probes, sections, loaded, skipped,
-                              monotonic() + SNAPSHOT_TTL, dynamic_scripts=dynamic_scripts,
-                              dynamic_warnings=dynamic_warnings)
+            capture = prepare_capture(data, directory, *load_source(data, html_file))
             token = token_hex(16)
             with self.lock:
                 if len(self.entries) >= 4:
@@ -413,7 +417,8 @@ class Captures:
             profiles = validate_measurements(measurements, entry.probes)
             entry.claimed = True
         try:
-            result = entry.create_project(store, profiles)
+            project, report = entry.prepare_project(store.assets, profiles)
+            result = dict(store.create(project), import_report=report)
         except Exception:
             with self.lock:
                 entry.claimed = False

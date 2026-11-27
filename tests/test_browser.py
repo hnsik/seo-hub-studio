@@ -2167,6 +2167,50 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(rebuilt['container_layout'][group[0]['containers'][0]]['mobile']['columns'], 1)
             browser.close()
 
+    def test_import_queue_finishes_while_dialog_is_closed_and_persists_measured_styles(self):
+        source = b'''<!doctype html><style>h1{font-size:36px}
+          @media(max-width:599px){h1{font-size:23px}}</style><main id="project"></main>
+          <script>document.querySelector('#project').innerHTML = '<h1>Queued workshop</h1><p>Editable text</p>';</script>'''
+        with TemporaryDirectory() as directory, sync_playwright() as tools:
+            launcher = os.environ.get('STUDIO_CHROMIUM')
+            worker = os.environ.get('STUDIO_CAPTURE_CHROMIUM') or launcher or tools.chromium.executable_path
+            browser = tools.chromium.launch(executable_path=launcher)
+            page = browser.new_page(viewport={'width': 1440, 'height': 950}, accept_downloads=True)
+            with patch.dict(os.environ, STUDIO_CAPTURE_CHROMIUM=worker), browser_server(directory) as server:
+                page.goto(f'http://127.0.0.1:{server.server_port}')
+                opener = page.get_by_role('button', name='Очередь импорта', exact=True)
+                opener.click()
+                queue = page.get_by_role('dialog', name='Очередь импорта')
+                queue.get_by_label('Локальный HTML-файл').set_input_files({
+                    'name': 'workshop.html', 'mimeType': 'text/html', 'buffer': source})
+                queue.get_by_label('Выполнить скрипты в изолированном браузере').check()
+                queue.get_by_role('button', name='Добавить HTML-файл').click()
+                expect(queue.get_by_role('status')).to_have_text('HTML-файл добавлен в очередь.')
+                queue.get_by_role('button', name='Закрыть').click()
+                page.reload()
+                begin = page.evaluate("""async () => (await (await fetch('/api/import-queue')).json())[0].id""")
+                job = page.evaluate("""async id => {
+                    for (let attempt = 0; attempt < 40; attempt++) {
+                        const job = (await (await fetch('/api/import-queue')).json()).find(item => item.id === id);
+                        if (['failed', 'completed'].includes(job.state)) return job;
+                        await new Promise(resolve => setTimeout(resolve, 350));
+                    }
+                }""", begin)
+                self.assertIsNotNone(job)
+                self.assertEqual(job['state'], 'completed', job['message'])
+            with browser_server(directory) as server:
+                page.goto(f'http://127.0.0.1:{server.server_port}')
+                page.get_by_role('button', name='Очередь импорта', exact=True).click()
+                queue.get_by_role('button', name='Открыть проект').click()
+                preview = page.frame_locator('#preview')
+                expect(preview.get_by_role('heading', name='Queued workshop')).to_have_css('font-size', '36px')
+                expect(preview.get_by_text('Editable text')).to_be_visible()
+                with page.expect_download() as downloaded:
+                    page.get_by_role('button', name='Экспорт ZIP').click()
+                exported = open_exported_page(browser, downloaded.value.path(), 390)
+                expect(exported.get_by_role('heading', name='Queued workshop')).to_have_css('font-size', '23px')
+            browser.close()
+
     def test_dynamic_import_restores_editable_markup_and_blocks_runtime_requests(self):
         from site_screenshots import Resource, snapshot_origin
         from unittest.mock import Mock
@@ -2175,6 +2219,8 @@ class BrowserTests(unittest.TestCase):
         html = b'''<!doctype html><html lang="en"><head><style>
           .hydrated {font-size:32px} @media(max-width:599px){.hydrated{font-size:24px}}
           </style><script src="/render.js" defer></script><script src="https://other.example/track.js"></script>
+          <script type="module">import 'https://other.example/dependency.js';</script>
+          <script type="module" src="/module.js"></script>
           </head><body><main id="content"></main></body></html>'''
         tracker = Mock(wraps=Resource(b'data', 'text/plain'))
         with (TemporaryDirectory() as directory, browser_server(directory) as server,
@@ -2190,6 +2236,10 @@ class BrowserTests(unittest.TestCase):
                     return html, source, 'utf-8'
                 if url == 'https://example.org/render.js':
                     return script, url, 'utf-8'
+                if url == 'https://example.org/module.js':
+                    module = b"""export const label = await Promise.resolve('Module included.');
+                    document.querySelector('#content').insertAdjacentHTML('afterend', '<p>' + label + '</p>');"""
+                    return module, url, 'utf-8'
                 self.fail(f'Unexpected upstream call: {url}')
 
             launcher = os.environ.get('STUDIO_CHROMIUM')
@@ -2203,14 +2253,17 @@ class BrowserTests(unittest.TestCase):
                 page.get_by_label('Выполнить скрипты в изолированном браузере').check()
                 page.get_by_role('button', name='Импортировать URL').click()
                 result = page.get_by_role('dialog', name='Результат импорта')
-                expect(result.get_by_text('Обработано скриптов: 1', exact=False)).to_be_visible(timeout=20000)
+                expect(result.get_by_text('Обработано скриптов: 3', exact=False)).to_be_visible(timeout=20000)
                 expect(result.get_by_text('Пропущено скриптов: 1', exact=False)).to_be_visible()
+                expect(result.get_by_text('завершились ошибкой скрипты: 1', exact=False)).to_be_visible()
                 result.get_by_role('button', name='Закрыть').click()
                 preview = page.frame_locator('#preview')
                 expect(preview.get_by_role('heading', name='Restored website')).to_have_css('font-size', '32px')
                 expect(preview.get_by_text('Script generated paragraph. Offline capture.')).to_be_visible()
+                expect(preview.get_by_text('Module included.')).to_be_visible()
                 expect(preview.get_by_text('Tracker reached')).to_have_count(0)
-                self.assertEqual([call.args[0] for call in fetch.call_args_list], [source, 'https://example.org/render.js'])
+                self.assertEqual([call.args[0] for call in fetch.call_args_list],
+                                 [source, 'https://example.org/render.js', 'https://example.org/module.js'])
                 self.assertTrue(fetch.call_args.kwargs['same_origin'])
                 tracker.payload.assert_not_called()
                 page.reload(wait_until='networkidle')
@@ -3889,6 +3942,44 @@ class BrowserTests(unittest.TestCase):
                 ['Second section', 'First section'])
             browser.close()
 
+
+    def test_export_respects_asymmetric_safe_areas_and_keeps_navigation_clear(self):
+        from presets import block, project
+        from render import export
+
+        header = block('sticky_header', 'Sticky brand')
+        action = block('mobile_cta', button='Contact workshop', url='https://example.org/')
+        sections = [block('text', f'Section {i}', 'Editable content') for i in range(10)]
+        footer = block('footer', 'Legal information', button='Read terms', url='https://example.org/terms')
+        site = project('Safe area test', '', '#112233', '#6644aa', [header, *sections, action, footer])
+        site['lang'] = 'ar'
+        with TemporaryDirectory() as directory, sync_playwright() as tools:
+            archive = Path(directory) / 'site.zip'
+            archive.write_bytes(export(site, Path(directory)))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = open_exported_page(browser, archive, 390, has_touch=True, is_mobile=True)
+            expect(page.locator('meta[name=viewport]')).to_have_attribute('content', re.compile('viewport-fit=cover'))
+            page.add_style_tag(content=':root{--site-safe-left:38px;--site-safe-right:12px;'
+                                       '--site-safe-top:24px;--site-safe-bottom:27px}')
+            expect(page.locator('body')).to_have_css('padding-left', '38px')
+            expect(page.locator('body')).to_have_css('padding-right', '12px')
+            expect(page.locator('header')).to_have_css('top', '24px')
+            bar = page.locator('.mobile_cta')
+            expect(bar).to_have_css('padding-bottom', '35px')
+            target = page.get_by_role('link', name='Обзор')
+            self.assertGreaterEqual(target.bounding_box()['height'], 44)
+            page.get_by_role('heading', name='Section 5').evaluate('(node) => node.scrollIntoView()')
+            heading = page.get_by_role('heading', name='Section 5').bounding_box()
+            banner = page.locator('header').bounding_box()
+            self.assertGreaterEqual(heading['y'], banner['y'] + banner['height'] - 1)
+            page.evaluate('scrollTo(0, document.body.scrollHeight)')
+            terms = page.get_by_role('link', name='Read terms').bounding_box()
+            self.assertLess(terms['y'] + terms['height'], bar.bounding_box()['y'])
+            page.set_viewport_size({'width': 844, 'height': 390})
+            expect(bar).to_be_hidden()
+            expect(page.locator('body')).to_have_css('padding-bottom', '27px')
+            expect(page.locator('body')).to_have_css('min-height', '390px')
+            browser.close()
 
     def test_mobile_action_waits_for_scroll_and_keeps_keyboard_focus(self):
         from presets import block, project

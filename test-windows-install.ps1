@@ -216,6 +216,28 @@ Path(sys.argv[1]).write_bytes(example_font())
             throw 'The installed screenshot service did not return a 390 x 844 PNG.'
         }
     }
+    $queueFixture = Join-Path $testerRoot 'queued-fixture.html'
+    [System.IO.File]::WriteAllText($queueFixture, ('<!doctype html><style>h1{font-size:35px}' +
+        '@media(max-width:599px){h1{font-size:23px}}</style><main></main>' +
+        '<script type="module">export const title = await Promise.resolve("Queued fixture");' +
+        'document.querySelector("main").innerHTML="<h1>"+title+"</h1><p>Queue result</p>";</script>'))
+    $queued = Invoke-RestMethod -Method Post -Uri "$origin/api/import-queue/file?render_dynamic=1&name=queued-fixture.html" `
+        -Headers $headers -InFile $queueFixture -ContentType 'application/octet-stream' -TimeoutSec 10
+    $deadline = [DateTime]::UtcNow.AddSeconds(40)
+    do {
+        $jobs = Invoke-RestMethod -Uri "$origin/api/import-queue" -TimeoutSec 10
+        $job = $jobs | Where-Object id -eq $queued[0].id
+        if ($job.state -in @('completed', 'failed')) { break }
+        Start-Sleep -Milliseconds 300
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if ($job.state -ne 'completed' -or $job.report.captured_profiles -ne 3 -or $job.report.dynamic_scripts -ne 1) {
+        throw "The installed editor did not finish the queued dynamic import. $($job.message)"
+    }
+    $preview = Invoke-WebRequest -Uri "$origin/preview/$($job.project)" -TimeoutSec 10
+    if ($preview.Content -notmatch 'Queued fixture' -or $preview.Content -notmatch 'viewport-fit=cover' -or
+        $preview.Content -notmatch 'font-size:23px') {
+        throw 'The installed queue did not save the imported text, responsive style and safe-area viewport.'
+    }
     $publishedProject = $inserted.project
     $body = @{ id = $publishedProject.id; revision = $publishedProject.revision; provider = 'vercel';
         target = 'prj_SmokeTest'; mode = 'preview'; due = ([DateTimeOffset]::UtcNow.AddHours(1).ToUnixTimeSeconds()) } |
@@ -245,7 +267,7 @@ import sqlite3
 import sys
 
 with sqlite3.connect(sys.argv[1]) as db:
-    assert db.execute('SELECT count(*) FROM projects').fetchone()[0] == {'create': 3, 'check': 4, 'capture': 5}[sys.argv[2]]
+    assert db.execute('SELECT count(*) FROM projects').fetchone()[0] == {'create': 3, 'check': 4, 'capture': 6}[sys.argv[2]]
     project_id = 'abc123' + '0' * 26
     title = 'User project retained through upgrade'
     image = b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aKY0AAAAASUVORK5CYII=')
@@ -275,6 +297,10 @@ with sqlite3.connect(sys.argv[1]) as db:
             assert json.loads(component)['blocks'][0]['title'] == 'Reusable fixture'
             schedule, = db.execute('SELECT state,credential FROM scheduled_publications').fetchall()
             assert schedule == ('cancelled', None)
+            import_state, project_id, html = db.execute('SELECT state,project,html FROM import_jobs').fetchone()
+            assert (import_state, html) == ('completed', None)
+            queued, = db.execute('SELECT body FROM projects WHERE id=?', (project_id,)).fetchone()
+            assert json.loads(queued)['name'] == 'Queued fixture'
 '@
 
 try {

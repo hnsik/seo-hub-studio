@@ -255,6 +255,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
 
     sticky_button = False
     sticky_scroll = 0
+    sticky_header = False
     responsive_order = uses_responsive_order(page)
     responsive_video = False
     viewport_motion = project['motion'] and any(needs_motion_script(block) for block in page['blocks'])
@@ -329,6 +330,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
         paragraph = f'<p{paragraph_id}{paragraph_field}>{body}</p>' if body else ''
         terms = [(escape(a), escape(v)) for a, v in pairs(b['body'])]
         if kind == 'header':
+            sticky_header |= b['kind'] == 'sticky_header'
             nav = ''.join(f'<a href="{href}">{label}</a>' for href, label in
                           (('#top', 'Главная'), ('#about', 'Обзор')) if href in available_anchors)
             if extra:
@@ -533,7 +535,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
     structured = structured_page(project, page, root, base) if allow_index else ''
     css_path = resource_prefix + 'site.css'
     behavior_script = ''
-    if responsive_order or sticky_scroll or responsive_video:
+    if responsive_order or sticky_button or sticky_header or responsive_video:
         script_path = resource_prefix + 'site-order.js'
         behavior_script = f'<script defer src="{script_path}"></script>'
     if not preview and any(demo_enabled(block) for block in page['blocks']):
@@ -558,7 +560,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
     static_styles = style_tag(user_css) if user_css and not css_error(user_css) else ''
     html = f"""<!doctype html>
 <html lang="{escape(page['lang'])}"{direction}><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{escape(page['title'])}</title>
 <meta name="description" content="{escape(page['description'])}">
 {social}{favicon_tag}

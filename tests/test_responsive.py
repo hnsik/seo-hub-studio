@@ -180,7 +180,7 @@ class ResponsiveTests(unittest.TestCase):
         self.assertIn('--mobile-cta-opacity:90%', markup)
         self.assertIn('--accent:#aa0033', markup)
         self.assertIn('@media (min-width: 391px) and (max-width: 599px)', markup)
-        self.assertIn('padding-block-end:0', markup)
+        self.assertIn('padding-block-end:var(--site-safe-bottom)', markup)
         cta['layout']['mobile']['button_color'] = 'red;background:blue'
         with self.assertRaises(ValueError):
             clean(self.project)
