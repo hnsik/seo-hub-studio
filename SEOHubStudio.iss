@@ -1,7 +1,11 @@
+#ifndef StudioVersion
+  #define StudioVersion "0.1.1"
+#endif
+
 [Setup]
 AppId=SEOHubStudio
 AppName=SEO Hub Studio
-AppVersion=0.1.1
+AppVersion={#StudioVersion}
 DefaultDirName={localappdata}\Programs\SEOHubStudio
 DefaultGroupName=SEO Hub Studio
 ArchitecturesAllowed=x64compatible

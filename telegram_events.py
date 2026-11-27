@@ -15,6 +15,7 @@ CATEGORIES = {
     'budget': 'Достигнут месячный бюджет проекта',
     'publish_error': 'Ошибка публикации',
     'publish_ok': 'Публикация завершена',
+    'version': 'Доступна новая версия SEO Hub Studio',
 }
 
 

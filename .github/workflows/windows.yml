@@ -25,6 +25,8 @@ jobs:
           architecture: x64
       - run: choco install innosetup --yes --no-progress
       - run: ./build-windows.ps1
+      env:
+        STUDIO_UPDATE_PUBLIC_KEY: ${{ vars.STUDIO_UPDATE_PUBLIC_KEY }}
       - name: Prepare Chromium for the installed screenshot test
         shell: pwsh
         run: |

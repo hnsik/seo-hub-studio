@@ -15,6 +15,10 @@ mutation StudioCommit($input: CreateCommitOnBranchInput!) {
 class Rejected(ValueError):
     """An explicit denial before GitHub accepted the operation."""
 
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
 
 def credentials(raw):
     token = raw.get('token')
@@ -56,8 +60,10 @@ def request(path, token, data=None, *, limit=4 * 1024 * 1024):
                 422: 'GitHub отклонил параметры операции.',
                 429: 'GitHub ограничил частоту запросов.',
             }
-            error = Rejected if 400 <= response.status < 500 and response.status != 408 else ValueError
-            raise error(messages.get(response.status, f'GitHub вернул HTTP {response.status}.'))
+            message = messages.get(response.status, f'GitHub вернул HTTP {response.status}.')
+            if 400 <= response.status < 500 and response.status != 408:
+                raise Rejected(message, response.status)
+            raise ValueError(message)
         payload = response.read(limit + 1)
         if len(payload) > limit:
             raise ValueError('Ответ GitHub превышает допустимый размер.')

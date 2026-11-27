@@ -54,6 +54,38 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_signed_update_requires_version_confirmation_and_reopens_prepared_package(self):
+        from test_desktop_updates import GITHUB_TOKEN, INSTALLER_BYTES, ReleaseFixture
+
+        with (TemporaryDirectory() as directory, ReleaseFixture().upstream() as release,
+              browser_server(directory) as server, sync_playwright() as tools):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            opener = page.get_by_role('button', name='Обновления Studio', exact=True)
+            opener.click()
+            dialog = page.get_by_role('dialog', name='Обновления Studio')
+            token = dialog.get_by_label('Токен GitHub с правом чтения выпусков')
+            token.fill(GITHUB_TOKEN)
+            dialog.get_by_role('button', name='Проверить выпуск').click()
+            expect(dialog.get_by_role('status')).to_have_text('Подпись опубликованного выпуска подтверждена.')
+            expect(dialog.get_by_role('listitem')).to_have_text('Проверенная тестовая версия')
+            prepare = dialog.get_by_role('button', name='Подготовить установщик и копию профиля')
+            expect(prepare).to_be_disabled()
+            dialog.get_by_label('Подтвердите номер выпуска').fill(release.release)
+            prepare.click()
+            expect(dialog.get_by_role('status')).to_have_text('Установщик проверен. Копия профиля сохранена.')
+            expect(token).to_have_value('')
+            package = server.updates.status()['package']
+            self.assertEqual(Path(package['installer']).read_bytes(), INSTALLER_BYTES)
+            self.assertTrue((Path(package['profile']) / 'studio.sqlite3').is_file())
+            page.reload()
+            opener.click()
+            expect(dialog.get_by_text(package['installer'], exact=False)).to_be_visible()
+            expect(token).to_have_value('')
+            expect(prepare).to_be_disabled()
+            browser.close()
+
     def test_finance_budget_is_saved_and_reopens_in_the_selected_month(self):
         import finance
 

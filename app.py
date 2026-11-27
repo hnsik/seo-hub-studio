@@ -47,6 +47,7 @@ import site_health
 import health_scheduler
 import telegram_events
 import telegram_notifications
+import desktop_updates
 import indexing
 import editorial
 import duplicate_content
@@ -213,6 +214,8 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path == '/api/updates/status':
+                return self.json(self.server.updates.status())
             if path == '/api/telegram/settings':
                 return self.json(self.server.telegram.settings())
             if path == '/api/telegram/history':
@@ -364,7 +367,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/desktop-updates.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
@@ -785,6 +788,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(self.server.telegram.configure(data))
         if path == '/api/telegram/test':
             return self.json(self.server.telegram.test(data))
+        if path == '/api/updates/check':
+            return self.json(self.server.updates.check(data))
+        if path == '/api/updates/prepare':
+            return self.json(self.server.updates.prepare(data))
         if path == '/api/domain-registration/check':
             project = store.get(data.get('id'))
             report = domain_expiration.inspect(data.get('domain'))
@@ -1130,6 +1137,7 @@ def make_server(root, port=0):
     server.design_drafts = design_reconstruction.Drafts()
     server.scheduled_publisher = scheduled_publish.Scheduler(server.store)
     server.telegram = telegram_notifications.Notifier(server.store)
+    server.updates = desktop_updates.Updates(server.store)
     with server.store.connect() as db:
         research.create_tables(db)
         cluster_plans.create_tables(db)
@@ -1167,6 +1175,7 @@ def make_server(root, port=0):
         animations.create_tables(db)
         user_templates.create_tables(db)
         telegram_notifications.create_tables(db)
+        desktop_updates.create_tables(db)
     server.catalog = presets()
     return server
 

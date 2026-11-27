@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Push-Location $PSScriptRoot
+$trustDirectory = $null
 try {
     python -m pip install -r requirements-windows.txt -r requirements-mcp.txt -r requirements-cloudflare.txt -r requirements-fonts.txt -r requirements-media.txt -r requirements-code.txt
     $offlineTests = @'
@@ -16,13 +17,28 @@ suite = unittest.TestSuite(
 sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
 '@
     python -c $offlineTests
-    python -m PyInstaller --noconfirm --clean --windowed --onedir --name SEOHubStudio --add-data "web:web" --hidden-import brotli --hidden-import PIL.AvifImagePlugin --hidden-import PIL.WebPImagePlugin --collect-submodules fontTools.ttLib desktop.py
+    $appVersion = python -c 'from release_manifest import APP_VERSION; print(APP_VERSION)'
+    $desktopInputs = @('--add-data', 'web:web')
+    if ($env:STUDIO_UPDATE_PUBLIC_KEY) {
+        if ($env:STUDIO_UPDATE_PUBLIC_KEY -notmatch '^[a-fA-F0-9]{64}$') {
+            throw 'STUDIO_UPDATE_PUBLIC_KEY must be the 32-byte Ed25519 public key in hexadecimal.'
+        }
+        $trustDirectory = Join-Path ([IO.Path]::GetTempPath()) ('studio-update-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $trustDirectory | Out-Null
+        $trustFile = Join-Path $trustDirectory 'release-trust.pub'
+        Set-Content -LiteralPath $trustFile -Value $env:STUDIO_UPDATE_PUBLIC_KEY -Encoding ascii
+        $desktopInputs += @('--add-data', ($trustFile + ':.'))
+    }
+    python -m PyInstaller --noconfirm --clean --windowed --onedir --name SEOHubStudio @desktopInputs --hidden-import brotli --hidden-import PIL.AvifImagePlugin --hidden-import PIL.WebPImagePlugin --collect-submodules fontTools.ttLib desktop.py
     python -m PyInstaller --noconfirm --clean --console --onefile --name SEOHubStudio-MCP --add-data "web/assets:web/assets" mcp_server.py
     Copy-Item dist/SEOHubStudio-MCP.exe dist/SEOHubStudio/SEOHubStudio-MCP.exe
     $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
     if (-not (Test-Path $compiler)) { throw 'Inno Setup 6 is required.' }
-    & $compiler SEOHubStudio.iss
+    & $compiler "/DStudioVersion=$appVersion" SEOHubStudio.iss
     if (-not (Test-Path installer/SEOHubStudio-Setup-x64.exe)) { throw 'Installer missing.' }
 } finally {
+    if ($trustDirectory -and (Test-Path -LiteralPath $trustDirectory)) {
+        Remove-Item -LiteralPath $trustDirectory -Recurse -Force
+    }
     Pop-Location
 }

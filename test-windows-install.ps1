@@ -99,6 +99,11 @@ function Test-InstalledEditor {
         $telegramSettings.token_ready -ne $false -or $null -eq $telegramSettings.options.dns) {
         throw 'The installed Telegram notification settings are unavailable.'
     }
+    $updateScript = Invoke-WebRequest -Uri "$origin/desktop-updates.js" -TimeoutSec 10
+    $updateStatus = Invoke-RestMethod -Uri "$origin/api/updates/status" -TimeoutSec 10
+    if ($updateScript.Content -notmatch 'updates/check' -or $updateStatus.installed_version -notmatch '^\d+\.\d+\.\d+$') {
+        throw 'The installed update panel or version is unavailable.'
+    }
     $code = @{
         id = $page.id; revision = $page.revision; page = ''; html = '<p>A local code check</p>';
         css = '@media (max-width: 599px) { p { color: #334455 } }'; js = ''; preview = $false
