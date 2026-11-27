@@ -309,6 +309,18 @@ class HttpTests(unittest.TestCase):
         self.assertNotEqual(blocks[-2]['id'], blocks[-5]['id'])
         self.assertEqual(self.server.store.snapshot(original['id'], original['revision'])['blocks'], original['blocks'])
 
+    def test_research_rejects_unauthorized_origin_and_leaves_no_failed_source_snapshot(self):
+        from analytics import ProviderError
+        from test_research_providers import GOOGLE
+
+        with patch('analytics.request', side_effect=ProviderError('authorization', 'OAuth denied')) as provider:
+            self.assertEqual(self.request('/api/research/source', GOOGLE, 'https://example.org')[0], 403)
+            provider.assert_not_called()
+            self.assertEqual(self.request('/api/research/source', GOOGLE), (400, {'error': 'OAuth denied'}))
+        self.assertEqual(self.request('/api/research'), (200, []))
+        with self.server.store.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM geo_sources').fetchone()[0], 0)
+
     def test_research_persists_queries_and_exports_dataset(self):
         csv = (b'country,language,engine,query,source,date,volume\n'
                b'BR,pt-BR,google,example,Search Console,2026-11-25,100')

@@ -2471,6 +2471,79 @@ class BrowserTests(unittest.TestCase):
                                       exact=False)).to_be_visible()
             browser.close()
 
+    def test_geo_live_sources_reopen_parameters_and_combine_evidence(self):
+        def report(provider, path, token, body=None):
+            self.assertEqual(token, 'synthetic_source_oauth_token')
+            if provider == 'google':
+                return {'rows': [{'keys': ['garden gsc', 'bra', 'MOBILE'], 'clicks': 8, 'impressions': 120}]}
+            if path == '/v4/user':
+                return {'user_id': 81}
+            self.assertEqual(body['region_ids'], [1])
+            return {'count': 1, 'text_indicator_to_statistics': [{
+                'text_indicator': {'type': 'QUERY', 'value': 'garden yandex'}, 'statistics': [
+                    {'date': '2026-11-20', 'field': 'DEMAND', 'value': 35},
+                    {'date': '2026-11-20', 'field': 'IMPRESSIONS', 'value': 60},
+                ]}]}
+
+        with (TemporaryDirectory() as directory, browser_server(directory) as server,
+              patch('analytics.request', side_effect=report) as request, sync_playwright() as tools):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 950}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            open_research = page.get_by_role('button', name='GEO Research', exact=True)
+            open_research.click()
+            research_dialog = page.get_by_role('dialog', name='GEO Research')
+            source = research_dialog.get_by_text('Загрузить данные поисковой системы', exact=True)
+            source.click()
+            research_dialog.get_by_label('Период API от').fill('2026-11-15')
+            research_dialog.get_by_label('Период API до').fill('2026-11-20')
+            research_dialog.get_by_label('Название отчёта API').fill('Google evidence')
+            research_dialog.get_by_label('Ресурс поисковой системы').fill('sc-domain:example.org')
+            research_dialog.get_by_label('Страны отчёта').fill('BR')
+            secret = research_dialog.get_by_label('OAuth Access Token', exact=True)
+            secret.fill('synthetic_source_oauth_token')
+            load_report = research_dialog.get_by_role('button', name='Загрузить отчёт API')
+            load_report.click()
+            expect(research_dialog.get_by_role('cell', name='garden gsc', exact=True)).to_be_visible()
+            expect(research_dialog.get_by_role('columnheader', name='Показы сайта', exact=True)).to_be_visible()
+            expect(secret).to_have_value('')
+
+            page.reload()
+            open_research.click()
+            source.click()
+            restore = research_dialog.get_by_role('button', name='Подставить параметры выбранного отчёта')
+            restore.click()
+            expect(research_dialog.get_by_label('Ресурс поисковой системы')).to_have_value('sc-domain:example.org')
+            expect(research_dialog.get_by_label('Страны отчёта')).to_have_value('BR')
+            expect(secret).to_have_value('')
+            self.assertEqual(request.call_count, 1)
+
+            research_dialog.get_by_label('Источник GEO').select_option('yandex')
+            research_dialog.get_by_label('Регион Яндекс Вебмастера').select_option('1')
+            research_dialog.get_by_label('Название отчёта API').fill('Yandex evidence')
+            research_dialog.get_by_label('Ресурс поисковой системы').fill('https:example.org:443')
+            secret.fill('synthetic_source_oauth_token')
+            load_report.click()
+            expect(research_dialog.get_by_role('columnheader', name='Спрос за день', exact=True)).to_be_visible()
+            expect(research_dialog.get_by_role('cell', name='garden yandex', exact=True)).to_be_visible()
+
+            research_dialog.get_by_text('Объединить наборы', exact=True).click()
+            research_dialog.get_by_label('Наборы для объединения').select_option(label=['Google evidence', 'Yandex evidence'])
+            research_dialog.get_by_label('Название объединённого исследования').fill('Combined evidence')
+            research_dialog.get_by_role('button', name='Создать объединённое исследование').click()
+            expect(research_dialog.get_by_role('cell', name='garden gsc', exact=True)).to_be_visible()
+            expect(research_dialog.get_by_role('cell', name='garden yandex', exact=True)).to_be_visible()
+            with page.expect_download() as downloaded:
+                research_dialog.get_by_role('button', name='Скачать Excel').click()
+            with ZipFile(downloaded.value.path()) as book:
+                strings = book.read('xl/sharedStrings.xml')
+                self.assertIn(b'Google Search Console', strings)
+                self.assertIn('Яндекс Вебмастер'.encode(), strings)
+            with server.store.connect() as db:
+                self.assertNotIn('synthetic_source_oauth_token', '\n'.join(db.iterdump()))
+            self.assertEqual(request.call_count, 3)
+            browser.close()
+
     def test_geo_comparison_persists_filters_and_exports_excel_and_a_project(self):
         from test_research import HEADER
 

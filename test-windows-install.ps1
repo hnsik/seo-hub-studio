@@ -254,6 +254,23 @@ Path(sys.argv[1]).write_bytes(example_font())
         $report.RawContentLength -lt 100) {
         throw 'The installed editor did not save and export the GEO comparison.'
     }
+    $options = Invoke-RestMethod -Uri "$origin/api/research/source-options" -TimeoutSec 10
+    $sourceScript = Invoke-WebRequest -Uri "$origin/research-sources.js" -TimeoutSec 10
+    if (225 -notin $options.yandex_regions.id -or $sourceScript.Content -notmatch 'research/source') {
+        throw 'The installed editor is missing the GEO provider controls.'
+    }
+    $otherDataset = Invoke-RestMethod -Method Post -Uri "$origin/api/research/import?name=Second%20fixture" `
+        -Headers $headers -InFile $researchFixture -ContentType 'application/octet-stream' -TimeoutSec 10
+    $mergeBody = @{ name = 'Combined fixture'; datasets = @($dataset.id, $otherDataset.id) } | ConvertTo-Json -Compress
+    $merged = Invoke-RestMethod -Method Post -Uri "$origin/api/research/combine" -Headers $headers `
+        -Body $mergeBody -ContentType 'application/json' -TimeoutSec 10
+    $query = @{ id = $merged.id; weights = @{ demand = 1; trend = 0; competition = 0; content = 0; gap = 0; difficulty = 0 } } |
+        ConvertTo-Json -Depth 4 -Compress
+    $observations = Invoke-RestMethod -Method Post -Uri "$origin/api/research/query" -Headers $headers `
+        -Body $query -ContentType 'application/json' -TimeoutSec 10
+    if ($observations.total -ne 1 -or $observations.rows[0].volume -ne 42) {
+        throw 'The installed editor did not merge GEO observations without duplicates.'
+    }
     $publishedProject = $inserted.project
     $body = @{ id = $publishedProject.id; revision = $publishedProject.revision; provider = 'vercel';
         target = 'prj_SmokeTest'; mode = 'preview'; due = ([DateTimeOffset]::UtcNow.AddHours(1).ToUnixTimeSeconds()) } |

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from research import (FACTORS, comparisons, comparison_filters, create_tables, draft_project, export_csv,
+from research import (FACTORS, combine_datasets, comparisons, comparison_filters, create_tables, draft_project, export_csv,
                       export_excel, read_csv, save_comparison, save_dataset, select_rows, weights_from)
 from storage import Store, clean
 
@@ -89,6 +89,22 @@ class ResearchTests(unittest.TestCase):
         self.assertNotIn(rows[0]['source'], str(result))
         with self.assertRaises(ValueError):
             draft_project(rows, 1)
+
+    def test_combine_deduplicates_legacy_observations_and_rejects_conflicting_values(self):
+        rows = read_csv((HEADER + ',site_impressions\n' + ROW + ',\n' +
+                         'MX,es-MX,yandex,huerto,Yandex,2026-11-26,20').encode())
+        legacy = {field: value for field, value in rows[0].items() if not field.startswith('site_')}
+        legacy.pop('period_start')
+        with TemporaryDirectory() as directory, Store(directory).connect() as db:
+            create_tables(db)
+            first = save_dataset(db, 'Legacy data', [legacy])['id']
+            second = save_dataset(db, 'Mixed data', rows)['id']
+            conflict = save_dataset(db, 'Conflict', [dict(rows[1], site_impressions=40)])['id']
+            result = combine_datasets(db, 'Combined', [first, second])
+            self.assertEqual(result['rows'], rows)
+            with self.assertRaisesRegex(ValueError, 'разные показатели'):
+                combine_datasets(db, 'Conflicted', [first, second, conflict])
+            self.assertIsNone(db.execute("SELECT 1 FROM research WHERE name='Conflicted'").fetchone())
 
     def test_incorrect_data_rejected(self):
         for row in (ROW.replace('google', 'unknown'), ROW.replace('2026-11-25', '2026-02-30'), ROW + ',extra'):

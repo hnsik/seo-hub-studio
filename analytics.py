@@ -185,16 +185,21 @@ def access_token(data):
 def number(value):
     return value if type(value) in (int, float) and isfinite(value) and value >= 0 else None
 
-def google(property_id, token, start, end, dimension):
+def google_query(property_id, token, parameters):
     if not external(property_id) and not re.fullmatch(r'sc-domain:[\w.-]+', property_id):
         raise ValueError('Укажите точный URL ресурса Search Console или sc-domain:example.com.')
+    return request('google', '/webmasters/v3/sites/' + quote(property_id, safe='') + '/searchAnalytics/query',
+                   token, parameters)
+
+
+def google(property_id, token, start, end, dimension):
     if dimension not in DIMENSIONS:
         raise ValueError('Выберите параметр разбивки отчёта.')
     dimensions = ['query', 'page'] if dimension == 'query_page' else [dimension]
     limit = DAILY_LIMIT if dimension == 'date' else LIMIT
-    response = request('google', '/webmasters/v3/sites/' + quote(property_id, safe='') + '/searchAnalytics/query',
-                       token, {'startDate': str(start), 'endDate': str(end), 'dimensions': dimensions,
-                               'rowLimit': limit, 'type': 'web', 'dataState': 'final'})
+    response = google_query(property_id, token, {'startDate': str(start), 'endDate': str(end),
+                                                 'dimensions': dimensions, 'rowLimit': limit,
+                                                 'type': 'web', 'dataState': 'final'})
     observations = response.get('rows', [])
     if not isinstance(observations, list):
         raise ProviderError('invalid_response', 'Google вернул отчёт неожиданного формата.')
@@ -212,15 +217,19 @@ def google(property_id, token, start, end, dimension):
             rows[-1]['page'] = keys[1]
     return rows, str(start), str(end)
 
-def yandex(host_id, token, start, end, device, dimension='query'):
+def yandex_host_path(host_id, token):
     if not re.fullmatch(r'https?:[^\s/:?#]+:\d{1,5}', host_id):
         raise ValueError('Введите Host ID Яндекс Вебмастера, например https:example.com:443.')
-    if device not in YANDEX_DEVICES:
-        raise ValueError('Выберите тип устройства.')
     user_id = request('yandex', '/v4/user', token).get('user_id')
     if type(user_id) is not int or user_id <= 0:
         raise ProviderError('invalid_response', 'Яндекс не вернул идентификатор пользователя.')
-    path = f'/v4/user/{user_id}/hosts/{quote(host_id, safe="")}/search-queries/'
+    return f'/v4/user/{user_id}/hosts/{quote(host_id, safe="")}'
+
+
+def yandex(host_id, token, start, end, device, dimension='query'):
+    if device not in YANDEX_DEVICES:
+        raise ValueError('Выберите тип устройства.')
+    path = yandex_host_path(host_id, token) + '/search-queries/'
     options = [('device_type_indicator', device)]
     options.extend(('query_indicator', value) for value in YANDEX_METRICS)
     if dimension == 'date':

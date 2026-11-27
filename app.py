@@ -77,6 +77,7 @@ import publishing
 import scheduled_publish
 import vercel_rollbacks
 import research
+import research_providers
 import trends
 import finance
 import activity
@@ -369,12 +370,14 @@ class Handler(BaseHTTPRequestHandler):
                 ident = path.removeprefix('/api/publications/')
                 with store.connect() as db:
                     return self.json(publishing.list_deployments(db, ident))
+            if path == '/api/research/source-options':
+                return self.json(research_providers.source_options())
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
             if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/desktop-updates.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/api-spend.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
-            if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
+            if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js', '/research-sources.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
                         '/import-capture.js', '/import-measurements.js', '/import-queue.js'}:
                 return self.file(WEB / path[1:])
@@ -550,6 +553,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('Некорректная страница результатов.')
             result['rows'] = result['rows'][offset:offset + keyword_research.PAGE_SIZE]
             return self.json(result)
+        if path == '/api/research/source':
+            name, rows, source = research_providers.load(data)
+            with store.connect() as db:
+                dataset = research.save_dataset(db, name, rows, source)
+            return self.json({'id': dataset['id'], 'name': name, 'source': source}, 201)
+        if path == '/api/research/combine':
+            with store.connect() as db:
+                dataset = research.combine_datasets(db, data.get('name'), data.get('datasets'))
+            return self.json({'id': dataset['id'], 'name': dataset['name']}, 201)
         if path in {'/api/research/comparisons', '/api/research/comparisons/save'}:
             with store.connect() as db:
                 dataset = data.get('id')
@@ -571,14 +583,14 @@ class Handler(BaseHTTPRequestHandler):
             if path.endswith('/export'):
                 return self.reply(research.export_csv(rows), 'text/csv; charset=utf-8', download='geo-research.csv')
             if path.endswith('/export-xlsx'):
-                return self.reply(research.export_excel(dataset['name'], rows, filters, weights),
+                return self.reply(research.export_excel(dataset['name'], rows, filters, weights, dataset['source']),
                                   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                                   download='geo-research.xlsx')
             offset = data.get('offset', 0)
             if type(offset) is not int or offset < 0:
                 raise ValueError('Некорректная страница результатов.')
             return self.json({'total': len(rows), 'rows': rows[offset:offset + 50],
-                              'countries': research.summarize_countries(rows)})
+                              'countries': research.summarize_countries(rows), 'source': dataset['source']})
         if path == '/api/publish':
             project = store.get(data.get('id'))
             if project['revision'] != data.get('revision'):

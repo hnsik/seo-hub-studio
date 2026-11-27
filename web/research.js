@@ -44,7 +44,11 @@ $('research').onclick = action(async () => {
   const results = element('div', undefined, 'geo-table');
   const pages = element('div', undefined, 'segments');
   const saved = element('select');
+  const mergeSelection = element('select');
+  mergeSelection.multiple = true;
+  mergeSelection.size = 4;
   const countryNames = new Intl.DisplayNames('ru', {type: 'region'});
+  const siteNumber = new Intl.NumberFormat('ru', {maximumFractionDigits: 2});
   const filters = {};
   const weights = {};
   let comparisons = [];
@@ -77,6 +81,10 @@ $('research').onclick = action(async () => {
     ['legal', 'Правовой статус из CSV'], ['date', 'Дата'], ['source', 'Источник'],
     ['region', 'Регион'], ['city', 'Город'], ['device', 'Устройство']
   ];
+  const siteColumns = [
+    ['site_impressions', 'Показы сайта'], ['site_clicks', 'Клики сайта'], ['site_ctr', 'CTR сайта, %'],
+    ['site_position', 'Средняя позиция сайта'], ['period_start', 'Начало периода']
+  ];
 
   function table(rows, columns, request) {
     const view = element('table');
@@ -96,7 +104,8 @@ $('research').onclick = action(async () => {
       const tr = body.insertRow();
       for (const [key] of columns) {
         const cell = tr.insertCell();
-        cell.textContent = row[key] === '' || row[key] === null ? '—' : String(row[key]);
+        const value = row[key] ?? '';
+        cell.textContent = value === '' ? '—' : key.startsWith('site_') ? siteNumber.format(value) : String(value);
       }
       if (request) {
         const draft = element('button', 'Создать черновик');
@@ -130,13 +139,20 @@ $('research').onclick = action(async () => {
     results.replaceChildren();
     pages.replaceChildren();
     if (!picker.value) {
-      report.textContent = 'Загрузите CSV, чтобы увидеть показатели.';
+      sourcePanel.setSource(null);
+      report.textContent = 'Загрузите CSV или отчёт поисковой системы.';
       return;
     }
     report.textContent = 'Фильтруем данные…';
     const request = payload();
     const result = await api('research/query', request);
     if (sequence !== generation) return;
+    sourcePanel.setSource(result.source ? {...result.source, name: picker.selectedOptions[0].textContent} : null);
+    if (result.source) {
+      const {provider, target, start, end, region, limited} = result.source;
+      results.append(element('p', [geoSourceNames[provider], target, region, `${start} — ${end}`,
+        limited ? 'Достигнут предел объёма отчёта' : ''].filter(Boolean).join(' · ')));
+    }
     if (!result.rows.length) {
       report.textContent = 'По этим фильтрам строк нет.';
       return;
@@ -150,7 +166,11 @@ $('research').onclick = action(async () => {
       ]));
       results.append(summary);
     }
-    results.append(table(result.rows, columns, request));
+    const resultColumns = columns.map(([key, title]) => [key,
+      key === 'volume' && result.source?.provider === 'yandex' ? 'Спрос за день' : title]);
+    if (result.source || result.rows.some(row => row.site_impressions != null || row.site_clicks != null
+        || row.site_ctr != null || row.site_position != null)) resultColumns.push(...siteColumns);
+    results.append(table(result.rows, resultColumns, request));
     pages.append(pageButton('Назад', -50, offset === 0),
       pageButton('Далее', 50, offset + 50 >= result.total));
   }
@@ -158,7 +178,12 @@ $('research').onclick = action(async () => {
   async function reload(selected) {
     const datasets = await api('research');
     picker.replaceChildren(new Option('Выберите исследование', ''));
-    for (const entry of datasets) picker.add(new Option(entry.name, entry.id));
+    mergeSelection.replaceChildren();
+    for (const entry of datasets) {
+      picker.add(new Option(entry.name, entry.id));
+      mergeSelection.add(new Option(entry.name, entry.id));
+    }
+    combineButton.disabled = datasets.length < 2;
     if (selected || datasets.length) picker.value = selected || datasets[0].id;
     offset = 0;
     await Promise.all([loadComparisons(), refresh()]);
@@ -173,6 +198,40 @@ $('research').onclick = action(async () => {
     for (const item of list) saved.add(new Option(item.name, item.id));
     saved.disabled = !list.length;
   }
+
+  async function showNewDataset(id) {
+    for (const input of Object.values(filters)) input.value = '';
+    await reload(id);
+  }
+
+  const sourcePanel = researchSourcePanel(showNewDataset);
+  const combinePanel = element('details');
+  const combineName = element('input');
+  combineName.maxLength = 140;
+  combineName.required = true;
+  const combineFields = element('div', undefined, 'geo-fields');
+  const combineStatus = element('p');
+  combineStatus.setAttribute('role', 'status');
+  const combineButton = element('button', 'Создать объединённое исследование');
+  combineButton.disabled = true;
+  combineButton.onclick = async () => {
+    if (!combineName.reportValidity()) return;
+    combineButton.disabled = true;
+    try {
+      const result = await api('research/combine', {name: combineName.value,
+        datasets: [...mergeSelection.selectedOptions].map(option => option.value)});
+      await showNewDataset(result.id);
+      combineName.value = '';
+      combineStatus.textContent = 'Объединённое исследование сохранено.';
+    } catch (error) {
+      combineStatus.textContent = error.message;
+    } finally {
+      combineButton.disabled = mergeSelection.options.length < 2;
+    }
+  };
+  combineFields.append(label('Наборы для объединения', mergeSelection),
+    label('Название объединённого исследования', combineName), combineButton);
+  combinePanel.append(element('summary', 'Объединить наборы'), combineFields, combineStatus);
 
   const csvHint = element('small', 'UTF-8 CSV с колонками country, language, engine, query, source, date. Частотность и оценки добавляются отдельными колонками. Формат описан в README.');
   const upload = element('button', 'Загрузить CSV');
@@ -244,6 +303,7 @@ $('research').onclick = action(async () => {
   const apply = element('button', 'Сравнить GEO');
   apply.onclick = () => { offset = 0; refresh().catch(showError); };
   picker.onchange = () => {
+    sourcePanel.setSource(null);
     apply.onclick();
     loadComparisons().catch(showError);
   };
@@ -599,7 +659,7 @@ $('research').onclick = action(async () => {
     report.textContent = 'Сценарный расчёт по заданным допущениям';
   };
   controls.append(apply, keywordButton, competitionButton, clusterButton, trendButton, forecastButton, exportButton, excelButton);
-  dialog('GEO Research', [uploadFields, csvHint, label('Сохранённые исследования', picker),
+  dialog('GEO Research', [uploadFields, csvHint, sourcePanel.panel, combinePanel, label('Сохранённые исследования', picker),
     filterFields, weightsBox, comparisonBox, controls, report, results, pages]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => $('dialog').classList.remove('geo-dialog'), { once: true });

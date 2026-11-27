@@ -13,11 +13,15 @@ from render import LANG
 REQUIRED = ('country', 'language', 'engine', 'query', 'source', 'date')
 FACTORS = ('demand', 'trend', 'competition', 'content', 'gap', 'difficulty')
 SERP_FACTORS = ('serp_quality', 'serp_intent', 'serp_strength', 'serp_links', 'serp_coverage', 'serp_technical')
+SITE_COUNTS = ('site_impressions', 'site_clicks')
+SITE_METRICS = (*SITE_COUNTS, 'site_ctr', 'site_position')
 OPTIONAL = ('region', 'city', 'device', 'volume', 'trend', 'competition', 'content',
-            'gap', 'difficulty', 'competitors', 'legal', 'seed_query', 'relation', 'interest', 'interest_scale') + SERP_FACTORS
+            'gap', 'difficulty', 'competitors', 'legal', 'seed_query', 'relation', 'interest', 'interest_scale',
+            *SERP_FACTORS, 'period_start', *SITE_METRICS)
 FIELDS = REQUIRED + OPTIONAL
 REPORT_FIELDS = FIELDS + ('score', 'coverage')
 FILTER_FIELDS = ('country', 'language', 'engine', 'query', 'region', 'city', 'device', 'after', 'before')
+OBSERVATION_FIELDS = (*REQUIRED, 'region', 'city', 'device', 'period_start', 'seed_query', 'relation', 'interest_scale')
 MAX_ROWS = 2000
 LIMIT = 2 * 1024 * 1024
 
@@ -30,22 +34,57 @@ def create_tables(db):
         settings TEXT NOT NULL
     )''')
     db.execute('CREATE INDEX IF NOT EXISTS geo_comparisons_dataset ON geo_comparisons(dataset)')
+    db.execute('''CREATE TABLE IF NOT EXISTS geo_sources (
+        dataset TEXT PRIMARY KEY REFERENCES research(id), metadata TEXT NOT NULL
+    )''')
 
 def list_datasets(db):
     return [dict(row) for row in db.execute('SELECT id,name FROM research ORDER BY rowid DESC')]
 
 def get_dataset(db, ident):
-    row = db.execute('SELECT * FROM research WHERE id=?', (ident,)).fetchone()
+    row = db.execute('''SELECT research.*, geo_sources.metadata FROM research
+                        LEFT JOIN geo_sources ON geo_sources.dataset=research.id WHERE research.id=?''', (ident,)).fetchone()
     if not row:
         raise KeyError('Исследование не найдено.')
-    return dict(id=row['id'], name=row['name'], rows=json.loads(row['body']))
+    return dict(id=row['id'], name=row['name'], rows=json.loads(row['body']),
+                source=json.loads(row['metadata']) if row['metadata'] else None)
 
-def save_dataset(db, name, rows):
-    if not isinstance(name, str) or not name.strip() or len(name) > 140:
+def dataset_name(name):
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 140:
         raise ValueError('Укажите название исследования длиной до 140 символов.')
+    return name.strip()
+
+
+def save_dataset(db, name, rows, source=None):
+    name = dataset_name(name)
     ident = uuid4().hex
-    db.execute('INSERT INTO research VALUES (?,?,?)', (ident, name.strip(), json.dumps(rows, ensure_ascii=False)))
-    return dict(id=ident, name=name.strip(), rows=rows)
+    db.execute('INSERT INTO research VALUES (?,?,?)', (ident, name, json.dumps(rows, ensure_ascii=False)))
+    if source is not None:
+        db.execute('INSERT INTO geo_sources VALUES (?,?)', (ident, json.dumps(source, ensure_ascii=False)))
+    return dict(id=ident, name=name, rows=rows, source=source)
+
+
+def combine_datasets(db, name, identifiers):
+    name = dataset_name(name)
+    if not isinstance(identifiers, list) or any(not isinstance(ident, str) for ident in identifiers):
+        raise ValueError('Выберите сохранённые исследования.')
+    identifiers = list(dict.fromkeys(identifiers))
+    if len(identifiers) < 2:
+        raise ValueError('Для объединения выберите два или больше исследований.')
+    combined = {}
+    for ident in identifiers:
+        for row in get_dataset(db, ident)['rows']:
+            key = tuple(row.get(field) or '' for field in OBSERVATION_FIELDS)
+            evidence = {field: row.get(field) for field in FIELDS}
+            evidence.update(zip(OBSERVATION_FIELDS, key))
+            if key in combined:
+                if any(combined[key][field] != evidence[field] for field in FIELDS if field not in OBSERVATION_FIELDS):
+                    raise ValueError('В выбранных наборах есть разные показатели для одного наблюдения.')
+                continue
+            if len(combined) >= MAX_ROWS:
+                raise ValueError(f'Один набор поддерживает до {MAX_ROWS} строк.')
+            combined[key] = evidence
+    return save_dataset(db, name, list(combined.values()))
 
 def read_csv(payload):
     try:
@@ -95,9 +134,13 @@ def validate_row(raw):
     if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', row['date']):
         raise ValueError('дата в формате YYYY-MM-DD')
     try:
-        date.fromisoformat(row['date'])
+        end = date.fromisoformat(row['date'])
+        if row['period_start']:
+            start = date.fromisoformat(row['period_start'])
+            if start.isoformat() != row['period_start'] or start > end:
+                raise ValueError
     except ValueError as exc:
-        raise ValueError('указана несуществующая дата') from exc
+        raise ValueError('даты наблюдения должны быть в формате YYYY-MM-DD и идти по порядку') from exc
     row['relation'] = row['relation'].lower()
     if row['relation'] not in {'', 'direct', 'suggestion', 'related'}:
         raise ValueError('relation: direct, suggestion или related')
@@ -106,12 +149,12 @@ def validate_row(raw):
     if row['interest'] and not row['interest_scale']:
         raise ValueError('для индекса интереса укажите общую шкалу в interest_scale')
     for field in ('volume', 'competitors', 'trend', 'competition', 'content', 'gap', 'difficulty',
-                  'interest', *SERP_FACTORS):
+                  'interest', *SERP_FACTORS, *SITE_METRICS):
         value = row[field]
         if not value:
             row[field] = None
             continue
-        if field in {'volume', 'competitors'}:
+        if field in ('volume', 'competitors', *SITE_COUNTS):
             if not re.fullmatch(r'\d{1,12}', value):
                 raise ValueError(f'{field} должно быть целым неотрицательным числом')
             row[field] = int(value)
@@ -120,7 +163,8 @@ def validate_row(raw):
             number = float(value)
         except ValueError as exc:
             raise ValueError(f'{field} должно быть числом') from exc
-        lower, upper = (-100, 100) if field == 'trend' else (0, 100)
+        lower = -100 if field == 'trend' else 0
+        upper = 1_000_000 if field == 'site_position' else 100
         if not isfinite(number) or not lower <= number <= upper:
             raise ValueError(f'{field} должно быть от {lower} до {upper}')
         row[field] = number
@@ -249,7 +293,7 @@ def export_csv(rows):
     return output.getvalue().encode('utf-8-sig')
 
 
-def export_excel(dataset, rows, filters, weights):
+def export_excel(dataset, rows, filters, weights, source=None):
     try:
         from xlsxwriter import Workbook
     except ImportError as exc:
@@ -274,11 +318,19 @@ def export_excel(dataset, rows, filters, weights):
         settings.set_column(0, 0, 25)
         settings.set_column(1, 1, 48)
         settings.write_row(0, 0, ('Исследование', dataset), heading)
-        settings.write_row(2, 0, ('Активный фильтр', 'Значение'), heading)
+        offset = 2
+        if source:
+            settings.write_row(offset, 0, ('Источник отчёта', 'Значение'), heading)
+            for key in ('provider', 'target', 'start', 'end', 'country', 'device', 'query', 'region_id', 'language'):
+                if source.get(key):
+                    offset += 1
+                    settings.write_row(offset, 0, (key, source[key]))
+            offset += 2
+        settings.write_row(offset, 0, ('Активный фильтр', 'Значение'), heading)
         applied = [(key, filters[key]) for key in FILTER_FIELDS if filters.get(key)]
-        for index, entry in enumerate(applied, 3):
+        for index, entry in enumerate(applied, offset + 1):
             settings.write_row(index, 0, entry)
-        row = len(applied) + 4
+        row = len(applied) + offset + 2
         settings.write_row(row, 0, ('Фактор Opportunity Score', 'Вес'), heading)
         for index, factor in enumerate(FACTORS, row + 1):
             settings.write_row(index, 0, (factor, weights[factor]))
