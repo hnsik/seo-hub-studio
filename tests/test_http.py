@@ -5,7 +5,7 @@ from threading import Thread
 from zipfile import ZipFile
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from app import make_server
 from mcp_proposals import propose
@@ -39,6 +39,62 @@ class HttpTests(unittest.TestCase):
             return response.status, payload
         finally:
             with_connection.close()
+
+    def test_paid_ai_route_reserves_before_network_and_rejects_at_the_cap(self):
+        project = self.server.store.list()[0]
+        ident = project['id']
+        estimate = dict(id=ident, provider='openai', model='studio-fixture', operation='text',
+                        currency='USD', amount='0.04', revision=0)
+        cap = dict(id=ident, scope='project', period='day', currency='USD', amount='0.04', revision=0)
+        self.assertEqual(self.request('/api/spend/rate', estimate)[0], 200)
+        self.assertEqual(self.request('/api/spend/limit', cap)[0], 200)
+        quote = self.request('/api/spend/quote', estimate)[1]['estimate']['confirmation']
+        data = dict(id=ident, revision=project['revision'], field='title', operation='rewrite', provider='openai',
+                    model='studio-fixture', key='synthetic_api_key', confirmed=True)
+        response = Mock(status=200)
+        response.read.return_value = json.dumps({'output': [{'type': 'message',
+            'content': [{'type': 'output_text', 'text': 'New demo title'}]}]}).encode()
+        connection = Mock()
+        connection.getresponse.return_value = response
+
+        def verify_reservation(*args, **kwargs):
+            with self.server.store.connect() as db:
+                row = db.execute('SELECT state,estimate FROM api_spend').fetchone()
+                self.assertEqual(tuple(row), ('reserved', 40000))
+
+        connection.request.side_effect = verify_reservation
+        with patch('ai_content.HTTPSConnection', return_value=connection) as provider:
+            self.assertEqual(self.request('/api/ai/generate', data)[0], 409)
+            provider.assert_not_called()
+            ready, reply = self.request('/api/ai/generate', dict(data, budget_quote=quote))
+            self.assertEqual((ready, reply['candidate']), (200, 'New demo title'))
+            self.assertEqual(self.request('/api/ai/generate', dict(data, budget_quote=quote))[0], 409)
+            provider.assert_called_once()
+        events = self.request('/api/spend/report', {'id': ident})[1]['events']
+        self.assertEqual([(row['state'], row['estimate']) for row in events], [('estimated', 40000)])
+        self.assertNotIn(data['key'], json.dumps(events))
+
+    def test_image_and_reconstruction_share_the_same_provider_guard(self):
+        project = self.server.store.get(self.server.store.list()[0]['id'])
+        ident = project['id']
+        picture = next(block for block in project['blocks'] if block.get('image'))
+        cap = dict(id=ident, scope='provider', provider='openai', period='day', currency='USD', amount='0', revision=0)
+        self.assertEqual(self.request('/api/spend/limit', cap)[0], 200)
+        data = dict(id=ident, budget_project=ident, provider='openai', model='studio-fixture',
+                    key='synthetic_api_key', confirmed=True)
+        with (patch('ai_content.HTTPSConnection') as provider,
+              patch('ai_content.vision_image', return_value=b'fixture'),
+              patch('design_reconstruction.source_image', return_value=b'fixture') as source):
+            alt = dict(data, revision=project['revision'], operation='describe_image', field='alt', block=picture['id'])
+            self.assertEqual(self.request('/api/ai/generate', alt)[0], 409)
+            self.assertEqual(self.request('/api/ai/images/generate', dict(data, purpose='logo',
+                                                                        ratio='1:1', prompt='Test logo'))[0], 409)
+            self.assertEqual(self.request('/api/design-reconstruction/draft', dict(data, goal='Test site',
+                                                                                  language='en'))[0], 409)
+            self.assertEqual(self.request('/api/design-reconstruction/draft', dict(data, goal='Test site',
+                                                                                  budget_project=None, language='en'))[0], 409)
+            self.assertEqual(source.call_count, 2)
+            provider.assert_not_called()
 
     def test_telegram_api_requires_same_origin_and_explicit_test_confirmation(self):
         from test_telegram_notifications import CHAT, TOKEN

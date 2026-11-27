@@ -87,6 +87,9 @@ $('finance').onclick = action(async () => {
     }));
     results.replaceChildren();
     nav.replaceChildren();
+    for (const item of data.actual_costs) {
+      results.append(element('p', `${item.currency} · расходы сегодня (UTC) ${money(item.today)} · расходы проекта за весь период ${money(item.lifetime)}`));
+    }
     for (const item of data.totals) {
       const line = `${item.currency} · расходы ${money(item.cost)} · оценка ${money(item.estimate)} · доход ${money(item.revenue)} · чистая прибыль ${money(item.profit)}`;
       results.append(element('strong', line), element('small', `ROI: ${item.roi === null ? '—' : item.roi + '%'} · EPC: ${item.epc ?? '—'} · конверсии: ${item.conversions}`));
@@ -117,17 +120,20 @@ $('finance').onclick = action(async () => {
     finally { add.disabled = false; }
   };
   const exportButton = element('button', 'Скачать CSV');
-  exportButton.onclick = async () => {
+  const excelButton = element('button', 'Скачать Excel');
+  async function downloadReport(route, filename) {
     try {
-      const blob = await api('finance/export', {id: project.id});
+      const blob = await api('finance/' + route, {id: project.id});
       const url = URL.createObjectURL(blob);
       const link = element('a');
       link.href = url;
-      link.download = 'finance.csv';
+      link.download = filename;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch (error) { showError(error); }
-  };
+  }
+  exportButton.onclick = () => downloadReport('export', 'finance.csv');
+  excelButton.onclick = () => downloadReport('export-xlsx', 'finance.xlsx');
   const file = element('input');
   file.type = 'file';
   file.accept = '.csv,text/csv';
@@ -146,7 +152,7 @@ $('finance').onclick = action(async () => {
   };
   month.onchange = () => { offset = 0; saveBudget.disabled = true; refresh().catch(showError); };
   dialog('Финансы проекта', [element('small', 'Суммы вводятся вручную. Итоги считаются отдельно по каждой валюте.'), editing,
-    add, label('Месяц отчёта', month), budgets, exportButton, label('CSV с операциями', file), upload, statusLine, results, nav]);
+    add, label('Месяц отчёта', month), budgets, exportButton, excelButton, label('CSV с операциями', file), upload, statusLine, results, nav]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => $('dialog').classList.remove('geo-dialog'), { once: true });
   await refresh();

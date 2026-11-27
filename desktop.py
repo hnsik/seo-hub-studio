@@ -59,7 +59,7 @@ def run(argv=None):
     view.setPage(page)
 
     def download(request):
-        filename, _ = QFileDialog.getSaveFileName(view, 'Сохранить ZIP', request.suggestedFileName(), 'ZIP (*.zip)')
+        filename, _ = QFileDialog.getSaveFileName(view, 'Сохранить файл', request.suggestedFileName())
         if not filename:
             request.cancel()
             return

@@ -104,6 +104,16 @@ function Test-InstalledEditor {
     if ($updateScript.Content -notmatch 'updates/check' -or $updateStatus.installed_version -notmatch '^\d+\.\d+\.\d+$') {
         throw 'The installed update panel or version is unavailable.'
     }
+    $spendScript = Invoke-WebRequest -Uri "$origin/api-spend.js" -TimeoutSec 10
+    $financeBody = @{id = $page.id} | ConvertTo-Json -Compress
+    $spendReport = Invoke-RestMethod -Method Post -Uri "$origin/api/spend/report" -Headers $headers `
+        -Body $financeBody -ContentType 'application/json' -TimeoutSec 10
+    $excel = Invoke-WebRequest -Method Post -Uri "$origin/api/finance/export-xlsx" -Headers $headers `
+        -Body $financeBody -ContentType 'application/json' -TimeoutSec 10
+    if ($spendScript.Content -notmatch 'spend/quote' -or $spendReport.total -ne 0 -or
+        $excel.Headers['Content-Disposition'] -notmatch 'finance\.xlsx') {
+        throw 'Installed spending controls or Excel export are unavailable.'
+    }
     $code = @{
         id = $page.id; revision = $page.revision; page = ''; html = '<p>A local code check</p>';
         css = '@media (max-width: 599px) { p { color: #334455 } }'; js = ''; preview = $false

@@ -1,8 +1,8 @@
 """Project ledger. Amounts are stored as integer hundredths per currency."""
 import csv
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
-from io import StringIO
+from io import BytesIO, StringIO
 import re
 from uuid import uuid4
 
@@ -108,7 +108,12 @@ def report(db, project, month, offset=0):
         spent = costs.get(row['currency'], 0)
         remaining = row['amount'] - spent if row['amount'] is not None else None
         budgets.append(dict(row, spent=spent, remaining=remaining))
-    return dict(entries=[dict(row) for row in entries], totals=totals, total=total, budgets=budgets)
+    today = datetime.now(UTC).date().isoformat()
+    actual_costs = [dict(row) for row in db.execute('''SELECT currency,sum(amount) AS lifetime,
+        sum(CASE WHEN day=? THEN amount ELSE 0 END) AS today FROM finance_entries
+        WHERE project=? AND kind='cost' GROUP BY currency ORDER BY currency''', (today, project))]
+    return dict(entries=[dict(row) for row in entries], totals=totals, total=total, budgets=budgets,
+                actual_costs=actual_costs, utc_day=today)
 
 def import_csv(db, project, payload):
     try:
@@ -144,3 +149,31 @@ def export(db, project):
             values['note'] = "'" + values['note']
         writer.writerow([values[key] for key in keys])
     return handle.getvalue().encode('utf-8-sig')
+
+
+def export_excel(db, project):
+    try:
+        from xlsxwriter import Workbook
+    except ImportError as exc:
+        raise ValueError('Для экспорта Excel установите зависимости из requirements-code.txt.') from exc
+    result = BytesIO()
+    with Workbook(result, {'in_memory': True, 'strings_to_formulas': False, 'strings_to_urls': False}) as workbook:
+        sheet = workbook.add_worksheet('Операции')
+        heading = workbook.add_format({'bold': True, 'bg_color': '#E6EBF7'})
+        currency_format = workbook.add_format({'num_format': '0.00'})
+        sheet.write_row(0, 0, ('Дата', 'Валюта', 'Тип', 'Категория', 'Сумма', 'Клики', 'Конверсии', 'Примечание'), heading)
+        sheet.freeze_panes(1, 0)
+        sheet.set_column(0, 3, 15)
+        sheet.set_column(4, 4, 15, currency_format)
+        sheet.set_column(5, 6, 12)
+        sheet.set_column(7, 7, 50)
+        count = 0
+        for count, row in enumerate(db.execute('SELECT * FROM finance_entries WHERE project=? ORDER BY day,rowid',
+                                               (project,)), 1):
+            if count >= 1_048_576:
+                raise ValueError('Записей слишком много для листа Excel. Используйте CSV.')
+            values = [row[key] for key in CSV_FIELDS]
+            values[4] = row['amount'] / 100
+            sheet.write_row(count, 0, values)
+        sheet.autofilter(0, 0, count, len(CSV_FIELDS) - 1)
+    return result.getvalue()

@@ -101,6 +101,7 @@ async function reconstructionImage(file) {
 }
 
 function openDesignReconstruction(initialUrl) {
+  const budgetProject = state.project;
   const from = comparisonSelect('Референс', [['URL страницы', 'url'], ['Локальный снимок', 'screenshot']]);
   const provider = comparisonSelect('Провайдер', [['OpenAI', 'openai'], ['Google Gemini', 'gemini'], ['Anthropic Claude', 'anthropic']]);
   const link = element('input');
@@ -126,6 +127,7 @@ function openDesignReconstruction(initialUrl) {
   const consent = element('input');
   consent.type = 'checkbox';
   consent.required = true;
+  const cost = apiSpendQuote(budgetProject, provider.input, model, () => 'design', consent);
   const confirmation = element('label');
   const consentText = document.createTextNode('');
   confirmation.append(consentText, consent);
@@ -166,6 +168,7 @@ function openDesignReconstruction(initialUrl) {
     const screenshot = from.input.value === 'screenshot';
     if (![screenshot ? file : link, goal, model, key, language, consent].every(field => field.reportValidity())) return;
     const payload = {provider: provider.input.value, model: model.value, key: key.value,
+      budget_project: budgetProject?.id, budget_quote: cost.confirmation(),
       goal: goal.value, language: language.value, max_tokens: 2000, confirmed: true};
     draft = undefined;
     generate.disabled = saveDraft.disabled = saveTemplate.disabled = true;
@@ -217,7 +220,9 @@ function openDesignReconstruction(initialUrl) {
   saveDraft.onclick = saveTemplate.onclick = complete;
   $('dialog-title').textContent = 'Реконструкция с AI';
   $('dialog-body').replaceChildren(from.field, urlField, fileField, label('Тема и назначение нового сайта', goal),
-    label('Код языка', language), provider.field, label('Модель', model), label('Ключ API', key), confirmation,
+    label('Код языка', language), provider.field, label('Модель', model), label('Ключ API', key));
+  if (budgetProject) $('dialog-body').append(element('small', 'Проект для учёта расходов · ' + budgetProject.name));
+  $('dialog-body').append(cost.panel, confirmation,
     generate, feedback, review, actions);
   from.input.onchange();
   from.input.focus();

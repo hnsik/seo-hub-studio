@@ -32,6 +32,7 @@ from render import WEB, asset_path, audit, export, mobile_audit, mobile_performa
 from site_audit import check_site
 from storage import Conflict, Store, clean
 import ai_content
+import api_spend
 from provider_errors import QuotaExhausted
 import ai_images
 import design_reconstruction
@@ -367,7 +368,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/desktop-updates.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/desktop-updates.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/api-spend.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
@@ -632,7 +633,9 @@ class Handler(BaseHTTPRequestHandler):
             if data.get('game') and data.get('operation') != 'describe_image':
                 with store.connect() as db:
                     context = games.ai_context(games.lookup(db, data['game']))
-            draft = ai_content.make_draft(project, data, context, directory=directory)
+            operation = 'alt' if data.get('operation') == 'describe_image' else 'text'
+            with api_spend.bind(store, project['id'], operation, data):
+                draft = ai_content.make_draft(project, data, context, directory=directory)
             with store.connect() as db:
                 ai_content.save_draft(db, draft)
             return self.json(draft)
@@ -643,7 +646,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(ai_content.apply_draft(store, project, draft, data.get('revision')))
         if path == '/api/ai/images/generate':
             project = store.get(data.get('id'))
-            return self.json(self.server.ai_image_drafts.create(project['id'], data))
+            with api_spend.bind(store, project['id'], 'image', data):
+                result = self.server.ai_image_drafts.create(project['id'], data)
+            return self.json(result)
         if path == '/api/ai/images/keep':
             project = store.get(data.get('id'))
             draft = self.server.ai_image_drafts.get(project['id'], data.get('draft'))
@@ -877,7 +882,23 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 updated = finance.budget(db, project['id'], data)
             return self.json(updated)
-        if path in ('/api/finance/report', '/api/finance/add', '/api/finance/export'):
+        if path in {'/api/spend/report', '/api/spend/quote', '/api/spend/rate', '/api/spend/limit', '/api/spend/settle'}:
+            project = store.get(data.get('id'))['id']
+            action = path.rsplit('/', 1)[1]
+            with store.connect() as db:
+                db.execute('BEGIN' if action in ('report', 'quote') else 'BEGIN IMMEDIATE')
+                if action == 'report':
+                    result = api_spend.report(db, project, data.get('offset', 0))
+                elif action == 'quote':
+                    result = {'estimate': api_spend.evaluate(db, project, api_spend.rate_key(data), api_spend.utc_day())}
+                elif action == 'rate':
+                    result = api_spend.set_rate(db, data)
+                elif action == 'limit':
+                    result = api_spend.set_limit(db, project, data)
+                else:
+                    result = api_spend.settle(db, project, data)
+            return self.json(result)
+        if path in ('/api/finance/report', '/api/finance/add', '/api/finance/export', '/api/finance/export-xlsx'):
             project = store.get(data.get('id'))
             with store.connect() as db:
                 if path.endswith('/report'):
@@ -885,6 +906,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(finance.report(db, project['id'], data.get('month'), data.get('offset', 0)))
                 if path.endswith('/export'):
                     return self.reply(finance.export(db, project['id']), 'text/csv; charset=utf-8', download='finance.csv')
+                if path.endswith('/export-xlsx'):
+                    return self.reply(finance.export_excel(db, project['id']),
+                                      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                      download='finance.xlsx')
                 finance.record(db, project['id'], data)
             return self.json({'saved': True})
         if path == '/api/components/save':
@@ -978,7 +1003,10 @@ class Handler(BaseHTTPRequestHandler):
                 capture = self.server.import_captures.get(data['token'])
                 styles = import_capture.validate_measurements(data.get('styles'), capture.probes)
                 reference = design_reconstruction.source_structure(capture, styles)
-            return self.json(self.server.design_drafts.generate(data, reference))
+            billing = store.get(data['budget_project'])['id'] if data.get('budget_project') else None
+            with api_spend.bind(store, billing, 'design', data):
+                result = self.server.design_drafts.generate(data, reference)
+            return self.json(result)
         if path == '/api/design-reconstruction/create':
             return self.json(self.server.design_drafts.create(store, data.get('draft'), as_template=data.get('template') is True))
         if path == '/api/duplicate':
@@ -1166,6 +1194,7 @@ def make_server(root, port=0):
         link_checks.create_tables(db)
         indexing.create_tables(db)
         finance.create_tables(db)
+        api_spend.create_tables(db)
         rank_tracker.create_tables(db)
         serp_archive.create_tables(db)
         backlinks.create_tables(db)

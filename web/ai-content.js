@@ -46,6 +46,7 @@ $('ai-content').onclick = action(async () => {
   const history = element('select');
   const apply = element('button', 'Применить выбранный черновик', 'primary');
   const submit = element('button', 'Сгенерировать черновик');
+  const cost = apiSpendQuote(project, provider, model, () => operation.value === 'describe_image' ? 'alt' : 'text', consent);
   let entries = await api('ai/drafts/' + project.id);
   const game = element('select');
   game.add(new Option('Без карточки игры', ''));
@@ -62,11 +63,13 @@ $('ai-content').onclick = action(async () => {
 
   function label(title, input) {
     const wrapper = element('label', title);
+    input.setAttribute('aria-label', title);
     wrapper.append(input);
     return wrapper;
   }
 
   operation.onchange = () => {
+    cost.reset();
     const describe = operation.value === 'describe_image';
     if (describe) {
       field.value = 'alt';
@@ -117,7 +120,8 @@ $('ai-content').onclick = action(async () => {
       const draft = await api('ai/generate', { id: project.id, revision: project.revision, block: chosen?.id, page: slug,
         provider: provider.value, operation: operation.value, field: field.value,
         key: key.value, model: model.value, language: language.value, goal: goal.value,
-        game: game.disabled ? '' : game.value, max_tokens: Number(tokens.value), confirmed: consent.checked });
+        game: game.disabled ? '' : game.value, max_tokens: Number(tokens.value), confirmed: consent.checked,
+        budget_quote: cost.confirmation() });
       entries = [draft, ...entries].slice(0, 50);
       listDrafts(draft.id);
     } catch (error) {
@@ -147,7 +151,7 @@ $('ai-content').onclick = action(async () => {
   settings.append(label('Провайдер', provider), label('Модель', model), label('Ключ API', key),
     label('Действие', operation), label('Поле', field), label('Язык', language), label('Макс. токенов ответа', tokens));
   operation.onchange();
-  dialog('AI-редактор', [help, settings, picture, gameField, label('Дополнительное задание и материалы', goal), consentLabel,
+  dialog('AI-редактор', [help, settings, picture, gameField, label('Дополнительное задание и материалы', goal), cost.panel, consentLabel,
     submit, label('История черновиков', history), information, compare, apply]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => { key.value = ''; $('dialog').classList.remove('geo-dialog'); }, { once: true });

@@ -7,6 +7,7 @@ import re
 from urllib.parse import quote
 from uuid import uuid4
 
+import api_spend
 from image_processing import vision_image
 from provider_errors import inspect_quota
 from render import LANG, page_data
@@ -81,9 +82,14 @@ def configuration(raw):
     return provider, model, key, cap
 
 def request(provider, path, headers, body, *, response_limit=512_000, timeout=35):
+    payload = json.dumps(body, ensure_ascii=False).encode()
+    with api_spend.meter(provider):
+        return send_request(provider, path, headers, payload, response_limit, timeout)
+
+def send_request(provider, path, headers, payload, response_limit, timeout):
     connection = HTTPSConnection(PROVIDERS[provider], timeout=timeout)
     try:
-        connection.request('POST', path, json.dumps(body, ensure_ascii=False).encode(), {
+        connection.request('POST', path, payload, {
             'Content-Type': 'application/json', 'Accept': 'application/json',
             'User-Agent': 'SEOHubStudio', **headers,
         })

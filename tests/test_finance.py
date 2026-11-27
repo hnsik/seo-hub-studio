@@ -1,10 +1,30 @@
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from io import BytesIO
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import finance
 from storage import Store
 
 class FinanceTests(TestCase):
+    def test_excel_export_preserves_currency_amounts_and_writes_notes_as_text(self):
+        store = Store(self.enterContext(TemporaryDirectory()))
+        with store.connect() as db:
+            finance.create_tables(db)
+            entry = dict(day='2026-11-05', currency='USD', category='ai', kind='cost', amount='5.42', note='=1+2')
+            finance.record(db, 'project', entry)
+            finance.record(db, 'another', dict(entry, note='exclude this project'))
+            workbook = finance.export_excel(db, 'project')
+        with ZipFile(BytesIO(workbook)) as archive:
+            namespace = {'x': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
+            cells = ElementTree.fromstring(archive.read('xl/worksheets/sheet1.xml'))
+            text = archive.read('xl/sharedStrings.xml').decode()
+            self.assertIsNone(cells.find('.//x:f', namespace))
+            self.assertEqual(cells.find('.//x:c[@r="E2"]/x:v', namespace).text, '5.42')
+            self.assertIn('=1+2', text)
+            self.assertNotIn('exclude this project', text)
+
     def test_month_totals_separate_currencies_and_estimates(self):
         store = Store(self.enterContext(TemporaryDirectory()))
         with store.connect() as db:

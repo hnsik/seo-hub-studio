@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from zipfile import ZipFile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from playwright.sync_api import sync_playwright, expect
 
@@ -54,6 +54,51 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_ai_budget_quote_and_limit_are_applied_in_the_editor(self):
+        import json
+
+        response = Mock(status=200)
+        response.read.return_value = json.dumps({'output': [{'type': 'message',
+            'content': [{'type': 'output_text', 'text': 'Budgeted title'}]}]}).encode()
+        connection = Mock()
+        connection.getresponse.return_value = response
+        with (TemporaryDirectory() as directory, patch('ai_content.HTTPSConnection', return_value=connection) as transport,
+              browser_server(directory) as server, sync_playwright() as tools):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            opener = page.get_by_role('button', name='Лимиты API', exact=True)
+            opener.click()
+            budgets = page.get_by_role('dialog', name='Лимиты API')
+            budgets.get_by_label('Модель оценки').fill('studio-fixture')
+            budgets.get_by_label('Оценка стоимости').fill('0.04')
+            budgets.get_by_role('button', name='Сохранить оценку').click()
+            expect(budgets.get_by_role('status')).to_have_text('Оценка сохранена.')
+            budgets.get_by_label('Сумма лимита').fill('0.04')
+            budgets.get_by_role('button', name='Сохранить лимит API').click()
+            expect(budgets.get_by_role('status')).to_have_text('Лимит сохранён.')
+            budgets.get_by_role('button', name='Закрыть', exact=True).click()
+            page.locator('#ai-content').click()
+            editor = page.get_by_role('dialog', name='AI-редактор')
+            editor.get_by_label('Модель', exact=True).fill('studio-fixture')
+            editor.get_by_label('Поле', exact=True).select_option('title')
+            check = editor.get_by_role('button', name='Проверить стоимость запроса')
+            check.click()
+            expect(editor.get_by_text('Резерв 0,04 USD')).to_be_visible()
+            transport.assert_not_called()
+            editor.get_by_label('Ключ API', exact=True).fill('fixture_api_key')
+            editor.get_by_role('checkbox').check()
+            editor.get_by_role('button', name='Сгенерировать черновик').click()
+            expect(editor.get_by_label('Черновик', exact=True)).to_have_value('Budgeted title')
+            transport.assert_called_once()
+            check.click()
+            expect(editor.get_by_text('Недостаточно средств в лимите проекта', exact=False)).to_be_visible()
+            transport.assert_called_once()
+            editor.get_by_role('button', name='Закрыть', exact=True).click()
+            opener.click()
+            expect(budgets.get_by_text('Ответ получен, расход по оценке', exact=False)).to_be_visible()
+            browser.close()
+
     def test_signed_update_requires_version_confirmation_and_reopens_prepared_package(self):
         from test_desktop_updates import GITHUB_TOKEN, INSTALLER_BYTES, ReleaseFixture
 

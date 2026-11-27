@@ -34,6 +34,7 @@ function aiImageComposer(project, {logo = false, initialPurpose = 'illustration'
   prompt.maxLength = 3000;
   const consent = element('input');
   consent.type = 'checkbox';
+  const cost = apiSpendQuote(project, provider, model, () => 'image', consent);
   const generate = element('button', 'Сгенерировать');
   generate.type = 'button';
   const image = element('img', undefined, 'ai-image-preview');
@@ -62,7 +63,7 @@ function aiImageComposer(project, {logo = false, initialPurpose = 'illustration'
       return;
     }
     const request = {id: project.id, provider: provider.value, model: model.value, key: key.value,
-      purpose: purpose.value, ratio: ratio.value, prompt: prompt.value, confirmed: true};
+      purpose: purpose.value, ratio: ratio.value, prompt: prompt.value, confirmed: true, budget_quote: cost.confirmation()};
     candidate = undefined;
     keep.disabled = true;
     review.hidden = true;
@@ -103,7 +104,7 @@ function aiImageComposer(project, {logo = false, initialPurpose = 'illustration'
     field('Назначение изображения', purpose), field('Пропорции изображения', ratio));
   review.append(image, field('Название копии', title), field('Права на использование копии', rights), keep);
   review.hidden = true;
-  panel.append(summary, controls, field('Описание для генерации', prompt),
+  panel.append(summary, controls, field('Описание для генерации', prompt), cost.panel,
     field('Разрешаю отправку описания и возможную оплату одного запроса', consent), generate, status, review);
   $('dialog').addEventListener('close', () => { key.value = ''; }, {once: true});
   return panel;
