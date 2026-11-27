@@ -72,6 +72,16 @@ $('site-migration').onclick = action(async () => {
     }
     card.append(source, zip, verify);
     if (plan.dns) card.append(element('p', 'Снимок DNS · ' + plan.dns.name + ' · записей: ' + plan.dns.count));
+    const github = element('button', 'Разместить пакет на GitHub Pages');
+    github.disabled = !current;
+    github.onclick = action(async () => {
+      const root = $('dialog');
+      const closed = new Promise((resolve) => root.addEventListener('close', resolve, {once: true}));
+      root.close();
+      await closed;
+      await openGithubPages(plan);
+    });
+    card.append(github);
     if (!current) card.append(element('p', 'Для текущей ревизии подготовьте новый пакет.'));
     if (plan.verification) card.append(verificationPanel(plan.verification));
     const more = element('button', 'Проверить следующие ссылки');

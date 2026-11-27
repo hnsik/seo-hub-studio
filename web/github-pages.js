@@ -1,6 +1,6 @@
 'use strict';
 
-$('github-pages').onclick = action(async () => {
+async function openGithubPages(migration = null) {
   await save();
   const project = state.project;
   if (!project) return;
@@ -65,6 +65,7 @@ $('github-pages').onclick = action(async () => {
         + ' · Адаптивность · ' + checks.mobile.passed + '/' + checks.mobile.total
         + ' · Замечания о тексте · ' + checks.content.length));
     }
+    if (plan.migration) review.append(element('p', 'Файлы из сохранённого пакета переноса.'));
     const files = element('div', undefined, 'deployments');
     for (const [key, title] of [['added', 'Будут добавлены'], ['updated', 'Будут изменены'], ['removed', 'Будут удалены']]) {
       const section = element('details');
@@ -169,7 +170,9 @@ $('github-pages').onclick = action(async () => {
     const selected = repository.value.trim();
     feedback.textContent = 'Читаем источник Pages и составляем список изменений…';
     try {
-      const plan = await request('prepare', null, {repository: selected, revision: project.revision});
+      const plan = await request('prepare', null, {
+        repository: selected, revision: project.revision, migration: migration?.id
+      });
       if (repository.value.trim() === selected) {
         showPlan(plan);
         feedback.textContent = 'Сверьте файлы и назначение.';
@@ -182,6 +185,7 @@ $('github-pages').onclick = action(async () => {
     'https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits');
   dialog('GitHub Pages', [
     element('p', 'Выберите существующий сайт Pages со сборкой из ветки. Для токена нужны Contents Write и Pages Read.'),
+    ...(migration ? [element('p', 'Адрес из пакета переноса · ' + migration.target)] : []),
     terms, field('Существующий репозиторий GitHub', repository), field('Токен доступа GitHub', token),
     prepare, feedback, review, journal
   ]);
@@ -192,4 +196,6 @@ $('github-pages').onclick = action(async () => {
     root.classList.remove('geo-dialog');
   }, {once: true});
   await load();
-});
+}
+
+$('github-pages').onclick = action(() => openGithubPages());

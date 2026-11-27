@@ -2796,6 +2796,36 @@ class BrowserTests(unittest.TestCase):
             expect(modal.get_by_label('Vercel Access Token')).to_have_value('')
             browser.close()
 
+    def test_migration_flow_transfers_only_static_files_to_existing_pages_target(self):
+        from test_github_pages import GithubPagesService, REPOSITORY, TARGET, TOKEN, demo_project
+
+        remote = GithubPagesService()
+        with (TemporaryDirectory() as directory, patch('github_api.request', side_effect=remote),
+              browser_server(directory) as server, sync_playwright() as tools):
+            server.store.create(dict(demo_project(), base='https://old.example.org'))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Example exported web', exact=True).click()
+            page.get_by_role('button', name='Перенос сайта', exact=True).click()
+            migration = page.get_by_role('dialog', name='Перенос сайта')
+            migration.get_by_label('Временный HTTPS-адрес нового хостинга').fill(TARGET)
+            migration.get_by_role('button', name='Подготовить пакет переноса').click()
+            migration.get_by_role('button', name='Разместить пакет на GitHub Pages').click()
+            pages = page.get_by_role('dialog', name='GitHub Pages')
+            expect(pages.get_by_text('Адрес из пакета переноса', exact=False)).to_contain_text(TARGET.rstrip('/'))
+            pages.get_by_label('Существующий репозиторий GitHub').fill(REPOSITORY)
+            pages.get_by_label('Токен доступа GitHub').fill(TOKEN)
+            pages.get_by_role('button', name='Подготовить публикацию GitHub Pages').click()
+            expect(pages.get_by_text('Файлы из сохранённого пакета переноса.')).to_be_visible()
+            pages.get_by_label('Подтвердите владелец/репозиторий').fill(REPOSITORY)
+            pages.get_by_role('button', name='Отправить подтверждённый коммит').click()
+            expect(pages.get_by_role('status')).to_have_text('Коммит создан')
+            self.assertIn(b'https://old.example.org/', remote.files['docs/robots.txt'])
+            self.assertNotIn('docs/backup/project.zip', remote.files)
+            self.assertNotIn('docs/migration.json', remote.files)
+            browser.close()
+
     def test_github_pages_upload_confirms_repository_and_checks_public_revision(self):
         from test_github_pages import GithubPagesService, REPOSITORY, TARGET, TOKEN, demo_project
 

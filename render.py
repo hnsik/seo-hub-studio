@@ -567,12 +567,23 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
 </head><body class="site{motion}{" has-mobile-cta" if sticky_button else ""}">{''.join(sections)}</body></html>"""
     return html, assets
 
+def github_project_path(parsed):
+    path = parsed.path.removesuffix('/')
+    if (parsed.scheme != 'https' or not parsed.hostname or not parsed.hostname.endswith('.github.io')
+            or not re.fullmatch(r'/[A-Za-z0-9][A-Za-z0-9._-]{0,99}', path)):
+        return False
+    try:
+        return parsed.port in (None, 443)
+    except ValueError:
+        return False
+
+
 def canonical(project):
     value = external(project['base'])
     if not value:
         return ''
     parsed = urlsplit(value)
-    if parsed.path not in ('', '/') or parsed.query or parsed.fragment:
+    if (parsed.path not in ('', '/') and not github_project_path(parsed)) or parsed.query or parsed.fragment:
         return ''
     return value.rstrip('/') + '/'
 
@@ -696,8 +707,9 @@ def site_files(project, directory, *, public_root=None):
         files[filename] = html.encode()
         for path in sorted(assets):
             files['assets/' + path.name] = path
-    files.setdefault('404.html', missing_page(project, public_root or '/'))
     base = canonical(project) if public_root is None else public_root
+    fallback = base if base and github_project_path(urlsplit(base)) else '/'
+    files.setdefault('404.html', missing_page(project, public_root or fallback))
     if base:
         files['robots.txt'] = b'User-agent: *\nAllow: /\n'
         urls = []

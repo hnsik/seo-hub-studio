@@ -12,6 +12,7 @@ from uuid import uuid4
 import deployment_manifest
 import editorial
 import github_api as api
+import site_migration
 from domain_expiration import normalize_domain
 from render import external, project_assets, asset_path, site_files
 from site_center import audit_project
@@ -116,10 +117,15 @@ def tree(target, token, commit=None):
     return paths
 
 
-def build(project, assets, target):
-    if any(asset_path(name, assets) is None for name in project_assets(project)):
-        raise ValueError('В проекте есть недоступные медиафайлы.')
-    static = deployment_manifest.mark(site_files(project, assets, public_root=target['url']), project)
+def build(store, project, target, migration):
+    assets = store.assets
+    if migration is None:
+        if any(asset_path(name, assets) is None for name in project_assets(project)):
+            raise ValueError('В проекте есть недоступные медиафайлы.')
+        static = deployment_manifest.mark(site_files(project, assets, public_root=target['url']), project)
+    else:
+        static = site_migration.staged_files(store, project['id'], project['revision'], migration,
+                                            target['url'], MAX_BYTES, FILE_LIMIT - 1)
     static['.nojekyll'] = b''
     if len(static) > FILE_LIMIT:
         raise ValueError('Пакет GitHub Pages превышает предел в 400 файлов.')
@@ -205,7 +211,7 @@ def visible(row):
         stage, detail = 'unknown', 'Сверьте коммиты ветки перед повторной публикацией.'
     return {key: plan[key] for key in ('target', 'changes', 'checks', 'revision', 'verification', 'build_number', 'operation')} | {
         'id': row['id'], 'created': row['created'], 'stage': stage, 'detail': detail,
-        'commit': row['commit_oid'], 'build': row['build']}
+        'commit': row['commit_oid'], 'build': row['build'], 'migration': plan.get('migration')}
 
 
 def get(db, studio, ident):
@@ -228,7 +234,8 @@ def prepare(store, project, raw):
         raise Conflict('Откройте текущую ревизию перед публикацией.')
     repository, token = api.repository(raw.get('repository')), api.credentials(raw)
     target = inspect_target(repository, token)
-    static = build(project, store.assets, target)
+    migration = raw.get('migration')
+    static = build(store, project, target, migration)
     desired = {path: blob_id(data) for path, data in static.items()}
     with store.connect() as db:
         previous, previous_commit = ownership(db, project['id'], target)
@@ -240,7 +247,7 @@ def prepare(store, project, raw):
     plan = dict(revision=revision, target=target, checks=checks, changes=changes, desired=desired,
                 previous=previous, previous_commit=previous_commit, owned=current,
                 verification=None, detail='', build_number=None, operation='publish',
-                pages=deployment_manifest.pages(project, markers=True))
+                pages=deployment_manifest.pages(project, markers=True), migration=migration)
     return save_plan(store, project['id'], plan)
 
 
@@ -340,7 +347,7 @@ def publish(store, project, raw):
     if operation == 'rollback':
         static = restore_changes(plan, token)
     else:
-        static = build(project, store.assets, target)
+        static = build(store, project, target, plan.get('migration'))
         if {path: blob_id(data) for path, data in static.items()} != plan['desired']:
             raise Conflict('Сборка изменилась. Подготовьте новый план.')
     changes = plan['changes']

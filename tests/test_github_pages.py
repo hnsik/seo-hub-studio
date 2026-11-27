@@ -1,15 +1,18 @@
 from base64 import b64decode, b64encode
 from hashlib import sha1
+from io import BytesIO
 import json
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 from urllib.parse import urlsplit
+from zipfile import ZipFile
 
 from app import make_server
 import github_pages
 from presets import block, project
 import site_center
+import site_migration
 from storage import Conflict
 
 REPOSITORY = 'studio-owner/example-web'
@@ -213,3 +216,36 @@ class GithubPagesTests(TestCase):
                          'https://docs.example.net/')
         with self.assertRaises(ValueError):
             github_pages.pages_url(dict(html_url='https://docs.example.net/', cname='elsewhere.example.net'), REPOSITORY)
+
+    def test_migration_uses_saved_static_bytes_and_checks_github_project_subpath(self):
+        source = 'https://old.example.org'
+        self.project = self.store.save(self.project['id'], dict(self.project, base=source), self.project['revision'])
+        migration = site_migration.prepare(self.store, self.project, dict(
+            revision=self.project['revision'], target=TARGET))
+        with self.store.connect() as db:
+            bundle = site_migration.get_row(db, self.project['id'], migration['id'], include_bundle=True)['bundle']
+        with ZipFile(BytesIO(bundle)) as archive:
+            original = {name.removeprefix('site/'): archive.read(name)
+                        for name in archive.namelist() if name.startswith('site/')}
+        plan = github_pages.prepare(self.store, self.project, dict(
+            repository=REPOSITORY, token=TOKEN, revision=self.project['revision'], migration=migration['id']))
+        self.assertEqual(plan['migration'], migration['id'])
+        result = self.apply(plan)
+        self.assertEqual(result['stage'], 'committed')
+        self.assertIn(source.encode(), self.remote.files['docs/index.html'])
+        self.assertNotIn('docs/backup/project.zip', self.remote.files)
+        self.assertNotIn('docs/migration.json', self.remote.files)
+        for name, content in original.items():
+            self.assertEqual(self.remote.files['docs/' + name], content)
+
+        def public(url, types, limit, status_chain=None, **options):
+            self.assertTrue(url.startswith(TARGET))
+            if status_chain is not None:
+                status_chain.append(200)
+            return self.remote.files['docs/' + (url.removeprefix(TARGET) or 'index.html')], url, 'utf-8'
+
+        with (patch('deployment_checks.fetch_resource', side_effect=public),
+              patch('site_migration.fetch_resource', side_effect=public)):
+            verification = site_migration.verify(self.store, self.project['id'], migration['id'])
+        self.assertTrue(verification['ready'])
+        self.assertEqual(verification['pages'][0]['path'], '/example-web/')

@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 from urllib.parse import urldefrag, urlsplit
 from uuid import uuid4
-from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from backup import make_backup
 from deployment_checks import check_page
@@ -17,12 +17,13 @@ import dns_manager
 from domain_expiration import normalize_domain
 from importer import fetch_resource
 import link_checks
-from render import canonical, external, site_files
+from render import canonical, external, github_project_path, site_files
 from storage import Conflict
 
 PACKAGE_LIMIT = 100 * 1024 * 1024
 IDENT = re.compile(r'[a-f0-9]{32}')
 TEXT_TYPES = {'text/plain', 'text/xml', 'application/xml', 'application/octet-stream'}
+STATIC_PATH = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9._-]*(?:/[a-zA-Z0-9][a-zA-Z0-9._-]*)*')
 
 
 def create_tables(db):
@@ -38,11 +39,11 @@ def origin(value, target=False):
         raise ValueError('Укажите публичный адрес главной страницы.')
     parts = urlsplit(value.strip())
     host = normalize_domain(parts.hostname)
-    if (parts.path not in ('', '/') or parts.query or parts.fragment
+    if ((parts.path not in ('', '/') and not github_project_path(parts)) or parts.query or parts.fragment
             or parts.port not in (None, 443 if parts.scheme == 'https' else 80)
             or (target and parts.scheme != 'https')):
-        raise ValueError('Укажите адрес сайта без пути и параметров. Новый адрес должен использовать HTTPS.')
-    return parts.scheme + '://' + host
+        raise ValueError('Укажите корень сайта или путь репозитория GitHub Pages без параметров. Для нового адреса нужен HTTPS.')
+    return parts.scheme + '://' + host + parts.path.rstrip('/')
 
 
 def project_revision(db, ident, revision):
@@ -110,8 +111,8 @@ def prepare(store, project, raw):
         raise ValueError('Укажите рабочий публичный адрес в SEO-настройках проекта.')
     source = origin(public_address)
     target = origin(raw.get('target'), target=True)
-    if urlsplit(source).hostname == urlsplit(target).hostname:
-        raise ValueError('Укажите временный адрес нового размещения с другим DNS-именем.')
+    if urlsplit(source)[1:3] == urlsplit(target)[1:3]:
+        raise ValueError('Укажите отдельный адрес нового размещения.')
     dns_settings = raw.get('dns')
     dns = None
     if dns_settings is not None:
@@ -158,6 +159,35 @@ def plan_history(db, project):
                 WHERE project=? ORDER BY created DESC,id DESC LIMIT 20''', (project,))]
 
 
+def staged_files(store, project, revision, ident, target, size_limit, count_limit):
+    with store.connect() as db:
+        manifest = json.loads(get_row(db, project, ident)['body'])
+        if manifest['revision'] != revision:
+            raise Conflict('Подготовьте пакет переноса для текущей ревизии.')
+        if manifest['target'] != target.rstrip('/'):
+            raise Conflict('Публичный адрес GitHub Pages отличается от адреса в пакете переноса.')
+        bundle = get_row(db, project, ident, include_bundle=True)['bundle']
+    files = {}
+    remaining = size_limit
+    try:
+        with ZipFile(BytesIO(bundle)) as archive:
+            for entry in archive.infolist():
+                if not entry.filename.startswith('site/'):
+                    continue
+                path = entry.filename.removeprefix('site/')
+                if not STATIC_PATH.fullmatch(path) or path in files or entry.is_dir():
+                    raise ValueError('Пакет переноса содержит некорректный путь сайта.')
+                remaining -= entry.file_size
+                if remaining < 0 or len(files) >= count_limit:
+                    raise ValueError('Файлы пакета переноса превышают лимит GitHub Pages в Studio.')
+                files[path] = archive.read(entry)
+    except BadZipFile as exc:
+        raise ValueError('Пакет переноса повреждён.') from exc
+    if 'index.html' not in files:
+        raise ValueError('Пакет переноса не содержит главной страницы.')
+    return files
+
+
 def check_document(target, item):
     name, digest = item
     try:
@@ -179,12 +209,15 @@ def verify(store, project, ident, offset=0):
     if offset and (not prior or prior['checked_links'] != offset or offset >= len(manifest['external_links'])):
         raise Conflict('Отчёт изменился. Обновите историю переноса.')
     target = manifest['target']
+    parts = urlsplit(target)
+    host = parts.scheme + '://' + parts.netloc
+    paths = [dict(page, path=parts.path.rstrip('/') + page['path']) for page in manifest['pages']]
     links = manifest['external_links'][offset:offset + link_checks.NETWORK_BATCH]
     with ThreadPoolExecutor(max_workers=5) as worker:
         if prior:
             pages, documents = prior['pages'], prior['documents']
         else:
-            pages = list(worker.map(lambda page: check_page(target, page), manifest['pages']))
+            pages = list(worker.map(lambda page: check_page(host, page), paths))
             documents = list(worker.map(lambda item: check_document(target, item), manifest['checksums'].items()))
         external_links = [dict(address=url, **row) for url, row in zip(links, worker.map(link_checks.public_status, links), strict=True)]
     if prior:
