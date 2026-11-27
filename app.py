@@ -46,6 +46,7 @@ import internal_links
 import link_checks
 import games
 import media_library
+import import_capture
 import mobile_load
 import image_processing
 import video_processing
@@ -84,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, payload, content_type, status=200, download=None, preview=False, code_lab=False,
-              edit_preview=False, preview_resources='/', transfer=None, original_bytes=None):
+              edit_preview=False, preview_resources='/', transfer=None, original_bytes=None, capture=False):
         if transfer and not transfer.wait_for_headers():
             self.close_connection = True
             return
@@ -98,7 +99,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Access-Control-Allow-Origin', 'null')
             self.send_header('Vary', 'Origin')
         origin = f'http://127.0.0.1:{self.server.server_port}'
-        if code_lab:
+        if capture:
+            policy = import_capture.CAPTURE_POLICY
+        elif code_lab:
             policy = (f"default-src 'none'; script-src {origin}/code-lab.js 'unsafe-eval'; "
                       "style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'; "
                       "frame-ancestors 'self'; sandbox allow-scripts")
@@ -284,7 +287,8 @@ class Handler(BaseHTTPRequestHandler):
             if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
-                        '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js'}:
+                        '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
+                        '/import-capture.js'}:
                 return self.file(WEB / path[1:])
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -297,6 +301,9 @@ class Handler(BaseHTTPRequestHandler):
                                       videoProcessing=video_processing.catalog(), aiImages=ai_images.catalog()))
             if path == '/code-lab':
                 return self.reply((WEB / 'code-lab.html').read_bytes(), 'text/html; charset=utf-8', code_lab=True)
+            if path.startswith('/import-capture/'):
+                capture = self.server.import_captures.get(path.removeprefix('/import-capture/'))
+                return self.reply(capture.document, 'text/html; charset=utf-8', capture=True)
             if path == '/api/page-source':
                 project = store.get(query.get('id', [''])[0])
                 html, _ = render(project, directory, slug=query.get('page', [''])[0])
@@ -738,6 +745,10 @@ class Handler(BaseHTTPRequestHandler):
             imported = store.create(import_url(data.get('url'), image_assets, include_gallery, report,
                                                favicon_assets=favicon_assets))
             return self.json(dict(imported, import_report=report))
+        if path == '/api/import-capture/start':
+            return self.json({'token': self.server.import_captures.start(data, directory)})
+        if path == '/api/import-capture/finish':
+            return self.json(self.server.import_captures.finish(store, data.get('token'), data.get('styles')))
         if path == '/api/duplicate':
             project = store.get(data.get('id'))
             project['name'] = project['name'][:130] + ' — копия'
@@ -885,6 +896,7 @@ def make_server(root, port=0):
     server.store = Store(root)
     server.ai_image_drafts = ai_images.Drafts()
     server.mobile_loads = mobile_load.Runs()
+    server.import_captures = import_capture.Captures()
     with server.store.connect() as db:
         research.create_tables(db)
         cluster_plans.create_tables(db)

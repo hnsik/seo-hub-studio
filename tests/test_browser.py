@@ -1859,6 +1859,103 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(requests.call_count, 5)
             browser.close()
 
+    def test_browser_import_measures_class_styles_and_compares_without_source_scripts(self):
+        html = b'''<html lang="en"><head><link rel="stylesheet" href="/theme.css">
+          <link rel="stylesheet" href="https://other.example/tracker.css"></head>
+          <body class="reference"><h1 class="lead">Measured article</h1>
+          <picture><source media="(max-width: 599px)" srcset="/phone.webp">
+          <img src="/approved.webp" alt="Approved cover"></picture>
+          <div class="cards"><article><h2>One</h2><p class="copy">First card</p></article>
+          <article><h2>Two</h2><p class="copy">Second card</p></article></div>
+          <img src="https://other.example/pixel.png" alt="Unavailable in capture">
+          <script>document.querySelector("h1").textContent = "Unexpected script";</script>
+          <iframe src="https://other.example/external"></iframe></body></html>'''
+        stylesheet = b'''
+          @import url("https://other.example/reachable.css");
+          .reference { background: #eef; color: #202e46; font-family: sans-serif; }
+          .lead { font-size: 48px; }
+          .copy { font-size: 20px; }
+          .cards { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px;
+                   background-image: url("https://other.example/tracking.png"); }
+          @media (max-width: 599px) {
+            .lead { font-size: 24px; }
+            .copy { font-size: 16px; }
+            .cards { grid-template-columns: 1fr; }
+          }
+          @media (min-width: 600px) and (max-width: 1023px) {
+            .lead { font-size: 36px; }
+          }
+        '''
+        source_url = 'https://example.org/article'
+        from base64 import b64encode
+
+        assets = Path(__file__).resolve().parents[1] / 'web/assets'
+        images = {'approved.webp': (assets / 'avia.webp').read_bytes(), 'phone.webp': (assets / 'crash.webp').read_bytes()}
+
+        def fetch(url, types, _limit, **options):
+            if url == source_url and 'text/html' in types:
+                return html, url, 'utf-8'
+            filename = url.rsplit('/', 1)[-1]
+            if filename in images:
+                self.assertIn('image/webp', types)
+                return images[filename], url, 'utf-8'
+            self.assertEqual(url, 'https://example.org/theme.css')
+            self.assertEqual(types, {'text/css'})
+            self.assertTrue(options['same_origin'])
+            return stylesheet, url, 'utf-8'
+
+        with (TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools,
+              patch('importer.fetch_resource', side_effect=fetch) as network):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 950}, accept_downloads=True)
+            origin = f'http://127.0.0.1:{server.server_port}'
+            attempted = []
+            page.on('request', lambda request: attempted.append(request.url))
+            page.goto(origin, wait_until='networkidle')
+            page.get_by_role('button', name='Импорт HTML').click()
+            page.get_by_label('Адрес публичной страницы').fill(source_url)
+            page.get_by_label('Изображения с разрешением на использование').select_option('hero')
+            page.get_by_label('Измерить оформление в браузере').check()
+            page.get_by_role('button', name='Импортировать URL').click()
+            result = page.get_by_role('dialog', name='Результат импорта')
+            expect(result).to_contain_text('Измерено размеров экрана: 3')
+            expect(result).to_contain_text('Контейнеров с раскладкой: 1')
+            expect(result).to_contain_text('Таблиц стилей пропущено или недоступно: 1.')
+            result.get_by_role('button', name='Сравнить с исходным макетом').click()
+            compare = page.get_by_role('dialog', name='Сравнение после импорта')
+            original = compare.frame_locator('iframe[title="Исходный макет"]')
+            imported = compare.frame_locator('iframe[title="Импортированный проект"]')
+            expect(compare.get_by_text('Сопоставлено текстовых элементов: 5', exact=False)).to_be_visible()
+            expect(compare.get_by_text('Выход за ширину экрана', exact=False)).to_be_visible()
+            expect(original.get_by_alt_text('Approved cover')).to_have_attribute('src', re.compile(r'^data:image/webp;base64,'))
+            self.assertGreater(original.get_by_alt_text('Approved cover').evaluate('(image) => image.naturalWidth'), 0)
+            self.assertIsNone(original.get_by_alt_text('Unavailable in capture').get_attribute('src'))
+            for size, value in (('1366', '48px'), ('768', '36px'), ('390', '24px')):
+                compare.get_by_label('Профиль', exact=True).select_option(size)
+                for frame in (original, imported):
+                    expect(frame.get_by_role('heading', level=1)).to_have_text('Measured article')
+                    expect(frame.get_by_role('heading', level=1)).to_have_css('font-size', value)
+                    self.assertEqual(frame.locator('html').evaluate('(node) => node.ownerDocument.defaultView.innerWidth'), int(size))
+                selected = images['phone.webp' if size == '390' else 'approved.webp']
+                expect(original.get_by_alt_text('Approved cover')).to_have_js_property(
+                    'currentSrc', 'data:image/webp;base64,' + b64encode(selected).decode('ascii'))
+            self.assertFalse(any(address.startswith('https://') for address in attempted))
+            self.assertEqual(network.call_count, 4)
+            compare.get_by_role('button', name='Закрыть сравнение').click()
+            saved = next(item for item in server.store.list() if item['name'] == 'Measured article')
+            project = server.store.get(saved['id'])
+            self.assertEqual(project['blocks'][1]['layout']['desktop']['heading_size'], 48)
+            self.assertEqual(project['blocks'][1]['layout']['mobile']['heading_size'], 24)
+            self.assertEqual(project['background'], '#eeeeff')
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            exported = open_exported_page(browser, download.value.path(), 390)
+            expect(exported.get_by_role('heading', level=1)).to_have_css('font-size', '24px')
+            expect(exported.locator('[data-container]')).to_have_css('gap', '16px')
+            self.assertEqual(exported.locator('[data-container]').evaluate(
+                '(node) => getComputedStyle(node).gridTemplateColumns.split(" ").length'), 1)
+            browser.close()
+
     def test_template_library_edit_preview_and_exchange(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

@@ -4,6 +4,10 @@ import re
 from responsive import NUMERIC
 
 
+def probe_key(position):
+    return f'{position[0]}:{position[1]}'
+
+
 def declarations(style):
     style = style[:4096]
     try:
@@ -79,7 +83,9 @@ def box_appearance(style):
     values = declarations(style)
     if background := color(values.get('background-color', '')) or color(values.get('background', '')):
         result['background_color'] = background
-    gradient = re.fullmatch(r'linear-gradient\(\s*(\d{1,3})deg\s*,\s*(#[\da-f]{3,6})\s*,\s*(#[\da-f]{3,6})\s*\)',
+    color_pattern = r'(#[\da-f]{3,6}|rgb\([^()]*\))'
+    gradient = re.fullmatch(r'linear-gradient\(\s*(\d{1,3})deg\s*,\s*' + color_pattern
+                            + r'\s*,\s*' + color_pattern + r'\s*\)',
                             values.get('background-image') or values.get('background', ''))
     if gradient:
         angle, start, end = gradient.groups()
@@ -97,6 +103,8 @@ def box_appearance(style):
 def text_appearance(style, heading=False):
     result = {}
     values = declarations(style)
+    if values.get('display') == 'none':
+        result['hidden'] = True
     pixels(result, values, 'font-size', 'heading_size' if heading else 'text_size')
     pixels(result, values, 'letter-spacing', 'letter_spacing')
     if foreground := color(values.get('color', '')):

@@ -281,7 +281,8 @@ function open(project, slug = '', record = false) {
     edits.current = current;
   }
   rememberContext();
-  for (const id of ['duplicate', 'rank-tracker', 'analytics', 'site-health', 'preview-edit-mode']) $(id).disabled = false;
+  for (const id of ['duplicate', 'rank-tracker', 'analytics', 'site-health', 'preview-edit-mode',
+    'backlinks', 'serp-archive']) $(id).disabled = false;
   status('✓ Открыт');
 }
 
@@ -2472,6 +2473,12 @@ $('import').onclick = () => {
   const favicon = element('input');
   favicon.type = 'checkbox';
   faviconOption.append(favicon);
+  const captureOption = element('label', 'Измерить оформление в браузере');
+  const capture = element('input');
+  capture.type = 'checkbox';
+  captureOption.append(capture);
+  const importController = new AbortController();
+  $('dialog').addEventListener('close', () => importController.abort(), {once: true});
 
   const fileLabel = element('label', 'Локальный HTML-файл');
   const file = element('input');
@@ -2487,23 +2494,40 @@ $('import').onclick = () => {
     button.disabled = fileButton.disabled = true;
     progress.textContent = raw ? 'Читаем HTML-файл…' : 'Загружаем страницу…';
     try {
-      const report = await create(endpoint, payload, raw);
-      if (!$('dialog').open || !button.isConnected) return;
+      let source;
+      if (endpoint === 'import-url' && capture.checked) {
+        source = await measureSourcePage(payload, importController.signal);
+        importController.signal.throwIfAborted();
+        progress.textContent = 'Преобразуем стили трёх размеров экрана…';
+      }
+      const report = await (source ? create('import-capture/finish', source) : create(endpoint, payload, raw));
+      if (importController.signal.aborted || !button.isConnected) return;
       const summary = element('p', `Блоков: ${report.blocks} · Ссылок: ${report.links} · Изображений: ${report.images}`);
       const adapted = [report.responsive_images ? `Адаптивных версий изображения: ${report.responsive_images}` : '',
         report.styled_blocks ? `Блоков с перенесённым оформлением: ${report.styled_blocks}` : '',
-        report.containers ? `Контейнеров с раскладкой: ${report.containers}` : ''].filter(Boolean);
+        report.containers ? `Контейнеров с раскладкой: ${report.containers}` : '',
+        report.captured_profiles ? `Измерено размеров экрана: ${report.captured_profiles}` : ''].filter(Boolean);
       const design = adapted.length ? element('p', adapted.join(' · ')) : null;
       const icon = report.favicon ? element('p', 'Значок сайта перенесён.') : null;
       const warnings = element('ul');
       for (const warning of report.warnings) warnings.append(element('li', warning));
       const adapt = element('button', 'Предложения по мобильной адаптации');
       adapt.onclick = action(switchToAutoResponsive);
+      let compare;
+      if (source) {
+        const project = state.project;
+        compare = element('button', 'Сравнить с исходным макетом');
+        compare.onclick = () => {
+          $('dialog').close();
+          compareCapturedImport(source.token, project);
+        };
+      }
       $('dialog-title').textContent = 'Результат импорта';
-      $('dialog-body').replaceChildren(summary, ...[design, icon, report.warnings.length ? warnings : null].filter(Boolean), adapt);
+      $('dialog-body').replaceChildren(summary,
+        ...[design, icon, report.warnings.length ? warnings : null, compare].filter(Boolean), adapt);
       $('close').focus();
     } catch (error) {
-      progress.textContent = error.message;
+      if (!importController.signal.aborted) progress.textContent = error.message;
     } finally {
       button.disabled = fileButton.disabled = false;
     }
@@ -2523,7 +2547,7 @@ $('import').onclick = () => {
     submit('import-file', file.files[0], true);
   };
   input.onkeydown = (event) => { if (event.key === 'Enter') button.click(); };
-  dialog('Импорт HTML', [label, mediaOption, faviconOption, button, fileLabel, fileButton, note, progress]);
+  dialog('Импорт HTML', [label, mediaOption, faviconOption, captureOption, button, fileLabel, fileButton, note, progress]);
   input.focus();
 };
 $('history').onclick = action(async () => {

@@ -16,7 +16,7 @@ from backup import media_type, write_asset
 from block_catalog import MAX_CONTAINER_DEPTH
 from block_markup import table_body, table_cell_attributes, table_rows
 from import_media import IMAGE_TYPES, Image, image_url, picture_image
-from import_styles import box_appearance, container_appearance, page_appearance, text_appearance
+from import_styles import box_appearance, container_appearance, page_appearance, probe_key, text_appearance
 from presets import block, project
 from render import HEX, LANG, external
 from responsive import DEVICES
@@ -150,7 +150,7 @@ def source_language(value):
 
 
 class Document(HTMLParser):
-    def __init__(self):
+    def __init__(self, computed=None):
         super().__init__(convert_charrefs=True)
         self.lang = ''
         self.meta_language = ''
@@ -160,6 +160,7 @@ class Document(HTMLParser):
         self.accent = '#8b5cf6'
         self.background = '#101827'
         self.theme = {}
+        self.computed = computed or {}
         self.in_title = False
         self.in_body = False
         self.hidden = []
@@ -207,6 +208,19 @@ class Document(HTMLParser):
                 child = ('row', len(self.rows)) if section.owns_layout else ('section', section.serial)
                 self.placements[len(self.rows)] = section.path, child
         self.rows.append((tag, value))
+
+    def measured(self, device, default):
+        return self.computed.get(device, {}).get(probe_key(self.getpos()), default)
+
+    def profile_settings(self, style, extract):
+        original = extract(style) if style else {}
+        settings = {}
+        for device in DEVICES:
+            measurement = self.measured(device, None)
+            values = original if measurement is None else extract(measurement)
+            if values:
+                settings[device] = values
+        return settings
 
     def start_table(self, tag, attrs):
         if tag == 'table':
@@ -283,7 +297,7 @@ class Document(HTMLParser):
             self.in_body = True
             self.hidden.clear()
             self.in_title = False
-            self.background, self.theme = page_appearance(style, self.background)
+            self.background, self.theme = page_appearance(self.measured('desktop', style), self.background)
         if tag == 'meta':
             name, content = (attrs.get('name') or '').lower(), attrs.get('content') or ''
             property_name = (attrs.get('property') or '').lower()
@@ -362,14 +376,19 @@ class Document(HTMLParser):
                 if tag in HEADINGS or tag in {'p', 'figcaption'}:
                     self.current_id = attrs.get('id') or ''
                     box = self.heading_containers[-1].appearance if self.heading_containers else {}
-                    self.current_appearance = (box, text_appearance(style, tag in HEADINGS) if style else {})
+                    self.current_appearance = (box, self.profile_settings(style, lambda css: text_appearance(css, tag in HEADINGS)))
 
     def start_section(self, tag, style, anchor):
         parent = self.heading_containers[-1] if self.heading_containers else None
         path = parent.path if parent else ()
-        layout = container_appearance(style) if style and len(path) < MAX_CONTAINER_DEPTH else {}
-        if len(self.container_layouts) >= 100:
-            layout = {}
+        layout = {}
+        if len(path) < MAX_CONTAINER_DEPTH and len(self.container_layouts) < 100:
+            default_layout = container_appearance(style) if style else {}
+            for device in DEVICES:
+                measurement = self.measured(device, None)
+                profile = default_layout.get(device) if measurement is None else container_appearance(measurement).get('desktop')
+                if profile:
+                    layout[device] = profile
         if tag not in HEADING_CONTAINERS and not (path or layout):
             return
         if layout or path:
@@ -378,7 +397,7 @@ class Document(HTMLParser):
             ident = uuid4().hex
             self.container_layouts[ident] = layout
             path += (ident,)
-        appearance = box_appearance(style) | text_appearance(style) if style else {}
+        appearance = self.profile_settings(style, lambda css: box_appearance(css) | text_appearance(css))
         self.sections_seen += 1
         self.heading_containers.append(Section(tag, appearance or (parent.appearance if parent else {}),
                                                path, self.sections_seen, bool(layout)))
@@ -482,8 +501,9 @@ class Document(HTMLParser):
         self.current_appearance = ({}, {})
         self.content.clear()
 
-def from_html(html, source, assets=None, include_gallery=False, report=None, *, source_robots='', header_language='', favicon_assets=None):
-    doc = Document()
+def from_html(html, source, assets=None, include_gallery=False, report=None, *, source_robots='', header_language='',
+              favicon_assets=None, computed=None, image_cache=None, freeze_images=False):
+    doc = Document(computed)
     doc.feed(html)
     doc.close()
     doc.finish()
@@ -516,7 +536,15 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         anchors[identifier] = '#top'
     list_type = ''
 
-    def apply_appearance(item, settings):
+    def apply_appearance(item, *profiles):
+        for device in DEVICES:
+            settings = {}
+            for profile in profiles:
+                settings.update(profile.get(device, {}))
+            if settings:
+                apply_profile(item, device, settings)
+
+    def apply_profile(item, device, settings):
         if item['kind'] == 'hero':
             layers = []
             if settings.get('gradient'):
@@ -530,10 +558,10 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             if layers:
                 settings['background'] = layers
         if settings:
-            item['layout'] = {device: settings.copy() for device in DEVICES}
+            item.setdefault('layout', {})[device] = settings
 
     box, typography = doc.appearances.get(first_h1, ({}, {}))
-    apply_appearance(hero, box | typography)
+    apply_appearance(hero, box, typography)
 
     def block_text(value):
         if len(value) > 12000:
@@ -550,7 +578,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         nonlocal heading, heading_ids, section_appearance, heading_appearance, paragraph_appearance
         if heading or paragraphs:
             text = block('text', heading, block_text('\n\n'.join(paragraphs)))
-            apply_appearance(text, section_appearance | heading_appearance | paragraph_appearance)
+            apply_appearance(text, section_appearance, heading_appearance, paragraph_appearance)
             append(text)
             for identifier in heading_ids:
                 anchors.setdefault(identifier, '#block-' + text['id'])
@@ -675,7 +703,8 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
     images = []
     responsive_count = 0
     if assets is not None:
-        images, responsive_count, failed = import_images(assets, page_images, card_images, include_gallery, hero, social)
+        images, responsive_count, failed = import_images(
+            assets, page_images, card_images, include_gallery, hero, social, downloaded=image_cache, frozen=freeze_images)
         if failed or (has_images and not images):
             doc.omitted.add('images_failed')
         if len(images) > 1:
@@ -724,20 +753,20 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         data['container_layout'] = {ident: layout for ident, layout in doc.container_layouts.items() if ident in containers}
     return dict(data, title=title, lang=language or 'ru', motion=False, **social)
 
-def import_images(assets, page_images, card_images, include_gallery, hero, social):
+def import_images(assets, page_images, card_images, include_gallery, hero, social, *, downloaded=None, frozen=False):
     adaptive = bool(page_images and page_images[0].variants)
     attempts = (6 if include_gallery else 2) + (3 if adaptive else 0)
     per_request = 4 if include_gallery or adaptive else 7
     deadline = monotonic() + (16 if include_gallery or adaptive else 14)
-    downloaded = {}
-    failed = False
+    downloaded = {} if downloaded is None else downloaded
+    failed = any(not filename for filename in downloaded.values())
 
     def fetch(url):
         nonlocal failed
         if url in downloaded:
             return downloaded[url]
         remaining = deadline - monotonic()
-        if len(downloaded) >= attempts or remaining <= 0:
+        if frozen or len(downloaded) >= attempts or remaining <= 0:
             failed = True
             return ''
         downloaded[url] = ''
@@ -835,11 +864,20 @@ def import_file(raw, report=None):
     return from_html(html, '', report=report)
 
 
-def import_url(url, assets=None, include_gallery=False, report=None, *, favicon_assets=None):
+def load_page(url):
     if not isinstance(url, str) or len(url) > 2000:
         raise ValueError('Введите корректный адрес страницы.')
     observation = {}
     html, source = fetch_html(url.strip(), observation=observation)
+    return html, source, observation
+
+
+def import_page(html, source, observation, assets=None, include_gallery=False, report=None, *, favicon_assets=None,
+                computed=None, image_cache=None, freeze_images=False):
     return from_html(html, source, assets, include_gallery, report,
                      source_robots=observation.get('robots', ''), header_language=observation.get('language', ''),
-                     favicon_assets=favicon_assets)
+                     favicon_assets=favicon_assets, computed=computed, image_cache=image_cache, freeze_images=freeze_images)
+
+
+def import_url(url, assets=None, include_gallery=False, report=None, *, favicon_assets=None):
+    return import_page(*load_page(url), assets, include_gallery, report, favicon_assets=favicon_assets)
