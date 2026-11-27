@@ -48,6 +48,10 @@ function Test-InstalledEditor {
         Where-Object LocalAddress -eq '127.0.0.1' | Select-Object -First 1
     if (-not $connection) { throw 'The installed editor is not listening on loopback.' }
     $origin = 'http://127.0.0.1:' + $connection.LocalPort
+    $catalog = Invoke-WebRequest -Uri "$origin/hosting-comparison.js" -TimeoutSec 10
+    if ($catalog.Content -notmatch 'const hostingComparisonDate' -or $catalog.Content -notmatch 'Cloudflare Pages Free') {
+        throw 'The installed hosting comparison catalog is missing.'
+    }
     $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
     $headers = @{ Origin = $origin; 'X-Studio' = '1' }
     $page = $library.projects[0]

@@ -198,6 +198,13 @@ dialog::backdrop{background:#05070bbb}
 .site-summary p{border:1px solid var(--line);border-radius:8px;padding:7px 10px}
 .site-center-table .site-thumb{width:76px;height:42px;object-fit:cover;border-radius:5px}
 .site-center-table td button{white-space:nowrap}
+.hosting-comparison-table{max-height:58vh}
+.hosting-comparison-table caption{text-align:left;padding:6px}
+.hosting-comparison-table th[scope="row"]{top:auto;left:0;z-index:1;min-width:130px}
+.hosting-comparison-table thead th{z-index:2}
+.hosting-comparison-table thead th:first-child{left:0;z-index:3}
+.hosting-comparison-table td{min-width:145px}
+.hosting-comparison-table td a{display:block;color:#a9ccff;padding-block:3px}
 
 .dashboard-section{display:grid;gap:8px;padding-block:8px;border-top:1px solid var(--line)}
 .dashboard-chart{width:100%;height:auto;display:block;background:#101623;border-radius:8px}

@@ -2412,6 +2412,50 @@ class BrowserTests(unittest.TestCase):
             expect(dashboard.get_by_role('img', name='Переходы по внешним ссылкам по дням · 1234')).to_be_visible()
             browser.close()
 
+    def test_hosting_comparison_shows_sources_and_filters_commercial_terms_offline(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 375, 'height': 800})
+            origin = f'http://127.0.0.1:{server.server_port}'
+            page.goto(origin)
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            external = []
+            page.on('request', lambda request: external.append(request.url) if not request.url.startswith(origin + '/') else None)
+            page.get_by_role('button', name='Сравнить хостинги').click()
+            comparison = page.get_by_role('dialog', name='Сравнение хостингов')
+            expect(comparison.locator('time')).to_have_attribute('datetime', '2026-11-27')
+            table = comparison.get_by_role('table', name='Тарифы и условия размещения')
+            expect(table.get_by_role('columnheader')).to_have_count(7)
+            expect(table.get_by_role('rowheader')).to_have_text([
+                'Стоимость', 'Ограничения', 'Трафик', 'Количество проектов', 'Собственные домены',
+                'SSL', 'CDN', 'Коммерческое использование', 'Допустимое использование', 'Официальные источники',
+            ])
+            expect(table.get_by_text('Только личное некоммерческое использование')).to_be_visible()
+            expect(table.get_by_text('Мягкий лимит 100 ГБ в месяц')).to_be_visible()
+            expect(table.get_by_text('100 проектов на аккаунт')).to_be_visible()
+            scroll = comparison.get_by_role('region', name='Таблица сравнения хостингов')
+            scroll.evaluate('(region) => { region.scrollLeft = region.scrollWidth; }')
+            self.assertGreater(scroll.evaluate('(region) => region.scrollLeft'), 0)
+
+            commercial = comparison.get_by_label('Коммерческое использование', exact=True)
+            commercial.select_option('restricted')
+            expect(table.get_by_role('columnheader')).to_have_text(['Условие', 'Vercel Hobby', 'GitHub Pages Free'])
+            commercial.select_option('conditional')
+            expect(table.get_by_role('columnheader')).to_have_text([
+                'Условие', 'Cloudflare Pages Free', 'Свой статический хостинг (ZIP)', 'Свой VPS (SFTP)',
+            ])
+            commercial.select_option('allowed')
+            expect(table.get_by_role('columnheader')).to_have_text(['Условие', 'Vercel Pro'])
+            expect(comparison.get_by_role('status')).to_have_text('Вариантов: 1')
+            terms = table.get_by_role('link', name='Допустимое использование', exact=True)
+            expect(terms).to_have_attribute('href', 'https://vercel.com/legal/acceptable-use-policy')
+            expect(terms).to_have_attribute('rel', 'noopener noreferrer')
+            comparison.get_by_role('button', name='Закрыть').click()
+            page.get_by_role('button', name='Сравнить хостинги').click()
+            expect(table.get_by_role('columnheader')).to_have_count(7)
+            self.assertEqual(external, [])
+            browser.close()
+
     def test_site_center_organizes_and_builds_only_selected_sites(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
