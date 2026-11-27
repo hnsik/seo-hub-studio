@@ -72,6 +72,8 @@ $('site-dashboard').onclick = action(async () => {
   const trafficSection = element('section', undefined, 'dashboard-section');
   const connectionsSection = element('section', undefined, 'dashboard-section');
   const schedulesSection = element('section', undefined, 'dashboard-section');
+  const registrationsSection = element('section', undefined, 'dashboard-section');
+  const publicationSection = element('section', undefined, 'dashboard-section');
   const financeSection = element('section', undefined, 'dashboard-section');
   const activitySection = element('section', undefined, 'dashboard-section');
   const feedback = element('p');
@@ -223,6 +225,25 @@ $('site-dashboard').onclick = action(async () => {
       const status = row.running ? 'Проверка выполняется' : new Date(row.next_at * 1000).toLocaleString('ru');
       schedulesSection.append(element('p', `${row.name} · ${row.url} · ${status}`));
     }
+    registrationsSection.replaceChildren(element('h3', 'Окончание регистрации доменов'));
+    if (!data.registrations.length) registrationsSection.append(element('p', 'Нет данных'));
+    for (const row of data.registrations) {
+      const expiration = new Date(row.expiration).toLocaleString('ru');
+      const checked = new Date(row.checked).toLocaleString('ru');
+      const status = row.expired ? 'Срок истёк' : 'Срок истекает';
+      registrationsSection.append(element('p', [row.name, row.domain, status + ' ' + expiration,
+        'Проверено ' + checked].join(' · '), row.expired ? 'warn' : undefined));
+    }
+    publicationSection.replaceChildren(element('h3', 'Публикации по расписанию'));
+    if (!data.publications.length) publicationSection.append(element('p', 'Подтверждённых задач нет.'));
+    const publicationStates = {waiting: 'Ожидает', checking: 'Проверка сборки', sending: 'Отправка'};
+    for (const row of data.publications) {
+      const date = new Date(row.due * 1000).toLocaleString('ru');
+      const provider = row.provider === 'vercel' ? 'Vercel' : 'Cloudflare Pages';
+      const mode = row.mode === 'production' ? 'Production' : 'Preview';
+      publicationSection.append(element('p', [row.name, provider, row.target, mode, 'версия ' + row.revision,
+        date, publicationStates[row.state]].join(' · ')));
+    }
     financeSection.replaceChildren(element('h3', 'Фактические расходы и доходы'));
     if (!data.finance.length) financeSection.append(element('p', 'Нет данных'));
     for (const row of data.finance) {
@@ -235,7 +256,7 @@ $('site-dashboard').onclick = action(async () => {
   function showError(error) { feedback.textContent = error.message; }
   apply.onclick = () => refresh().catch(showError);
   dialog('Сводка проектов', [filters, feedback, totals, searchSection, trafficSection,
-    financeSection, connectionsSection, schedulesSection, activitySection]);
+    financeSection, connectionsSection, schedulesSection, publicationSection, registrationsSection, activitySection]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => {
     generation++;

@@ -2829,6 +2829,11 @@ class BrowserTests(unittest.TestCase):
             reminders.click()
             notice = page.get_by_role('dialog', name='Напоминания о доменах')
             expect(notice.get_by_role('listitem')).to_contain_text('Aviamasters · example.org · Осталось 10 дн.')
+            notice.get_by_role('button', name='Закрыть').click()
+            page.get_by_role('button', name='Сводка проектов', exact=True).click()
+            dashboard = page.get_by_role('dialog', name='Сводка проектов')
+            expect(dashboard.get_by_role('heading', name='Окончание регистрации доменов')).to_be_visible()
+            expect(dashboard.get_by_text('Aviamasters · example.org · Срок истекает', exact=False)).to_be_visible()
             lookup.assert_called_once_with('example.org')
             browser.close()
 

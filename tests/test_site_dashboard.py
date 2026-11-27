@@ -6,6 +6,7 @@ from uuid import UUID
 
 import analytics
 from app import make_server
+import domain_expiration
 import finance
 import site_center
 import site_dashboard
@@ -19,6 +20,34 @@ DAILY = dict(provider='google', target='sc-domain:example.org', dimension='date'
 
 
 class DashboardTests(TestCase):
+    def test_dashboard_scopes_upcoming_registrations_and_confirmed_publication_tasks(self):
+        root = self.enterContext(TemporaryDirectory())
+        clock = datetime.now(UTC)
+        with make_server(root) as app, app.store.connect() as db:
+            first, second, *_ = app.store.list()
+            for project, domain, days in [(first, 'near.example', 10), (first, 'later.example', 90),
+                                          (second, 'other.example', 5)]:
+                domain_expiration.save(db, project['id'], dict(domain=domain, status='verified',
+                    checked=clock.isoformat(), expiration=(clock + timedelta(days=days)).isoformat(),
+                    source='https://rdap.example.org/'))
+        with make_server(root) as app:
+            project = app.store.get(first['id'])
+            scheduler = app.scheduled_publisher
+            raw = dict(id=project['id'], revision=project['revision'], provider='vercel',
+                       target='prj_test', due=int(clock.timestamp()) + 600)
+            accepted = scheduler.plan(raw)
+            scheduler.confirm(dict(id=project['id'], schedule=accepted['id'], confirmed=True, token='sample-token-only'))
+            scheduler.plan(dict(raw, target='prj_unconfirmed'))
+            with app.store.connect() as db:
+                dashboard = site_dashboard.report(db, app.store.assets, {'project': first['id']})
+                self.assertEqual([row['domain'] for row in dashboard['registrations']], ['near.example'])
+                scheduled, = dashboard['publications']
+                self.assertEqual((scheduled['target'], scheduled['state']), ('prj_test', 'waiting'))
+                self.assertNotIn('credential', scheduled)
+                scheduler.cancel(dict(id=project['id'], schedule=accepted['id']))
+                self.assertEqual(site_dashboard.report(db, app.store.assets,
+                    {'project': first['id']})['publications'], [])
+
     def test_update_with_sparse_traffic_metrics_preserves_other_observations(self):
         root = self.enterContext(TemporaryDirectory())
         with make_server(root) as app, app.store.connect() as db:

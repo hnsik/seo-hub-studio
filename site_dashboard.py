@@ -1,8 +1,9 @@
 """Dashboard metrics from recorded project, finance and search analytics data."""
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 import json
 
 from analytics import parse_date, PROVIDERS
+from domain_expiration import REMINDER_DAYS
 import site_center
 from traffic_analytics import METRICS as TRAFFIC_METRICS
 
@@ -63,7 +64,8 @@ def report(db, directory, options, today=None):
     names = {row['id']: row['name'] for row in rows}
     if not names:
         return dict(summary=summary, start=start, end=end, sources=[], series=None, finance=[], events=[],
-                    indexed=None, health=None, traffic_sources=[], traffic=None, connections=[], schedules=[])
+                    indexed=None, health=None, traffic_sources=[], traffic=None, connections=[], schedules=[],
+                    registrations=[], publications=[])
     placeholders = ','.join('?' for _ in names)
     ids = tuple(names)
     sources = [dict(row, name=names[row['project']]) for row in db.execute(f'''
@@ -92,6 +94,17 @@ def report(db, directory, options, today=None):
     schedules = [dict(row, name=names[row['project']]) for row in db.execute(f'''
         SELECT project_id AS project,url,next_at,coalesce(lease_until,0)>unixepoch('now') AS running
         FROM health_schedules WHERE enabled=1 AND project_id IN ({placeholders}) ORDER BY next_at,project_id''', ids)]
+    clock = datetime.now(UTC)
+    horizon = (clock + timedelta(days=max(REMINDER_DAYS))).isoformat()
+    registrations = [dict(row, name=names[row['project']]) for row in db.execute(f'''
+        SELECT project_id AS project,domain,expiration,checked,expiration<=? AS expired
+        FROM domain_registrations WHERE project_id IN ({placeholders}) AND expiration<=?
+        ORDER BY expiration,domain,project_id''', (clock.isoformat(), *ids, horizon))]
+    publications = [dict(row, name=names[row['project']]) for row in db.execute(f'''
+        SELECT studio_id AS project,provider,revision,due,state,
+               json_extract(target,'$.target') AS target,json_extract(target,'$.mode') AS mode
+        FROM scheduled_publications WHERE studio_id IN ({placeholders})
+          AND state IN ('waiting','checking','sending') ORDER BY due,studio_id,id''', ids)]
     finances = []
     for row in db.execute(f"""SELECT currency,sum(CASE WHEN kind='cost' THEN amount ELSE 0 END) AS costs,
              sum(CASE WHEN kind='revenue' THEN amount ELSE 0 END) AS revenue
@@ -125,4 +138,5 @@ def report(db, directory, options, today=None):
                                                   checked=len(observations))
     return dict(summary=summary, start=start, end=end, sources=sources, series=series,
                 finance=finances, indexed=indexed, health=health, events=events,
-                traffic_sources=traffic_sources, traffic=traffic, connections=connections, schedules=schedules)
+                traffic_sources=traffic_sources, traffic=traffic, connections=connections, schedules=schedules,
+                registrations=registrations, publications=publications)
