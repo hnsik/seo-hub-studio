@@ -64,6 +64,11 @@ function Test-InstalledEditor {
     if ($dns.Content -notmatch 'dnsPlanActions' -or $dnsHistory.Content -ne '[]') {
         throw 'The installed DNS manager or its local history is unavailable.'
     }
+    $candidateBody = '{"phrase":"Studio Demo","endings":[".com",".pages.dev"]}'
+    $candidates = Invoke-RestMethod -Method Post -Uri "$origin/api/domain-finder/generate" -Headers $headers -ContentType 'application/json' -Body $candidateBody -TimeoutSec 10
+    if ('studio-demo.pages.dev' -notin $candidates.name) {
+        throw 'The installed domain finder did not generate the expected hosting candidate.'
+    }
     $code = @{
         id = $page.id; revision = $page.revision; page = ''; html = '<p>A local code check</p>';
         css = '@media (max-width: 599px) { p { color: #334455 } }'; js = ''; preview = $false

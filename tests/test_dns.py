@@ -191,3 +191,11 @@ class DnsManagerTests(TestCase):
         with self.assertRaises(Conflict):
             self.apply(first)
         self.assertEqual([method for method, _, _ in self.provider.calls if method != 'GET'], ['PATCH'])
+
+    def test_txt_configuration_formats_plain_values_and_keeps_explicit_chunks(self):
+        plain = self.prepare(operation='create', type='TXT', content='v=spf1 -all')
+        self.assertEqual(plain['proposal']['content'], '"v=spf1 -all"')
+        chunks = self.prepare(operation='create', type='TXT', content='"one" "two"')
+        self.assertEqual(chunks['proposal']['content'], '"one" "two"')
+        with self.assertRaises(ValueError):
+            self.prepare(operation='create', type='TXT', content='"unclosed')

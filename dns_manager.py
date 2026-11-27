@@ -16,6 +16,7 @@ CHECK_SECONDS = 180
 SEND_SECONDS = 90
 PAGE_SIZE = 300
 IDENTIFIER = re.compile(r'[a-fA-F0-9]{32}')
+TXT_STRINGS = re.compile(r'"(?:[^"\\]|\\.)*"(?: +"(?:[^"\\]|\\.)*")*')
 
 
 def create_tables(db):
@@ -91,6 +92,13 @@ def proposal(raw, name, kind, operation):
     if type(proxied) is not bool or (proxied and (kind not in ('A', 'AAAA', 'CNAME') or ttl != 1)):
         raise ValueError('Проксирование применимо к A, AAAA и CNAME с автоматическим TTL.')
     content = record_content(kind, raw.get('content'))
+    if kind == 'TXT':
+        if content.lstrip().startswith('"'):
+            content = content.strip()
+            if not TXT_STRINGS.fullmatch(content):
+                raise ValueError('Закройте кавычки в каждом фрагменте TXT.')
+        else:
+            content = '"' + content.replace('\\', '\\\\').replace('"', '\\"') + '"'
     if kind == 'CNAME' and content == name:
         raise ValueError('CNAME не может указывать на себя.')
     fields = dict(content=content, ttl=ttl)

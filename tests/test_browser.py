@@ -2792,6 +2792,61 @@ class BrowserTests(unittest.TestCase):
             expect(modal.get_by_label('Vercel Access Token')).to_have_value('')
             browser.close()
 
+    def test_domain_finder_generates_and_distinguishes_registrar_from_public_checks(self):
+        from test_domain_archive import NAME, wayback
+        from test_domain_finder import ACCOUNT, AVAILABLE, TAKEN, TOKEN
+
+        def lookup(name):
+            state = 'undisclosed' if name == TAKEN else 'not_found'
+            document = dict(events=[]) if name == TAKEN else None
+            return dict(status=state, source='https://rdap.example.org/domain/' + name, expiration=None), document
+
+        reply = dict(domains=[dict(name=AVAILABLE, registrable=True,
+            pricing=dict(currency='USD', registration_cost='9.25', renewal_cost='10.50'))])
+        with (TemporaryDirectory() as directory, patch('domain_expiration.lookup', side_effect=lookup),
+              patch('cloudflare_api.request', return_value=reply) as registrar,
+              patch('domain_archive.fetch_resource', side_effect=wayback),
+              browser_server(directory) as server, sync_playwright() as tools):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            control = page.get_by_role('button', name='Поиск домена', exact=True)
+            control.click()
+            modal = page.get_by_role('dialog', name='Поиск домена')
+            modal.get_by_label('Название для вариантов').fill('SEO Hub')
+            modal.get_by_role('button', name='Сформировать варианты').click()
+            expect(modal.get_by_text('Вариантов: 9')).to_be_visible()
+            names = modal.get_by_label('Доменные имена, по одному на строку')
+            expect(names).to_have_value(re.compile(r'seo-hub\.com'))
+            names.fill(TAKEN + '\n' + AVAILABLE)
+            modal.get_by_role('button', name='Проверить RDAP и адреса площадок').click()
+            result = modal.get_by_role('table', name='Результаты проверки доменов')
+            expect(result.get_by_role('row', name=re.compile(TAKEN))).to_contain_text('Регистрация найдена в RDAP')
+            expect(result.get_by_role('row', name=re.compile(AVAILABLE))).to_contain_text('Требуется ответ регистратора')
+            registrar.assert_not_called()
+
+            names.fill(AVAILABLE)
+            modal.locator('summary').filter(has_text='Cloudflare Registrar').click()
+            modal.get_by_label('Account ID регистратора').fill(ACCOUNT)
+            modal.get_by_label('API Token Registrar Write').fill(TOKEN)
+            modal.get_by_role('button', name='Проверить доступность у регистратора').click()
+            expect(result.get_by_role('row', name=re.compile(AVAILABLE))).to_contain_text('Регистрация 9.25 USD')
+            self.assertTrue(registrar.call_args.args[1].endswith('/registrar/domain-check'))
+            modal.locator('summary').filter(has_text='История домена').click()
+            modal.get_by_label('Домен для истории').fill(NAME)
+            modal.get_by_role('button', name='Получить историю Wayback').click()
+            expect(modal.get_by_text('Снимков: 1')).to_be_visible()
+            modal.get_by_role('button', name='Изучить снимок').click()
+            expect(modal.get_by_role('heading', name='Historical Gardening')).to_be_visible()
+            expect(modal.get_by_text('seed.example (1)')).to_be_visible()
+            expect(modal.get_by_role('link', name='Открыть снимок Wayback')).to_have_attribute(
+                'href', re.compile('^https://web.archive.org/web/'))
+            page.reload()
+            control.click()
+            modal.locator('summary').filter(has_text='Cloudflare Registrar').click()
+            expect(modal.get_by_label('API Token Registrar Write')).to_have_value('')
+            browser.close()
+
     def test_dns_checks_public_alias_and_confirms_cloudflare_change_with_downloadable_history(self):
         import json
         from test_dns import Cloudflare, INITIAL, OWNER, TOKEN, ZONE, ZONE_ID
@@ -2835,7 +2890,7 @@ class BrowserTests(unittest.TestCase):
             expect(modal.get_by_role('table', name='Предыдущая запись')).to_contain_text(INITIAL['content'])
             modal.get_by_label('Подтверждаю изменение DNS для ' + OWNER).check()
             submit.click()
-            expect(modal.get_by_text('Cloudflare подтвердил изменение DNS.', exact=True)).to_be_visible()
+            expect(modal.get_by_role('status').filter(has_text='Cloudflare подтвердил изменение DNS.')).to_be_visible()
             self.assertEqual(provider.records[0]['content'], '192.0.2.42')
 
             page.reload()

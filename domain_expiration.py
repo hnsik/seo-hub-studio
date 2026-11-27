@@ -68,13 +68,10 @@ def registry(cache_date):
     return result
 
 
-def parse_expiration(document, domain):
-    if (not isinstance(document, dict) or document.get('objectClassName') != 'domain'
-            or normalize_domain(document.get('ldhName') or document.get('unicodeName')) != domain):
-        raise ValueError('RDAP вернул данные для другого объекта.')
+def event_dates(document, action):
     values = set()
     for event in document.get('events') or []:
-        if not isinstance(event, dict) or event.get('eventAction') != 'expiration':
+        if not isinstance(event, dict) or event.get('eventAction') != action:
             continue
         value = event.get('eventDate')
         if isinstance(value, str) and 'T' in value:
@@ -84,24 +81,32 @@ def parse_expiration(document, domain):
                     values.add(instant.astimezone(UTC).isoformat())
             except (ValueError, OverflowError):
                 continue
+    return values
+
+
+def parse_expiration(document, domain):
+    if (not isinstance(document, dict) or document.get('objectClassName') != 'domain'
+            or normalize_domain(document.get('ldhName') or document.get('unicodeName')) != domain):
+        raise ValueError('RDAP вернул данные для другого объекта.')
+    values = event_dates(document, 'expiration')
     if len(values) == 1:
         return 'verified', values.pop()
     return ('conflict' if values else 'undisclosed'), None
 
 
-def inspect(value):
+def lookup(value):
     domain = normalize_domain(value)
     checked = datetime.now(UTC)
     report = dict(domain=domain, checked=checked.isoformat(), source='', expiration=None, status='unavailable')
     try:
         services = registry(checked.date())
     except ValueError:
-        return report
+        return report, None
     endings = domain.split('.')[1:]
     endpoints = next((services['.'.join(endings[index:])] for index in range(len(endings))
                       if '.'.join(endings[index:]) in services), ())
     if not endpoints:
-        return dict(report, status='unsupported')
+        return dict(report, status='unsupported'), None
     for endpoint in endpoints[:2]:
         url = endpoint + 'domain/' + domain
         evidence = {}
@@ -110,14 +115,19 @@ def inspect(value):
                                                 observation=evidence, same_origin=True)
         except ValueError:
             if evidence.get('status') == 404:
-                return dict(report, status='not_found', source=evidence.get('url', url))
+                return dict(report, status='not_found', source=evidence.get('url', url)), None
             continue
         try:
-            status, expiration = parse_expiration(json.loads(payload), domain)
+            document = json.loads(payload)
+            status, expiration = parse_expiration(document, domain)
         except (ValueError, TypeError):
             continue
-        return dict(report, status=status, expiration=expiration, source=source)
-    return report
+        return dict(report, status=status, expiration=expiration, source=source), document
+    return report, None
+
+
+def inspect(value):
+    return lookup(value)[0]
 
 
 def create_tables(db):

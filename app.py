@@ -44,6 +44,8 @@ import duplicate_content
 import content_refresh
 import deployment_checks
 import domain_expiration
+import domain_finder
+import domain_archive
 import dns_diagnostics
 import dns_manager
 import internal_links
@@ -306,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/domain-registration.js', '/dns.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
@@ -708,6 +710,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(dns_manager.prepare(store, store.get(data.get('id')), data))
         if path == '/api/dns/apply':
             return self.json(dns_manager.commit(store, store.get(data.get('id')), data))
+        if path == '/api/domain-finder/generate':
+            return self.json(domain_finder.generate(data))
+        if path == '/api/domain-finder/check':
+            return self.json(domain_finder.public_checks(data))
+        if path == '/api/domain-finder/registrar':
+            return self.json(domain_finder.registrar_checks(data))
+        if path == '/api/domain-archive/history':
+            return self.json(domain_archive.history(data.get('name')))
+        if path == '/api/domain-archive/analyze':
+            project = store.get(data.get('id')) if data.get('id') else None
+            report = domain_archive.analyze(data)
+            if project is not None:
+                with store.connect() as db:
+                    report['backlinks'] = domain_archive.backlink_evidence(db, project['id'], report['name'])
+            return self.json(report)
         if path == '/api/indexing/inspect':
             project = store.get(data.get('id'))
             report = indexing.inspect(data)
