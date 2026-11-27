@@ -8,6 +8,7 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 from render import asset_path, project_assets
 from site_fonts import FONT_FILE, FONT_LIMIT, inspect_font
 from storage import clean
+from svg_media import LIMIT as SVG_LIMIT, canonical_svg
 
 LIMIT = 45 * 1024 * 1024
 MEDIA_LIMIT = 15 * 1024 * 1024
@@ -55,10 +56,17 @@ def read_backup(raw, limit=LIMIT):
             for name in custom:
                 entry = archive.getinfo('assets/' + name)
                 font = FONT_FILE.fullmatch(name)
-                if entry.file_size > (FONT_LIMIT if font else MEDIA_LIMIT):
+                svg = name.endswith('.svg')
+                limit = FONT_LIMIT if font else SVG_LIMIT if svg else MEDIA_LIMIT
+                if entry.file_size > limit:
                     raise ValueError('Слишком большой медиафайл.')
                 payload = archive.read(entry)
-                suffix = inspect_font(payload)['extension'] if font else media_type(payload)
+                if svg:
+                    if payload != canonical_svg(payload):
+                        raise ValueError('В архиве содержится неподготовленный SVG.')
+                    suffix = 'svg'
+                else:
+                    suffix = inspect_font(payload)['extension'] if font else media_type(payload)
                 if sha256(payload).hexdigest() + '.' + suffix != name:
                     raise ValueError('Повреждённый или неподдерживаемый медиафайл.')
                 media[name] = payload
@@ -84,6 +92,13 @@ def media_type(raw):
     if raw[4:8] == b'ftyp' and raw[8:12] in {b'isom', b'mp41', b'mp42', b'avc1', b'iso2'}:
         return 'mp4'
     raise ValueError('Поддерживаются PNG, JPEG, WebP и MP4 до 15 МБ.')
+
+
+def prepare_media(raw):
+    if raw.removeprefix(b'\xef\xbb\xbf').lstrip().startswith(b'<'):
+        return canonical_svg(raw), 'svg'
+    return raw, media_type(raw)
+
 
 def write_asset(directory, name, raw):
     target = directory / name

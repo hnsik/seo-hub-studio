@@ -53,6 +53,63 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_svg_media_import_assignment_backup_and_export(self):
+        from test_svg_media import DRAWING
+        from svg_media import canonical_svg
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            origin = f'http://127.0.0.1:{server.server_port}'
+            page.goto(origin)
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_label('Тип блока').select_option('image')
+            page.locator('#add').click()
+            page.get_by_role('button', name='Медиатека', exact=True).click()
+            modal = page.get_by_role('dialog', name='Медиатека')
+            file = modal.get_by_label('Файл с компьютера')
+            upload = modal.get_by_role('button', name='Импортировать файл')
+            file.set_input_files({'name': 'active.svg', 'mimeType': 'image/svg+xml',
+                                  'buffer': b'<svg><script>throw 1</script></svg>'})
+            upload.click()
+            expect(modal.get_by_text('SVG должен содержать только статические фигуры')).to_be_visible()
+            file.set_input_files({'name': 'drawing.svg', 'mimeType': 'image/svg+xml', 'buffer': DRAWING})
+            upload.click()
+            card = modal.locator('.media-card').filter(has_text='drawing.svg')
+            image = card.get_by_role('img', name='drawing.svg')
+            expect(image).to_be_visible()
+            svg = canonical_svg(DRAWING)
+            filename = sha256(svg).hexdigest() + '.svg'
+            expect(image).to_have_attribute('src', '/assets/' + filename)
+            asset = page.request.get(origin + '/assets/' + filename)
+            self.assertEqual(asset.headers['content-type'], 'image/svg+xml')
+            self.assertIn('sandbox', asset.headers['content-security-policy'])
+            card.get_by_text('Источник и данные о правах').click()
+            card.get_by_label('Источник').fill('Original drawing')
+            card.get_by_label('Права использования').fill('Free to publish')
+            card.get_by_role('button', name='Сохранить сведения').click()
+            expect(card.locator('details')).not_to_have_attribute('open', '')
+            card.get_by_text('Источник и данные о правах').click()
+            expect(card.get_by_label('Права использования')).to_have_value('Free to publish')
+            card.get_by_role('button', name='В выбранный блок').click()
+            preview = page.frame_locator('#preview').locator('img[src="/assets/' + filename + '"]')
+            load = 'async el => { el.parentElement.scrollIntoView(); await el.decode(); return el.naturalWidth; }'
+            self.assertEqual(preview.evaluate(load), 20)
+            with page.expect_download() as backup:
+                page.get_by_role('button', name='Резервная копия').click()
+            page.locator('#backup-file').set_input_files({'name': 'drawing-backup.zip', 'mimeType': 'application/zip',
+                                                          'buffer': Path(backup.value.path()).read_bytes()})
+            expect(page.locator('#name')).to_have_text('Aviamasters — восстановлен')
+            self.assertEqual(preview.evaluate(load), 20)
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(download.value.path()) as website:
+                self.assertEqual(website.read('assets/' + filename), svg)
+            exported = open_exported_page(browser, download.value.path(), 390)
+            drawing = exported.locator('img[src="assets/' + filename + '"]')
+            self.assertEqual(drawing.evaluate(load), 20)
+            browser.close()
+
     def test_local_font_import_license_coverage_and_published_preview(self):
         from test_site_fonts import example_font
 
@@ -91,6 +148,48 @@ class BrowserTests(unittest.TestCase):
             published = open_exported_page(browser, download.value.path(), 390)
             expect(published.locator('body')).to_have_css('font-family', '"Studio Custom", Georgia, serif')
             self.assertEqual(published.evaluate("async () => (await document.fonts.load('16px \"Studio Custom\"', 'AБ')).length"), 1)
+            browser.close()
+
+    def test_google_font_license_and_offline_export(self):
+        from google_fonts import FAMILIES
+        from test_site_fonts import GOOGLE_TEST_LICENSE, mock_google_resource
+
+        with (TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools,
+              patch.dict(FAMILIES, ptsans=('PT Sans', sha256(GOOGLE_TEST_LICENSE).hexdigest())),
+              patch('google_fonts.fetch_resource', side_effect=mock_google_resource) as fetch):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Дизайн', exact=True).click()
+            page.get_by_role('button', name='Локальные шрифты', exact=True).click()
+            modal = page.get_by_role('dialog', name='Локальные шрифты')
+            modal.get_by_label('Семейство Google Fonts', exact=True).select_option('ptsans')
+            download_font = modal.get_by_role('button', name='Загрузить из Google Fonts')
+            modal.get_by_label('Вес шрифта', exact=True).select_option('300')
+            expect(download_font).to_be_disabled()
+            modal.get_by_label('Вес шрифта', exact=True).select_option('400')
+            download_font.click()
+            expect(modal.get_by_label('Лицензия шрифта', exact=True)).to_have_value('SIL Open Font License 1.1')
+            modal.get_by_text('Полный текст лицензии', exact=True).click()
+            expect(modal.get_by_text('Original fixture copyright', exact=False)).to_be_visible()
+            expect(modal.get_by_role('link', name='Источник Google Fonts')).to_be_visible()
+            add = modal.get_by_role('button', name='Добавить или заменить начертание')
+            expect(add).to_be_disabled()
+            modal.get_by_label('Разрешено распространять на сайте').check()
+            add.click()
+            modal.get_by_role('button', name='Применить шрифты').click()
+            expect(page.frame_locator('#preview').locator('body')).to_have_css('font-family', '"Studio Custom", system-ui, sans-serif')
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(download.value.path()) as archive:
+                self.assertIn(GOOGLE_TEST_LICENSE, archive.read('FONT-LICENSES.txt'))
+            exported = open_exported_page(browser, download.value.path(), 390)
+            self.assertEqual(exported.evaluate("async () => (await document.fonts.load('16px \"Studio Custom\"', 'AБ')).length"), 1)
+            page.reload()
+            page.get_by_role('button', name='Дизайн', exact=True).click()
+            page.get_by_role('button', name='Локальные шрифты', exact=True).click()
+            expect(modal.get_by_label('Начертание проекта', exact=True).locator('option')).to_have_text('PT Sans · 400 · обычный')
+            self.assertEqual(fetch.call_count, 2)
             browser.close()
 
     def test_social_profiles_and_raster_vector_favicons_survive_export(self):

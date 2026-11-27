@@ -12,10 +12,11 @@ from urllib.parse import parse_qs
 from urllib.parse import urlsplit
 import webbrowser
 
-from backup import LIMIT, MEDIA_LIMIT, make_backup, media_type, restore_backup, write_asset
+from backup import LIMIT, MEDIA_LIMIT, make_backup, prepare_media, restore_backup, write_asset
 from block_markup import code_fragment
 import animations
 import backgrounds
+import google_fonts
 from demo import clean_demo
 from favicons import clean_vector, vector_svg
 from site_fonts import FONT_FILE, FONT_LIMIT, MIME as FONT_MIME, inspect_font
@@ -99,6 +100,8 @@ class Handler(BaseHTTPRequestHandler):
                       "img-src 'self'; media-src 'self'; font-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
             if edit_preview:
                 policy += '; sandbox allow-scripts'
+        elif content_type == 'image/svg+xml':
+            policy = "default-src 'none'; frame-ancestors 'none'; sandbox"
         else:
             policy = ("default-src 'self'; img-src 'self' blob:; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
                       "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -128,7 +131,9 @@ class Handler(BaseHTTPRequestHandler):
     def file(self, path):
         if not path or not path.is_file():
             raise KeyError('Файл не найден.')
-        self.reply(path.read_bytes(), FONT_MIME.get(path.suffix) or mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
+        content_type = ('image/svg+xml' if path.suffix == '.svg' else
+                        FONT_MIME.get(path.suffix) or mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
+        self.reply(path.read_bytes(), content_type)
 
     def do_GET(self):
         self.dispatch(False)
@@ -264,7 +269,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(dict(projects=store.list(), templates=[p['name'] for p in catalog],
                                       types=TYPES, variants=editor_catalog(), fixedOrderTypes=sorted(FIXED_ORDER_TYPES),
                                       maxContainerDepth=MAX_CONTAINER_DEPTH, icons=icon_catalog(),
-                                      animations=animations.catalog(), backgrounds=backgrounds.catalog()))
+                                      animations=animations.catalog(), backgrounds=backgrounds.catalog(),
+                                      googleFonts=google_fonts.catalog()))
             if path == '/code-lab':
                 return self.reply((WEB / 'code-lab.html').read_bytes(), 'text/html; charset=utf-8', code_lab=True)
             if path.startswith('/preview/'):
@@ -321,8 +327,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/user-templates/import':
             return self.json({'imported': user_templates.import_library(self.read(LIMIT), store)})
         if path == '/api/media':
-            raw = self.read(MEDIA_LIMIT)
-            name = f'{sha256(raw).hexdigest()}.{media_type(raw)}'
+            raw, suffix = prepare_media(self.read(MEDIA_LIMIT))
+            name = f'{sha256(raw).hexdigest()}.{suffix}'
             existed = (directory / name).is_file()
             write_asset(directory, name, raw)
             return self.json({'name': name, 'existed': existed})
@@ -340,6 +346,10 @@ class Handler(BaseHTTPRequestHandler):
         data = json.loads(self.read(limit))
         if not isinstance(data, dict):
             raise ValueError('Некорректный запрос.')
+        if path == '/api/fonts/google':
+            raw, info = google_fonts.download(data.get('family'), data.get('weight'), data.get('style'))
+            write_asset(directory, info['file'], raw)
+            return self.json(info)
         if path == '/api/fonts/check':
             name = data.get('file', '')
             if not isinstance(name, str) or not FONT_FILE.fullmatch(name):

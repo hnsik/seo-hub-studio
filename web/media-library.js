@@ -10,7 +10,7 @@ $('media-library').onclick = action(async () => {
   const scope = element('select');
   const file = element('input');
   file.type = 'file';
-  file.accept = 'image/jpeg,image/png,image/webp,video/mp4';
+  file.accept = 'image/jpeg,image/png,image/webp,image/svg+xml,video/mp4';
   const search = element('button', 'Найти');
   const upload = element('button', 'Импортировать файл');
   const results = element('div', undefined, 'media-grid');

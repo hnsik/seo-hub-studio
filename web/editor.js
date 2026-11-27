@@ -685,8 +685,18 @@ function editFonts(project) {
     return [value, value];
   }), '400');
   const style = select('Стиль шрифта', [['normal', 'Обычный'], ['italic', 'Курсив']], 'normal');
+  const google = catalog.googleFonts;
+  const family = select('Семейство Google Fonts', [['', 'Выберите шрифт'], ...Object.entries(google.families)], '');
+  const download = element('button', 'Загрузить из Google Fonts');
   const license = element('input');
   license.maxLength = 500;
+  const licenseDetails = element('details');
+  const licenseSource = element('a', 'Источник Google Fonts');
+  licenseSource.target = '_blank';
+  licenseSource.rel = 'noopener noreferrer';
+  const licenseText = element('pre');
+  licenseText.style.whiteSpace = 'pre-wrap';
+  licenseDetails.append(element('summary', 'Полный текст лицензии'), licenseSource, licenseText);
   const approved = element('input');
   approved.type = 'checkbox';
   const add = element('button', 'Добавить или заменить начертание');
@@ -701,34 +711,72 @@ function editFonts(project) {
   const check = element('button', 'Проверить символы и показать шрифт');
   const apply = element('button', 'Применить шрифты', 'primary');
   let pending;
+  let loading = false;
   let previewFace;
   const dialogBox = $('dialog');
   const active = () => state.project === project && dialogBox.open && panel.isConnected;
   function refresh() {
+    const selected = list.value;
     list.replaceChildren(...settings.faces.map((face, index) =>
       new Option(`${face.family || face.file} · ${face.weight} · ${face.style === 'italic' ? 'курсив' : 'обычный'}`, index)));
+    if (selected) list.value = selected;
+    if (list.selectedIndex < 0 && settings.faces.length) list.selectedIndex = 0;
     remove.disabled = !settings.faces.length;
     add.disabled = !(pending && license.value.trim() && approved.checked);
     check.disabled = !pending && !settings.faces.length;
+    download.disabled = loading || !family.value || !google.weights.includes(Number(weight.value));
+    upload.disabled = family.disabled = weight.disabled = style.disabled = loading;
+    license.readOnly = Boolean(pending?.source);
+    const current = pending || settings.faces[list.selectedIndex];
+    licenseDetails.hidden = !current?.license_text;
+    licenseSource.href = current?.source ?? '';
+    licenseText.textContent = current?.license_text ?? '';
   }
-  upload.onchange = async () => {
+  async function loadFont(request) {
     pending = null;
+    license.value = '';
+    approved.checked = false;
+    loading = true;
+    info.textContent = 'Загружается шрифт…';
     refresh();
-    if (!upload.files.length) return;
-    upload.disabled = true;
     try {
-      const file = await api('fonts/upload', upload.files[0], true);
+      const file = await request();
       if (!active()) return;
       pending = file;
+      license.value = file.license ?? '';
       info.textContent = `${file.family} · ${file.extension.toUpperCase()} · ${file.glyphs} символов`;
-      refresh();
-    } catch (error) { info.textContent = error.message; }
-    finally { upload.disabled = false; }
+    } catch (error) {
+      info.textContent = error.message;
+      upload.value = '';
+    } finally {
+      loading = false;
+      if (active()) refresh();
+    }
+  }
+  upload.onchange = () => {
+    if (upload.files.length) loadFont(() => api('fonts/upload', upload.files[0], true));
+  };
+  download.onclick = () => {
+    upload.value = '';
+    loadFont(() => api('fonts/google', {family: family.value, weight: Number(weight.value), style: style.value}));
+  };
+  family.onchange = weight.onchange = style.onchange = () => {
+    if (pending?.source && (pending.weight !== Number(weight.value) || pending.style !== style.value ||
+        pending.family !== google.families[family.value])) {
+      pending = null;
+      license.value = '';
+      approved.checked = false;
+      info.textContent = 'Загрузите выбранное начертание.';
+    } else if (family.value && !google.weights.includes(Number(weight.value))) {
+      info.textContent = `В каталоге Google Fonts доступны веса ${google.weights.join(' и ')}.`;
+    }
+    refresh();
   };
   license.oninput = approved.onchange = refresh;
   add.onclick = () => {
     const face = {file: pending.file, family: pending.family, weight: Number(weight.value), style: style.value,
       license: license.value.trim(), approved: true};
+    if (pending.source) Object.assign(face, {source: pending.source, license_text: pending.license_text});
     const slot = settings.faces.findIndex((item) => item.weight === face.weight && item.style === face.style);
     if (slot >= 0) settings.faces[slot] = face;
     else settings.faces.push(face);
@@ -738,9 +786,12 @@ function editFonts(project) {
     approved.checked = false;
     refresh();
     list.value = String(slot >= 0 ? slot : settings.faces.length - 1);
-    info.textContent = face.license;
+    list.onchange();
   };
-  list.onchange = () => { info.textContent = settings.faces[Number(list.value)]?.license ?? ''; };
+  list.onchange = () => {
+    info.textContent = settings.faces[list.selectedIndex]?.license ?? '';
+    refresh();
+  };
   remove.onclick = () => {
     settings.faces.splice(Number(list.value), 1);
     refresh();
@@ -780,8 +831,9 @@ function editFonts(project) {
     if (previewFace) document.fonts.delete(previewFace);
   }, {once: true});
   panel.append(wrap('Резервное семейство', fallback), wrap('Начертание проекта', list), remove,
-    wrap('Загрузить файл шрифта', upload), wrap('Вес шрифта', weight), wrap('Стиль шрифта', style),
-    wrap('Лицензия шрифта', license), wrap('Разрешено распространять на сайте', approved), add,
+    wrap('Загрузить файл шрифта', upload), wrap('Семейство Google Fonts', family),
+    wrap('Вес шрифта', weight), wrap('Стиль шрифта', style), download,
+    wrap('Лицензия шрифта', license), licenseDetails, wrap('Разрешено распространять на сайте', approved), add,
     info, wrap('Текст проверки шрифта', sample), check, result, coverage, apply);
   refresh();
   list.onchange();
@@ -809,14 +861,14 @@ function editLogo(project) {
   clearImage.onclick = () => { delete settings.asset; redrawImage(); };
   const upload = element('input');
   upload.type = 'file';
-  upload.accept = 'image/png,image/jpeg,image/webp';
+  upload.accept = 'image/png,image/jpeg,image/webp,image/svg+xml';
   upload.onchange = action(async () => {
     if (!upload.files.length) return;
     apply.disabled = true;
     try {
       const result = await api('media', upload.files[0], true);
       if (!form.isConnected || !$('dialog').open || state.project !== project) return;
-      if (!/\.(webp|jpg|png)$/.test(result.name)) throw Error('Выберите изображение PNG, JPEG или WebP.');
+      if (!/\.(webp|jpg|png|svg)$/.test(result.name)) throw Error('Выберите изображение PNG, JPEG, WebP или SVG.');
       settings.asset = result.name;
       redrawImage();
     } finally {
@@ -1023,12 +1075,12 @@ function responsiveFields(box, page) {
     const project = state.project;
     const input = element('input');
     input.type = 'file';
-    input.accept = 'image/png,image/jpeg,image/webp';
+    input.accept = 'image/png,image/jpeg,image/webp,image/svg+xml';
     input.onchange = action(async () => {
       if (!input.files.length) return;
       const result = await api('media', input.files[0], true);
       if (project !== state.project || !page.blocks.includes(block)) return;
-      if (result.name.endsWith('.mp4')) throw Error('Выберите PNG, JPEG или WebP.');
+      if (result.name.endsWith('.mp4')) throw Error('Выберите PNG, JPEG, WebP или SVG.');
       block.layout ??= {};
       block.layout[device] ??= {};
       block.layout[device].image = result.name;
@@ -1337,7 +1389,7 @@ function socialSettings(page, project) {
       if (chosen.size > 15 * 1024 * 1024) throw Error('Файл превышает 15 МБ.');
       const uploaded = await api('media', chosen, true);
       if (state.project !== project) return;
-      if (uploaded.name.endsWith('.mp4')) throw Error('Выберите изображение.');
+      if (!/\.(png|jpg|webp)$/.test(uploaded.name)) throw Error('Выберите PNG, JPEG или WebP для карточки.');
       page.social_image = uploaded.name;
       changed();
       fields();
@@ -1610,14 +1662,14 @@ function backgroundFields(box, project, page) {
         const video = layer.kind === 'video';
         const input = element('input');
         input.type = 'file';
-        input.accept = video ? 'video/mp4' : 'image/webp,image/jpeg,image/png';
+        input.accept = video ? 'video/mp4' : 'image/webp,image/jpeg,image/png,image/svg+xml';
         input.onchange = action(async () => {
           if (!input.files.length) return;
           const kind = layer.kind;
           const file = await api('media', input.files[0], true);
           if (!stack.isConnected || !layers.includes(layer) || layer.kind !== kind) return;
-          if (video ? !file.name.endsWith('.mp4') : !/\.(webp|jpg|png)$/.test(file.name)) {
-            throw Error(video ? 'Выберите видео MP4.' : 'Выберите изображение PNG, JPEG или WebP.');
+          if (video ? !file.name.endsWith('.mp4') : !/\.(webp|jpg|png|svg)$/.test(file.name)) {
+            throw Error(video ? 'Выберите видео MP4.' : 'Выберите изображение PNG, JPEG, WebP или SVG.');
           }
           update('asset', file.name, true);
         });
@@ -1817,7 +1869,7 @@ function fields() {
     const label = element('label', 'Загрузить медиа');
     const input = element('input');
     input.type = 'file';
-    input.accept = media === 'video' ? 'video/mp4' : 'image/webp,image/jpeg,image/png';
+    input.accept = media === 'video' ? 'video/mp4' : 'image/webp,image/jpeg,image/png,image/svg+xml';
     input.onchange = action(async () => {
       if (!input.files.length) return;
       if (comparisonFull(block)) throw Error('Удалите одну строку перед добавлением изображения.');
@@ -1825,7 +1877,7 @@ function fields() {
       if (state.project !== project || !page.blocks.includes(block)) return;
       if (comparisonFull(block)) return;
       if ((media === 'video') !== result.name.endsWith('.mp4')) {
-        throw Error(media === 'video' ? 'Выберите MP4.' : 'Выберите PNG, JPEG или WebP.');
+        throw Error(media === 'video' ? 'Выберите MP4.' : 'Выберите PNG, JPEG, WebP или SVG.');
       }
       if (media === 'gallery') {
         block.body = [block.body.trimEnd(), result.name + '|'].filter(Boolean).join('\n');
@@ -1928,7 +1980,7 @@ function iconFields(box, block, project) {
 
 function comparisonFull(block) {
   return block?.kind === 'image_comparison' && block.body.split(/\r?\n/)
-    .filter((line) => /^(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg)\s*\|/.test(line.trim())).length >= 2;
+    .filter((line) => /^(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg|svg)\s*\|/.test(line.trim())).length >= 2;
 }
 
 function dialog(title, items) {

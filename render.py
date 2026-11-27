@@ -14,7 +14,7 @@ from block_markup import html_frame, rich_text, table_rows
 from demo import demo_enabled, demo_markup
 from icons import svg_icon
 from favicons import icon_links, site_icons
-from site_fonts import FONT_FILE, font_names, font_styles
+from site_fonts import FONT_FILE, font_names, font_notices, font_styles
 from logos import HEADER_TYPES, logo_markup
 from responsive import DEVICES, QUERIES, container_styles, styles, theme_styles, visible
 
@@ -22,7 +22,7 @@ WEB = Path(__file__).resolve().parent / 'web'
 HEX = re.compile(r'#[0-9a-fA-F]{6}\Z')
 SLUG = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*\Z')
 LANG = re.compile(r'[a-z]{2,3}(?:-[A-Za-z]{4}-(?:[A-Za-z]{2}|[0-9]{3})|-[A-Za-z0-9]{2,8})?\Z')
-ASSET = re.compile(r'(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg|mp4)\Z')
+ASSET = re.compile(r'(?:[a-f0-9]{64}|crash|avia|pickaxe)\.(?:webp|png|jpg|mp4|svg)\Z')
 
 def external(value):
     if not value or any(c.isspace() or ord(c) < 32 for c in value) or '\\' in value:
@@ -662,6 +662,9 @@ def site_files(project, directory):
     pages = [('', 'index.html')] + [(p['slug'], p['slug'] + '.html') for p in project.get('pages', [])]
     icons = site_icons(project, directory, asset_path)
     files = {'site.css': WEB / 'site.css', **icons}
+    notices = font_notices(project.get('custom_fonts', {}))
+    if notices:
+        files['FONT-LICENSES.txt'] = notices
     for slug, filename in pages:
         html, assets = render(project, directory, slug=slug, icon_files=icons)
         page = page_data(project, slug)

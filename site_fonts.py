@@ -5,8 +5,10 @@ from struct import error as StructError, unpack_from
 import zlib
 
 FONT_LIMIT = 4 * 1024 * 1024
+LICENSE_LIMIT = 16 * 1024
 EXPANDED_LIMIT = 16 * 1024 * 1024
 FONT_FILE = re.compile(r'[a-f0-9]{64}\.(?:woff2?|ttf|otf)\Z')
+FONT_SOURCE = re.compile(r'https://github\.com/google/fonts/tree/[a-f0-9]{40}/ofl/[a-z0-9]+\Z')
 TYPES = {b'wOFF': 'woff', b'wOF2': 'woff2', b'\x00\x01\x00\x00': 'ttf', b'OTTO': 'otf'}
 MIME = {'.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf'}
 FORMATS = {'woff': 'woff', 'woff2': 'woff2', 'ttf': 'truetype', 'otf': 'opentype'}
@@ -98,7 +100,8 @@ def clean_fonts(raw):
     entries = []
     seen = set()
     for face in faces:
-        if not isinstance(face, dict) or set(face) - {'file', 'family', 'license', 'approved', 'weight', 'style'}:
+        if not isinstance(face, dict) or set(face) - {'file', 'family', 'license', 'approved', 'weight', 'style',
+                                                    'license_text', 'source'}:
             raise ValueError('Некорректное начертание шрифта.')
         filename, family, license_note = (face.get(key, '') for key in ('file', 'family', 'license'))
         weight, style = face.get('weight'), face.get('style')
@@ -111,13 +114,33 @@ def clean_fonts(raw):
         if type(weight) is not int or weight not in WEIGHTS or style not in ('normal', 'italic') or (weight, style) in seen:
             raise ValueError('Для каждого веса и стиля можно выбрать один файл.')
         seen.add((weight, style))
-        entries.append(dict(file=filename, family=family.strip(), license=license_note.strip(),
-                            approved=True, weight=weight, style=style))
+        entry = dict(file=filename, family=family.strip(), license=license_note.strip(),
+                     approved=True, weight=weight, style=style)
+        if 'source' in face or 'license_text' in face:
+            source, license_text = face.get('source'), face.get('license_text')
+            if (not isinstance(source, str) or not FONT_SOURCE.fullmatch(source) or
+                    not isinstance(license_text, str) or not license_text.strip() or '\x00' in license_text):
+                raise ValueError('Проверьте источник и полный текст лицензии шрифта.')
+            try:
+                license_size = len(license_text.encode())
+            except UnicodeError as exc:
+                raise ValueError('Текст лицензии должен быть в UTF-8.') from exc
+            if license_size > LICENSE_LIMIT:
+                raise ValueError('Текст лицензии шрифта превышает 16 КБ.')
+            entry.update(source=source, license_text=license_text)
+        entries.append(entry)
     return dict(fallback=fallback, faces=entries) if entries else {}
 
 
 def font_names(project):
     return {face['file'] for face in project.get('custom_fonts', {}).get('faces', [])}
+
+
+def font_notices(settings):
+    notices = dict.fromkeys((face['family'], face['source'], face['license_text'])
+                           for face in settings.get('faces', []) if 'license_text' in face)
+    return '\n\n'.join(f'{family}\n{source}\n\n{license_text.rstrip()}\n'
+                       for family, source, license_text in notices).encode()
 
 
 def font_styles(settings, prefix, directory, find_asset, assets):
