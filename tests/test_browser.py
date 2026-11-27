@@ -2796,6 +2796,30 @@ class BrowserTests(unittest.TestCase):
             expect(modal.get_by_label('Vercel Access Token')).to_have_value('')
             browser.close()
 
+    def test_connection_diagnostics_records_selected_results_and_displays_dashboard_scope(self):
+        def github(target):
+            self.assertEqual(target, 'github')
+            return dict(target=target, http=403, state='restricted', milliseconds=8)
+
+        with (TemporaryDirectory() as directory, patch('connection_diagnostics.probe_https', side_effect=github),
+              browser_server(directory) as server, sync_playwright() as tools):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Aviamasters', exact=True).click()
+            page.get_by_role('button', name='Диагностика подключений', exact=True).click()
+            modal = page.get_by_role('dialog', name='Диагностика подключений')
+            modal.get_by_label('Локальный MCP').uncheck()
+            modal.get_by_label('GitHub API').check()
+            modal.get_by_role('button', name='Проверить подключения').click()
+            expect(modal.get_by_role('status')).to_have_text('Результаты подключения сохранены.')
+            expect(modal.get_by_role('listitem')).to_contain_text('HTTPS доступен, требуется доступ к API · HTTP 403')
+            modal.get_by_role('button', name='Закрыть').click()
+            page.get_by_role('button', name='Сводка проектов', exact=True).click()
+            dashboard = page.get_by_role('dialog', name='Сводка проектов')
+            expect(dashboard.get_by_text('Aviamasters · GitHub API', exact=False)).to_be_visible()
+            browser.close()
+
     def test_migration_flow_transfers_only_static_files_to_existing_pages_target(self):
         from test_github_pages import GithubPagesService, REPOSITORY, TARGET, TOKEN, demo_project
 

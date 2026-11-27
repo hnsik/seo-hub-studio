@@ -59,6 +59,11 @@ function Test-InstalledEditor {
     $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
     $headers = @{ Origin = $origin; 'X-Studio' = '1' }
     $page = $library.projects[0]
+    $probeArgs = @{id=$page.id; targets=@('mcp')} | ConvertTo-Json -Compress
+    $probe = Invoke-RestMethod -Method Post -Uri "$origin/api/connection-diagnostics/run" -Headers $headers -ContentType 'application/json' -Body $probeArgs -TimeoutSec 35
+    if ($probe.checks[0].state -ne 'connected' -or $probe.checks[0].scope -ne 'selected-projects') {
+        throw 'The installed MCP executable did not complete the scoped connection check.'
+    }
     $pagesScript = Invoke-WebRequest -Uri "$origin/github-pages.js" -TimeoutSec 10
     $pagesHistory = Invoke-WebRequest -Uri "$origin/api/github-pages/history/$($page.id)" -TimeoutSec 10
     if ($pagesScript.Content -notmatch 'showPlan' -or $pagesHistory.Content -ne '[]') {

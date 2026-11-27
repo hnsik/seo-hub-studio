@@ -71,6 +71,7 @@ $('site-dashboard').onclick = action(async () => {
   const searchSection = element('section', undefined, 'dashboard-section');
   const trafficSection = element('section', undefined, 'dashboard-section');
   const connectionsSection = element('section', undefined, 'dashboard-section');
+  const diagnosticsSection = element('section', undefined, 'dashboard-section');
   const schedulesSection = element('section', undefined, 'dashboard-section');
   const registrationsSection = element('section', undefined, 'dashboard-section');
   const publicationSection = element('section', undefined, 'dashboard-section');
@@ -219,6 +220,12 @@ $('site-dashboard').onclick = action(async () => {
       const time = new Date(row.attempted).toLocaleString('ru');
       connectionsSection.append(element('p', `${row.name} · ${analyticsProviders[row.provider]} · ${row.target} · ${analyticsStatuses[row.status]} · ${time}`));
     }
+    diagnosticsSection.hidden = !data.connection_checks.length;
+    diagnosticsSection.replaceChildren(element('h3', 'Проверки подключений'));
+    for (const row of data.connection_checks) {
+      diagnosticsSection.append(element('p', [row.project, row.label, describeConnection(row),
+        new Date(row.observed).toLocaleString('ru')].join(' · ')));
+    }
     schedulesSection.replaceChildren(element('h3', 'Диагностика по расписанию'));
     if (!data.schedules.length) schedulesSection.append(element('p', 'Активных расписаний нет.'));
     for (const row of data.schedules) {
@@ -256,7 +263,7 @@ $('site-dashboard').onclick = action(async () => {
   function showError(error) { feedback.textContent = error.message; }
   apply.onclick = () => refresh().catch(showError);
   dialog('Сводка проектов', [filters, feedback, totals, searchSection, trafficSection,
-    financeSection, connectionsSection, schedulesSection, publicationSection, registrationsSection, activitySection]);
+    financeSection, connectionsSection, diagnosticsSection, schedulesSection, publicationSection, registrationsSection, activitySection]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => {
     generation++;

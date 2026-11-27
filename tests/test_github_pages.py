@@ -2,11 +2,17 @@ from base64 import b64decode, b64encode
 from hashlib import sha1
 from io import BytesIO
 import json
+import asyncio
+from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 from urllib.parse import urlsplit
 from zipfile import ZipFile
+
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
 from app import make_server
 import github_pages
@@ -249,3 +255,22 @@ class GithubPagesTests(TestCase):
             verification = site_migration.verify(self.store, self.project['id'], migration['id'])
         self.assertTrue(verification['ready'])
         self.assertEqual(verification['pages'][0]['path'], '/example-web/')
+
+    def test_saved_pages_status_is_available_to_project_scoped_mcp_reader(self):
+        result = self.apply(self.plan())
+        root = Path(__file__).resolve().parents[1]
+        params = StdioServerParameters(command=sys.executable, cwd=str(root),
+            args=[str(root / 'mcp_server.py'), '--data', self.root, '--project', self.project['id']])
+
+        async def check():
+            async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as session:
+                await session.initialize()
+                reply = await session.call_tool('get_deployment_status', {'project_id': self.project['id'], 'provider': 'github'})
+                self.assertFalse(reply.isError)
+                self.assertIn(result['commit'], str(reply))
+                self.assertNotIn(TOKEN, str(reply))
+                other = next(row['id'] for row in self.store.list() if row['id'] != self.project['id'])
+                denied = await session.call_tool('get_deployment_status', {'project_id': other, 'provider': 'github'})
+                self.assertTrue(denied.isError)
+
+        asyncio.run(check())

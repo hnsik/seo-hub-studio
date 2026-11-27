@@ -36,6 +36,7 @@ import analytics
 import traffic_analytics
 import cloudflare_pages
 import github_pages
+import connection_diagnostics
 import competitors
 import site_health
 import health_scheduler
@@ -195,6 +196,13 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path == '/api/connection-diagnostics/options':
+                return self.json(connection_diagnostics.TARGETS)
+            if path.startswith('/api/connection-diagnostics/history/'):
+                ident = path.removeprefix('/api/connection-diagnostics/history/')
+                store.get(ident)
+                with store.connect() as db:
+                    return self.json(connection_diagnostics.history(db, ident))
             if path == '/api/user-templates':
                 with store.connect() as db:
                     return self.json(user_templates.listing(db))
@@ -326,7 +334,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
@@ -760,6 +768,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/site-migration/verify':
             project = store.get(data.get('id'))
             return self.json(site_migration.verify(store, project['id'], data.get('migration'), data.get('offset', 0)))
+        if path == '/api/connection-diagnostics/run':
+            project = store.get(data.get('id'))
+            return self.json(connection_diagnostics.run(store, project['id'], data))
         if path == '/api/indexing/inspect':
             project = store.get(data.get('id'))
             report = indexing.inspect(data)
@@ -1072,6 +1083,7 @@ def make_server(root, port=0):
         domain_expiration.create_tables(db)
         dns_manager.create_tables(db)
         site_migration.create_tables(db)
+        connection_diagnostics.create_tables(db)
         health_scheduler.create_tables(db)
         link_checks.create_tables(db)
         indexing.create_tables(db)

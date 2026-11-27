@@ -2,6 +2,7 @@
 from datetime import UTC, date, datetime, timedelta
 import json
 
+import connection_diagnostics
 from analytics import parse_date, PROVIDERS
 from domain_expiration import REMINDER_DAYS
 import site_center
@@ -65,7 +66,7 @@ def report(db, directory, options, today=None):
     if not names:
         return dict(summary=summary, start=start, end=end, sources=[], series=None, finance=[], events=[],
                     indexed=None, health=None, traffic_sources=[], traffic=None, connections=[], schedules=[],
-                    registrations=[], publications=[])
+                    registrations=[], publications=[], connection_checks=[])
     placeholders = ','.join('?' for _ in names)
     ids = tuple(names)
     sources = [dict(row, name=names[row['project']]) for row in db.execute(f'''
@@ -139,4 +140,4 @@ def report(db, directory, options, today=None):
     return dict(summary=summary, start=start, end=end, sources=sources, series=series,
                 finance=finances, indexed=indexed, health=health, events=events,
                 traffic_sources=traffic_sources, traffic=traffic, connections=connections, schedules=schedules,
-                registrations=registrations, publications=publications)
+                registrations=registrations, publications=publications, connection_checks=connection_diagnostics.latest(db, names))
