@@ -246,7 +246,8 @@ class BrowserTests(unittest.TestCase):
                           layout={'mobile': {'hidden': True}})
             overlap = dict(block('text', 'Moved section', 'Block with a vertical offset.'),
                            layout={'mobile': {'position': 'relative', 'relative_offset': -65}})
-            site = project('Rendered audit', '', '#112233', '#654880', [hero, nav, small, hidden, overlap])
+            small_link = block('links', 'Resources', 'Source|https://example.org/resource')
+            site = project('Rendered audit', '', '#112233', '#654880', [hero, nav, small, hidden, overlap, small_link])
             site['page_code'] = dict(html='<p>Layout sample</p>',
                 css='@media (max-width:599px){.page-code-fragment{width:calc(100% + 30px)}}', js='')
             saved = server.store.create(site)
@@ -278,7 +279,8 @@ class BrowserTests(unittest.TestCase):
             expect(report.get_by_text('Tiny type to check in the mobile report.', exact=True)).to_be_visible()
             expect(report.get_by_text('Desktop instructions', exact=True)).to_be_visible()
             taps = report.get_by_text('Мелкие ссылки и элементы управления', exact=True).locator('xpath=following-sibling::ul[1]')
-            expect(taps.get_by_text('About', exact=True)).to_be_visible()
+            expect(taps.get_by_text('Source', exact=True)).to_be_visible()
+            expect(taps.get_by_text('About', exact=True)).to_have_count(0)
             expect(report.get_by_text(re.compile(r'^Small source image · 96 → \d+ px$'))).to_be_visible()
             self.assertEqual(server.store.get(saved['id'])['revision'], saved['revision'])
             result.get_by_role('button', name='Посмотреть предложения по адаптации').click()
