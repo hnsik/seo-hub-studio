@@ -217,7 +217,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(animations.list_presets(db))
             if path == '/api/components':
                 with store.connect() as db:
-                    return self.json(components.listing(db))
+                    return self.json(components.listing(db, single_only=query.get('single', [''])[0] == '1'))
             if path.startswith('/api/serp-archive/image/'):
                 project = store.get(query.get('id', [''])[0])
                 ident = path.removeprefix('/api/serp-archive/image/')
@@ -398,7 +398,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(dict(imported, import_report=report))
         if path == '/api/import-capture/file':
             token = self.server.import_captures.start({}, html_file=self.read(IMPORT_LIMIT))
-            return self.json({'token': token})
+            return self.json({'token': token, 'sections': list(self.server.import_captures.get(token).sections)})
         limit = serp_archive.REQUEST_LIMIT if path == '/api/serp-archive/add' else 2 * 1024 * 1024
         data = json.loads(self.read(limit))
         if not isinstance(data, dict):
@@ -698,6 +698,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/components/block':
             with store.connect() as db:
                 return self.json(components.instantiate(db, data.get('component')))
+        if path == '/api/components/insert':
+            with store.connect() as db:
+                content = components.bundle(db, data.get('component'))
+            return self.json(components.insert(store, data, content))
         if path == '/api/palettes/save':
             with store.connect() as db:
                 palette = themes.save_palette(db, data)
@@ -750,9 +754,18 @@ class Handler(BaseHTTPRequestHandler):
                                                favicon_assets=favicon_assets))
             return self.json(dict(imported, import_report=report))
         if path == '/api/import-capture/start':
-            return self.json({'token': self.server.import_captures.start(data, directory)})
+            token = self.server.import_captures.start(data, directory)
+            return self.json({'token': token, 'sections': list(self.server.import_captures.get(token).sections)})
         if path == '/api/import-capture/finish':
             return self.json(self.server.import_captures.finish(store, data.get('token'), data.get('styles')))
+        if path == '/api/import-capture/component/prepare':
+            return self.json(self.server.import_captures.prepare_group(directory, data))
+        if path == '/api/import-capture/component/save':
+            content = self.server.import_captures.prepared_group(data)
+            with store.connect() as db:
+                return self.json(components.save_group(db, data.get('name'), content))
+        if path == '/api/import-capture/component/insert':
+            return self.json(components.insert(store, data, self.server.import_captures.prepared_group(data)))
         if path == '/api/import-capture/screenshots':
             source = self.server.import_captures.get(data.get('token'))
             if source.project is None:

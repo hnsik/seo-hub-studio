@@ -2324,14 +2324,9 @@ $('components').onclick = action(async () => {
     if (page.blocks.length >= 100) { feedback.textContent = 'Достигнут предел блоков.'; return; }
     insert.disabled = true;
     try {
-      const block = await api('components/block', {component: picker.value});
-      if (state.project !== project || activePage() !== page) return;
-      page.blocks.push(block);
-      state.selected = block.id;
+      const inserted = await insertComponent('components/insert', {component: picker.value}, project, slug);
+      if (!inserted) return;
       $('dialog').close();
-      displayBlocks();
-      setTab('content');
-      changed();
     } catch (error) { feedback.textContent = error.message; }
     finally { insert.disabled = false; }
   };
@@ -2340,6 +2335,19 @@ $('components').onclick = action(async () => {
   dialog('Мои компоненты', [label, storeBlock, picker, insert, feedback]);
   await refresh();
 });
+
+async function insertComponent(endpoint, payload, project, slug) {
+  await save();
+  if (state.project !== project || state.slug !== slug) return false;
+  const result = await api(endpoint, {...payload, id: project.id, page: slug, revision: project.revision});
+  if (state.project !== project || state.slug !== slug) return false;
+  open(result.project, slug, true);
+  state.selected = result.first;
+  displayBlocks();
+  setTab('content');
+  rememberContext();
+  return true;
+}
 
 $('pages').onchange = action(async () => {
   const slug = $('pages').value;
@@ -2477,6 +2485,8 @@ $('import').onclick = () => {
   const capture = element('input');
   capture.type = 'checkbox';
   captureOption.append(capture);
+  const mode = comparisonSelect('Что импортировать', [['Новый проект', 'page'], ['Отдельная секция', 'section']]);
+  mode.input.onchange = () => { capture.disabled = mode.input.value === 'section'; };
   const importController = new AbortController();
   $('dialog').addEventListener('close', () => importController.abort(), {once: true});
 
@@ -2495,9 +2505,15 @@ $('import').onclick = () => {
     progress.textContent = raw ? 'Читаем HTML-файл…' : 'Загружаем страницу…';
     try {
       let source;
-      if (capture.checked) {
+      const component = mode.input.value === 'section';
+      if (component || capture.checked) {
+        if (component && !raw) payload.block_import = true;
         source = await measureSourcePage(payload, importController.signal, raw);
         importController.signal.throwIfAborted();
+        if (component) {
+          await chooseImportedComponent(source, state.project, state.slug, importController.signal);
+          return;
+        }
         progress.textContent = 'Преобразуем стили трёх размеров экрана…';
       }
       const report = await (source ? create('import-capture/finish', source) : create(endpoint, payload, raw));
@@ -2547,7 +2563,7 @@ $('import').onclick = () => {
     submit('import-file', file.files[0], true);
   };
   input.onkeydown = (event) => { if (event.key === 'Enter') button.click(); };
-  dialog('Импорт HTML', [label, mediaOption, faviconOption, captureOption, button, fileLabel, fileButton, note, progress]);
+  dialog('Импорт HTML', [mode.field, label, mediaOption, faviconOption, captureOption, button, fileLabel, fileButton, note, progress]);
   input.focus();
 };
 $('history').onclick = action(async () => {

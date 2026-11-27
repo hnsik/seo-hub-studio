@@ -80,8 +80,10 @@ def isolated_chromium(program):
         from websockets.exceptions import WebSocketException
     except ImportError as exc:
         raise ValueError('Для захвата снимков установите зависимости из requirements-code.txt.') from exc
+    phase = 'запуск браузера'
+    session = None
     try:
-        with TemporaryDirectory(prefix='seo-studio-screenshots-') as directory:
+        with TemporaryDirectory(prefix='seo-studio-screenshots-', ignore_cleanup_errors=True) as directory:
             profile = Path(directory)
             args = [program, '--headless=new', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
                     f'--user-data-dir={profile}', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
@@ -92,6 +94,7 @@ def isolated_chromium(program):
                                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             try:
                 endpoint = target_socket(profile, process)
+                phase = 'подключение к локальному браузеру'
                 with connect(endpoint, proxy=None, open_timeout=3, close_timeout=1,
                              max_size=12 * 1024 * 1024, compression=None) as socket:
                     session = BrowserSession(socket)
@@ -109,7 +112,8 @@ def isolated_chromium(program):
                     process.kill()
                     process.wait(timeout=4)
     except (OSError, WebSocketException, subprocess.TimeoutExpired) as exc:
-        raise ValueError('Не удалось получить снимки Chromium. Повторите захват.') from exc
+        stage = session.phase if session is not None else phase
+        raise ValueError(f'Не удалось получить снимки Chromium. Этап «{stage}», {type(exc).__name__}.') from exc
 
 
 @dataclass(frozen=True)
@@ -133,6 +137,7 @@ class BrowserSession:
         self.loaded = set()
         self.resources = {}
         self.remaining = 28 * 1024 * 1024
+        self.phase = 'настройка браузера'
 
     def send(self, method, **parameters):
         self.serial += 1
@@ -178,18 +183,27 @@ class BrowserSession:
     def photograph(self, path, resources, width, height):
         self.resources = {ORIGIN + name: item for name, item in resources.items()}
         self.remaining = 28 * 1024 * 1024
+        self.phase = 'открытие страницы'
         navigation = self.call('Page.navigate', url=ORIGIN + path)
         if navigation.get('errorText') or not navigation.get('loaderId'):
             raise ValueError('Страница не открылась для захвата.')
         while navigation['loaderId'] not in self.loaded:
             self.receive()
-        readiness = self.call('Runtime.evaluate', awaitPromise=True, expression="""Promise.all([
-            document.fonts.ready,
-            ...Array.from(document.images).filter(image => image.currentSrc && image.getBoundingClientRect().top < innerHeight)
-              .map(image => image.decode().catch(() => {}))
-        ])""")
-        if readiness.get('exceptionDetails'):
-            raise ValueError('Не удалось дождаться ресурсов страницы для снимка.')
+        self.phase = 'проверка готовности ресурсов'
+        deadline = monotonic() + 3
+        while True:
+            readiness = self.call('Runtime.evaluate', returnByValue=True, expression="""(() => {
+                const visible = [...document.images].filter(image => image.currentSrc &&
+                    image.getBoundingClientRect().top < innerHeight);
+                for (const image of visible) if (!image.complete) image.loading = 'eager';
+                return document.fonts.status === 'loaded' && visible.every(image => image.complete);
+            })()""")
+            if readiness.get('exceptionDetails'):
+                raise ValueError('Не удалось проверить ресурсы страницы для снимка.')
+            if readiness.get('result', {}).get('value') or monotonic() >= deadline:
+                break
+            sleep(0.08)
+        self.phase = 'захват PNG'
         return self.call('Page.captureScreenshot', format='png', fromSurface=True, captureBeyondViewport=False,
                          clip={'x': 0, 'y': 0, 'width': width, 'height': height, 'scale': 1})['data']
 

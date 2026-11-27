@@ -167,7 +167,7 @@ async function openBulkUpdates(repairs, initialSelection = null) {
 
 
 async function bulkRepairControls(projectSelection, invalidate) {
-  const components = await api('components');
+  const components = await api('components?single=1');
   const panel = element('fieldset');
   panel.append(element('legend', 'Вид обновления'));
   function label(text, input) {

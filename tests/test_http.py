@@ -124,6 +124,55 @@ class HttpTests(unittest.TestCase):
         with ZipFile(BytesIO(exported)) as archive:
             self.assertIn(b'Updated text.', archive.read('index.html'))
 
+    def test_imported_component_downloads_only_selected_media_and_inserts_atomically(self):
+        from pathlib import Path
+
+        html = ('<section><h2>Outside</h2><img src="/outside.webp"></section>\n'
+                '<section><h2 id="target">Chosen</h2><img src="/chosen.webp" alt="Image">'
+                '<a class="button" href="#target">Open</a></section>')
+        sample = (Path(__file__).resolve().parents[1] / 'web/assets/crash.webp').read_bytes()
+
+        def fetch(url, types, limit, **options):
+            if url == 'https://example.org/source':
+                return html.encode(), url, 'utf-8'
+            self.assertEqual(url, 'https://example.org/chosen.webp')
+            return sample, url, 'utf-8'
+
+        with patch('importer.fetch_resource', side_effect=fetch) as download:
+            status, source = self.request('/api/import-capture/start', {'url': 'https://example.org/source',
+                                                                      'include_image': True, 'block_import': True})
+            self.assertEqual(status, 200)
+            self.assertEqual(download.call_count, 1)
+            self.assertIn('2:0', source['sections'])
+            status, prepared = self.request('/api/import-capture/component/prepare', {
+                'token': source['token'], 'section': '2:0', 'styles': {'mobile': {}, 'tablet': {}, 'desktop': {}}})
+            self.assertEqual(status, 200)
+            self.assertEqual(download.call_count, 2)
+        self.assertEqual(prepared['report']['images'], 1)
+        self.assertEqual([block['kind'] for block in prepared['blocks']], ['image', 'text', 'button'])
+        input_draft = {'token': source['token'], 'draft': prepared['draft']}
+        status, component = self.request('/api/import-capture/component/save', dict(input_draft, name='Imported group'))
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request('/api/components')[1], [component])
+        self.assertEqual(self.request('/api/components?single=1')[1], [])
+        original = self.server.store.get(self.server.store.list()[0]['id'])
+        destination = {'id': original['id'], 'revision': original['revision']}
+        status, first = self.request('/api/import-capture/component/insert', dict(input_draft, **destination))
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request('/api/import-capture/component/insert', dict(input_draft, **destination))[0], 409)
+        status, second = self.request('/api/components/insert', dict(destination, component=component['id'],
+                                      revision=first['project']['revision']))
+        self.assertEqual(status, 200)
+        blocks = second['project']['blocks']
+        self.assertEqual(len(blocks), len(original['blocks']) + 6)
+        for group in (blocks[-6:-3], blocks[-3:]):
+            cover, text, button = group
+            self.assertTrue(cover['image'].endswith('.webp'))
+            self.assertEqual(text['title'], 'Chosen')
+            self.assertEqual(button['url'], '#block-' + text['id'])
+        self.assertNotEqual(blocks[-2]['id'], blocks[-5]['id'])
+        self.assertEqual(self.server.store.snapshot(original['id'], original['revision'])['blocks'], original['blocks'])
+
     def test_research_persists_queries_and_exports_dataset(self):
         csv = (b'country,language,engine,query,source,date,volume\n'
                b'BR,pt-BR,google,example,Search Console,2026-11-25,100')

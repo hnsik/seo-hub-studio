@@ -502,19 +502,19 @@ class Document(HTMLParser):
         self.content.clear()
 
 def from_html(html, source, assets=None, include_gallery=False, report=None, *, source_robots='', header_language='',
-              favicon_assets=None, computed=None, image_cache=None, freeze_images=False):
+              favicon_assets=None, computed=None, image_cache=None, freeze_images=False, component=False):
     doc = Document(computed)
     doc.feed(html)
     doc.close()
     doc.finish()
     if doc.table_depth:
         doc.finish_table()
-    if not any(value for _, value in doc.rows):
+    if not any(value for _, value in doc.rows) and not (component and (doc.links or doc.images)):
         raise ValueError('В HTML не найден видимый текст для импорта.')
-    first_h1 = next((i for i, row in enumerate(doc.rows) if row[0] == 'h1'), None)
+    first_h1 = None if component else next((i for i, row in enumerate(doc.rows) if row[0] == 'h1'), None)
     headline = (doc.rows[first_h1][1] if first_h1 is not None else doc.title.strip())[:240]
     headline = headline or urlsplit(source).hostname or 'Импорт'
-    cards = list(doc.social.values())
+    cards = [] if component else list(doc.social.values())
     social = {}
     for field in ('title', 'description'):
         value = next((card[field] for card in cards if field in card), '')
@@ -525,8 +525,8 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         social['twitter_card'] = card
     title = doc.title.strip()[:240] or social.get('social_title') or headline
     description = doc.description or social.get('social_description', '')
-    hero = block('hero', headline, description)
-    blocks = [block('header', headline), hero]
+    hero = block('image' if component else 'hero', '' if component else headline, '' if component else description)
+    blocks = [] if component else [block('header', headline), hero]
     heading, heading_ids, paragraphs, items = '', (), [], []
     section_appearance, heading_appearance, paragraph_appearance = {}, {}, {}
     placement = ((), None)
@@ -675,7 +675,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         rows.append(line)
     navigation, actions, references = (link_rows[kind] for kind in ('navigation', 'action', 'reference'))
     if navigation:
-        blocks.insert(1, block('navigation', 'Навигация исходной страницы', '\n'.join(navigation)))
+        blocks.insert(0 if component else 1, block('navigation', 'Навигация исходной страницы', '\n'.join(navigation)))
     if actions:
         if len(actions) == 1 and len(actions[0].partition('|')[0]) <= 100:
             caption, _, url = actions[0].partition('|')
@@ -684,7 +684,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             blocks.append(block('button_group', 'Кнопки исходной страницы', '\n'.join(actions)))
     if references:
         blocks.append(block('links', 'Ссылки исходной страницы', '\n'.join(references)))
-    if source:
+    if source and not component:
         blocks.append(block('links', 'Источник', button='Открыть исходную страницу', url=source))
     styled_blocks = sum(bool(item.get('layout')) for item in blocks)
     containers = {ident for item in blocks for ident in item.get('containers', ())}
@@ -707,11 +707,15 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             assets, page_images, card_images, include_gallery, hero, social, downloaded=image_cache, frozen=freeze_images)
         if failed or (has_images and not images):
             doc.omitted.add('images_failed')
+        if component and images:
+            blocks.insert(0, hero)
         if len(images) > 1:
             rows = [f'{name}|{alt}' for name, alt in images[1:]]
             blocks.append(block('gallery', 'Изображения исходной страницы', '\n'.join(rows)))
     elif has_images:
         doc.omitted.add('images_skipped')
+    if not blocks:
+        raise ValueError('В выбранном блоке нет элементов для переноса. Проверьте настройки импорта изображений.')
     favicon = ''
     if favicon_assets is not None and doc.icons:
         favicon = collect_favicon(doc.icons, source, favicon_assets)
@@ -721,7 +725,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         doc.omitted.add('favicon_skipped')
     language = doc.lang or doc.meta_language or source_language(header_language) or doc.locale
     if report is not None:
-        if not language:
+        if not language and not component:
             doc.omitted.add('language')
         if doc.source_noindex or detect_noindex(source_robots):
             doc.omitted.add('noindex')

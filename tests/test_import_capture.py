@@ -10,6 +10,40 @@ from storage import Store
 
 
 class CaptureTests(TestCase):
+    def test_component_preparation_uses_only_the_selected_closed_source_section(self):
+        from import_styles import probe_key
+
+        html = ('<head><style>.selection{color:#123456}</style></head><body>\n'
+                '<section><h1>Outside</h1></section>\n'
+                '    <section class="selection"><h2>Chosen section</h2><p id="details">Selected text.</p>'
+                '<a class="button" href="#details">Read more</a>'
+                '<form><p>Private form</p></form></section>\n'
+                '<aside><h2>Unclosed section</h2></body>')
+        captures = Captures()
+        token = captures.start({}, html_file=html.encode())
+        capture = captures.get(token)
+        target = '3:4'
+        self.assertIn(target, capture.sections)
+        self.assertNotIn('4:0', capture.sections)
+        column = html.splitlines()[2].index('<h2>')
+        heading = probe_key((3, column))
+        profiles = {device: {} for device in DEVICES}
+        profiles['mobile'][heading] = 'font-size:24px;color:rgb(32,48,64)'
+        request = {'token': token, 'section': target, 'styles': profiles}
+        with TemporaryDirectory() as directory:
+            store = Store(directory)
+            with self.assertRaisesRegex(KeyError, 'Секция|секция'):
+                captures.prepare_group(store.assets, dict(request, section='4:0'))
+            prepared = captures.prepare_group(store.assets, request)
+            group = captures.prepared_group({'token': token, 'draft': prepared['draft']})
+        text, button = group['blocks']
+        self.assertEqual((text['title'], text['body']), ('Chosen section', 'Selected text.'))
+        self.assertEqual(text['layout']['mobile']['heading_size'], 24)
+        self.assertEqual(button['url'], '#block-' + text['id'])
+        self.assertNotIn('Outside', str(group))
+        self.assertNotIn('Private form', str(group))
+        self.assertIn('интерактивные', '\n'.join(prepared['report']['warnings']))
+
     def test_snapshot_keeps_layout_selectors_and_neutralizes_active_html(self):
         markup = '''<html><head><title>Private title marker</title>
           <meta http-equiv="refresh" content="0;url=https://other.example/">

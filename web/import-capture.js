@@ -10,7 +10,7 @@ function sourceMeasurements(doc) {
   return Object.fromEntries([...doc.querySelectorAll('[data-studio-probe]')].map(node => {
     const computed = view.getComputedStyle(node);
     const properties = node.matches('body') ? ['background-color', 'color', 'font-family']
-      : node.matches('section,article,div') ? [...captureText, ...captureBlock] : captureText;
+      : node.matches('section,article,aside,header,footer,nav,div,figure') ? [...captureText, ...captureBlock] : captureText;
     const declarations = properties.map(name => [name, computed.getPropertyValue(name)]);
     const fontSize = parseFloat(computed.fontSize);
     if (!node.matches('body') && computed.lineHeight.endsWith('px') && fontSize > 0) {
@@ -31,7 +31,7 @@ function sourceMeasurements(doc) {
   }));
 }
 
-function openSourceFrame(frame, token, signal) {
+function openSourceFrame(frame, token, signal, holder = document.body) {
   return new Promise((resolve, reject) => {
     if (signal.aborted) { reject(signal.reason); return; }
     const timer = setTimeout(() => finish(Error('Исходный макет не загрузился за 10 с.')), 10000);
@@ -51,12 +51,12 @@ function openSourceFrame(frame, token, signal) {
     frame.addEventListener('load', loaded);
     signal.addEventListener('abort', aborted, {once: true});
     frame.src = '/import-capture/' + token;
-    document.body.append(frame);
+    holder.append(frame);
   });
 }
 
 async function measureSourcePage(options, signal, local = false) {
-  const {token} = await api(local ? 'import-capture/file' : 'import-capture/start', options, local);
+  const {token, sections} = await api(local ? 'import-capture/file' : 'import-capture/start', options, local);
   const frame = element('iframe', undefined, 'mobile-audit-probe');
   frame.title = 'Измерение исходного макета';
   frame.setAttribute('aria-hidden', 'true');
@@ -72,9 +72,153 @@ async function measureSourcePage(options, signal, local = false) {
       signal.throwIfAborted();
       styles[device] = sourceMeasurements(frame.contentDocument);
     }
-    return {token, styles};
+    return {token, styles, sections};
   } finally {
     frame.remove();
+  }
+}
+
+async function chooseImportedComponent(source, project, slug, signal) {
+  const device = comparisonSelect('Профиль исходного макета', comparisonDevices);
+  const picker = comparisonSelect('Секция исходного макета', []);
+  const holder = element('div', undefined, 'component-source-viewport');
+  const frame = element('iframe');
+  frame.title = 'Выбор секции в исходном макете';
+  frame.setAttribute('sandbox', 'allow-same-origin');
+  const name = element('input');
+  name.maxLength = 120;
+  name.required = true;
+  const nameField = element('label', 'Название импортируемого компонента');
+  nameField.append(name);
+  const prepare = element('button', 'Проверить состав секции');
+  const keep = element('button', 'Сохранить в мои компоненты');
+  const insert = element('button', 'Вставить в текущий проект', 'primary');
+  const actions = element('div', undefined, 'segments');
+  actions.append(keep, insert);
+  const progress = element('p', 'Открываем исходный макет…');
+  progress.setAttribute('role', 'status');
+  const contents = element('div');
+  const available = new Map();
+  let draft;
+  let busy = false;
+  let highlighted;
+  let previousOutline;
+
+  function refresh() {
+    prepare.disabled = busy || !picker.input.value;
+    keep.disabled = busy || !draft;
+    insert.disabled = busy || !draft || !project;
+  }
+  function fit() {
+    const width = Number(device.input.value);
+    const height = captureProfiles.find(([, size]) => size === width)[2];
+    const scale = Math.min(1, holder.clientWidth / width);
+    holder.style.height = Math.round(height * scale) + 'px';
+    frame.style.width = width + 'px';
+    frame.style.height = height + 'px';
+    frame.style.transform = `scale(${scale})`;
+    frame.style.transformOrigin = 'top left';
+  }
+  function selectSection() {
+    if (highlighted) highlighted.style.outline = previousOutline;
+    const item = available.get(picker.input.value);
+    if (!item) return;
+    highlighted = item.node;
+    previousOutline = highlighted.style.outline;
+    highlighted.style.outline = '3px solid #6d4aff';
+    highlighted.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    name.value = item.title;
+    draft = undefined;
+    contents.replaceChildren();
+    progress.textContent = 'Проверьте состав выбранной секции перед сохранением или вставкой.';
+    refresh();
+  }
+  async function run(operation) {
+    busy = true;
+    refresh();
+    try {
+      await operation();
+    } catch (error) {
+      if (!signal.aborted) progress.textContent = error.message;
+    } finally {
+      busy = false;
+      refresh();
+    }
+  }
+  prepare.onclick = () => run(async () => {
+    const section = picker.input.value;
+    draft = undefined;
+    contents.replaceChildren();
+    progress.textContent = 'Преобразуем выбранную секцию…';
+    const result = await api('import-capture/component/prepare', {token: source.token, styles: source.styles, section});
+    if (signal.aborted || picker.input.value !== section) return;
+    draft = result.draft;
+    const blocks = element('ul');
+    for (const item of result.blocks) blocks.append(element('li',
+      item.title ? `${catalog.types[item.kind]} · ${item.title}` : catalog.types[item.kind]));
+    contents.replaceChildren(blocks);
+    if (result.report.warnings.length) {
+      const warnings = element('ul');
+      for (const warning of result.report.warnings) warnings.append(element('li', warning));
+      contents.append(warnings);
+    }
+    progress.textContent = `Готово к вставке · Блоков: ${result.report.blocks} · Контейнеров: ${result.report.containers}`;
+  });
+  keep.onclick = () => run(async () => {
+    if (!name.reportValidity()) return;
+    await api('import-capture/component/save', {token: source.token, draft, name: name.value});
+    if (!signal.aborted) progress.textContent = 'Компонент сохранён в библиотеке.';
+  });
+  insert.onclick = () => run(async () => {
+    const inserted = await insertComponent('import-capture/component/insert', {token: source.token, draft}, project, slug);
+    if (inserted) {
+      $('dialog').close();
+      status('✓ Компонент вставлен.');
+    }
+  });
+  picker.input.onchange = selectSection;
+  device.input.onchange = fit;
+
+  $('dialog-title').textContent = 'Импорт отдельной секции';
+  $('dialog-body').replaceChildren(device.field, picker.field, holder, prepare, contents, nameField, actions, progress);
+  refresh();
+  const observer = new ResizeObserver(fit);
+  observer.observe(holder);
+  signal.addEventListener('abort', () => { observer.disconnect(); frame.remove(); }, {once: true});
+  fit();
+  try {
+    await openSourceFrame(frame, source.token, signal, holder);
+    const doc = frame.contentDocument;
+    const keys = new Set(source.sections);
+    const labels = {section: 'Секция', article: 'Статья', aside: 'Боковой блок', header: 'Шапка',
+      footer: 'Подвал', nav: 'Навигация', div: 'Контейнер', figure: 'Иллюстрация'};
+    for (const node of doc.querySelectorAll('[data-studio-probe]')) {
+      const key = node.dataset.studioProbe;
+      if (!keys.has(key)) continue;
+      const heading = node.querySelector('h1,h2,h3,h4,h5,h6')?.textContent || node.textContent;
+      const title = (heading.replace(/\s+/g, ' ').trim() || node.querySelector('img')?.alt || '').slice(0, 120);
+      if (!title) continue;
+      available.set(key, {node, title});
+      picker.input.add(new Option(`${labels[node.localName]} · ${title}`, key));
+    }
+    if (!available.size) {
+      progress.textContent = 'В исходном макете нет секций с переносимым содержимым.';
+      return;
+    }
+    doc.addEventListener('click', event => {
+      event.preventDefault();
+      for (let node = event.target; node?.dataset; node = node.parentElement) {
+        const key = node.dataset.studioProbe;
+        if (!available.has(key)) continue;
+        picker.input.value = key;
+        selectSection();
+        break;
+      }
+    });
+    selectSection();
+    picker.input.focus();
+  } catch (error) {
+    if (!signal.aborted) progress.textContent = error.message;
   }
 }
 

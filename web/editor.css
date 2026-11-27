@@ -164,6 +164,8 @@ dialog::backdrop{background:#05070bbb}
 .comparison-grid input{max-width:100%}
 .comparison-viewport{overflow:hidden;min-height:420px;background:var(--bg)}
 .comparison-viewport iframe{display:block;min-height:0;max-width:none;border:0}
+.component-source-viewport{height:360px;overflow:hidden;border:1px solid var(--line);background:var(--bg)}
+.component-source-viewport iframe{display:block;max-width:none;border:0}
 #comparison-body canvas{width:auto;max-width:100%;height:auto;justify-self:center}
 #comparison-dialog [hidden]{display:none}
 .import-comparison-report p{margin:0 0 6px}

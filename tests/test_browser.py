@@ -1956,6 +1956,70 @@ class BrowserTests(unittest.TestCase):
                 '(node) => getComputedStyle(node).gridTemplateColumns.split(" ").length'), 1)
             browser.close()
 
+    def test_imported_section_can_be_saved_reused_and_reopened_as_editable_blocks(self):
+        html = b'''<style>
+        #chosen { display:grid;grid-template-columns:1fr 1fr;gap:16px }
+        #chosen > h2 { font-size:35px }
+        @media (max-width:599px) { #chosen {grid-template-columns:1fr} }
+        </style>
+        <section><h2>Unselected content</h2><p>Outside.</p></section>
+        <section id="chosen"><h2>Selected section</h2><p id="detail">Imported detail.</p>
+          <article><h3>Internal card</h3><p>Card text.</p></article>
+          <a class="button" href="#detail">Jump to imported detail</a>
+        </section>'''
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 950}, accept_downloads=True)
+            origin = f'http://127.0.0.1:{server.server_port}'
+            page.goto(origin, wait_until='networkidle')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            original = next(item for item in server.store.list() if item['name'] == 'Aviamasters')
+            block_count = len(server.store.get(original['id'])['blocks'])
+            page.get_by_role('button', name='Импорт HTML').click()
+            page.get_by_label('Что импортировать', exact=True).select_option('section')
+            page.get_by_label('Локальный HTML-файл').set_input_files(
+                {'name': 'sample.html', 'mimeType': 'text/html', 'buffer': html})
+            page.get_by_role('button', name='Импортировать файл').click()
+            modal = page.get_by_role('dialog', name='Импорт отдельной секции')
+            source = modal.frame_locator('iframe[title="Выбор секции в исходном макете"]')
+            source.get_by_role('heading', name='Selected section').click()
+            expect(modal.get_by_label('Название импортируемого компонента')).to_have_value('Selected section')
+            modal.get_by_role('button', name='Проверить состав секции').click()
+            expect(modal.get_by_role('status')).to_contain_text('Блоков: 4 · Контейнеров: 1')
+            expect(modal.locator('li').filter(has_text='Unselected content')).to_have_count(0)
+            modal.get_by_label('Название импортируемого компонента').fill('Reusable imported section')
+            modal.get_by_role('button', name='Сохранить в мои компоненты').click()
+            expect(modal.get_by_role('status')).to_have_text('Компонент сохранён в библиотеке.')
+            self.assertEqual(len(server.store.list()), 3)
+            modal.get_by_role('button', name='Вставить в текущий проект').click()
+            expect(modal).to_be_hidden()
+            first = server.store.get(original['id'])
+            self.assertEqual(len(first['blocks']), block_count + 4)
+            preview = page.frame_locator('#preview')
+            expect(preview.get_by_role('heading', name='Selected section')).to_have_css('font-size', '35px')
+            expect(preview.get_by_role('heading', name='Unselected content')).to_have_count(0)
+            page.reload(wait_until='networkidle')
+            page.get_by_role('button', name='Мои компоненты', exact=True).click()
+            library = page.get_by_role('dialog', name='Мои компоненты')
+            library.get_by_label('Сохранённый компонент').select_option(label='Reusable imported section')
+            library.get_by_role('button', name='Вставить компонент').click()
+            expect(library).to_be_hidden()
+            expect(preview.get_by_role('heading', name='Selected section')).to_have_count(2)
+            rebuilt = server.store.get(original['id'])
+            first_group, second_group = rebuilt['blocks'][-8:-4], rebuilt['blocks'][-4:]
+            self.assertNotEqual(first_group[0]['containers'], second_group[0]['containers'])
+            self.assertEqual(rebuilt['revision'], original['revision'] + 2)
+            with page.expect_download() as downloaded:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(downloaded.value.path()) as export:
+                markup = export.read('index.html').decode()
+            for group in (first_group, second_group):
+                destination = 'block-' + group[1]['id']
+                self.assertIn(f'id="{destination}"', markup)
+                self.assertIn(f'href="#{destination}">Jump to imported detail', markup)
+                self.assertEqual(rebuilt['container_layout'][group[0]['containers'][0]]['mobile']['columns'], 1)
+            browser.close()
+
     def test_template_library_edit_preview_and_exchange(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

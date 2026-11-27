@@ -1,6 +1,7 @@
 """Prepare an inert snapshot for computed-style capture in the editor's Chromium."""
 from base64 import b64encode
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from html import escape
 from html.parser import HTMLParser
 import re
@@ -10,6 +11,7 @@ from time import monotonic
 from urllib.parse import urljoin, urlsplit
 
 import importer
+import components
 from import_media import picture_image
 from import_styles import probe_key
 from render import asset_path
@@ -30,7 +32,8 @@ TAGS = {
     *importer.HEADINGS, *VOID,
 }
 OMIT = {'title', 'script', 'iframe', 'object', 'form', 'svg', 'math', 'template', 'noscript', 'audio', 'video', 'canvas'}
-PROBES = {'body', 'section', 'article', 'div', 'p', 'figcaption', *importer.HEADINGS}
+SECTION_TAGS = {'section', 'article', 'aside', 'header', 'footer', 'nav', 'div', 'figure'}
+PROBES = {'body', 'p', 'figcaption', *SECTION_TAGS, *importer.HEADINGS}
 ATTRIBUTES = {'id', 'class', 'style', 'lang', 'dir', 'role', 'alt', 'width', 'height', 'colspan',
               'rowspan', 'scope', 'hidden', 'open', 'data-theme', 'data-state', 'data-layout'}
 CAPTURE_POLICY = ("default-src 'none'; style-src 'unsafe-inline' data:; img-src data:; form-action 'none'; base-uri 'none'; "
@@ -44,6 +47,18 @@ class Sheet:
     url: str = ''
     media: str = ''
     text: str = ''
+
+
+@dataclass(frozen=True)
+class SourceSection:
+    line: int
+    column: int
+    start: int
+    end: int
+
+    def extract(self, html):
+        # Padding keeps the measurement keys aligned with their positions in the source.
+        return '\n' * (self.line - 1) + ' ' * self.column + html[self.start:self.end]
 
 
 def has_resource(tokens):
@@ -97,7 +112,7 @@ def inert_css(text, inline=False):
 
 
 class SnapshotHTML(HTMLParser):
-    def __init__(self, source, approved):
+    def __init__(self, source, approved, html=None):
         super().__init__(convert_charrefs=True)
         self.fragments = ['<!doctype html>']
         self.skip = []
@@ -109,6 +124,30 @@ class SnapshotHTML(HTMLParser):
         self.approved = approved
         self.picture = None
         self.embedded = 0
+        self.html = html
+        self.lines = [0] + [match.end() for match in re.finditer('\n', html)] if html is not None else []
+        self.open_sections = []
+        self.open_tags = Counter()
+        self.sections = {}
+
+    def track_section(self, tag, key):
+        self.open_sections.append((tag, key, self.getpos()))
+        self.open_tags[tag] += 1
+
+    def finish_section(self, tag):
+        if not self.open_tags[tag]:
+            return
+        while True:
+            current, key, (line, column) = self.open_sections.pop()
+            self.open_tags[current] -= 1
+            if current == tag:
+                break
+        if key:
+            end_line, end_column = self.getpos()
+            start = self.lines[line - 1] + column
+            end = self.html.find('>', self.lines[end_line - 1] + end_column)
+            if end >= start:
+                self.sections[key] = SourceSection(line, column, start, end + 1)
 
     def embed(self, data):
         if self.embedded + len(data) > IMAGE_BUDGET:
@@ -162,10 +201,12 @@ class SnapshotHTML(HTMLParser):
             allowed['href'] = '#'
         if tag == 'button':
             allowed['type'] = 'button'
-        if tag in PROBES and len(self.probes) < NODE_LIMIT:
-            key = probe_key(self.getpos())
+        key = probe_key(self.getpos()) if tag in PROBES and len(self.probes) < NODE_LIMIT else ''
+        if key:
             allowed['data-studio-probe'] = key
             self.probes.add(key)
+        if self.html is not None and tag in SECTION_TAGS:
+            self.track_section(tag, key)
         sources = []
         if tag == 'img' and self.approved:
             data, sources = self.present_image(attrs)
@@ -193,6 +234,8 @@ class SnapshotHTML(HTMLParser):
             return
         if tag == 'picture':
             self.picture = None
+        if self.html is not None and tag in SECTION_TAGS:
+            self.finish_section(tag)
         if tag in TAGS and tag not in VOID:
             self.fragments.append(f'</{tag}>')
 
@@ -229,10 +272,12 @@ def local_images(cache, directory):
     return approved
 
 
-def snapshot(html, source, approved=None):
-    parser = SnapshotHTML(source, approved or {})
+def snapshot(html, source, approved=None, *, sections=None):
+    parser = SnapshotHTML(source, approved or {}, html if sections is not None else None)
     parser.feed(html)
     parser.close()
+    if sections is not None:
+        sections.update(parser.sections)
     output = []
     fetched = 0
     loaded = 0
@@ -277,11 +322,22 @@ class Capture:
     media: dict
     document: bytes
     probes: set
+    sections: dict
     loaded: int
     skipped: int
     deadline: float
     claimed: bool = False
     project: tuple[str, int] | None = None
+    groups: dict = field(default_factory=dict)
+
+    def prepare_group(self, directory, section, profiles):
+        if not isinstance(section, str) or section not in self.sections:
+            raise KeyError('Выбранная секция отсутствует в исходном макете.')
+        report = {}
+        fragment = self.sections[section].extract(self.html)
+        project = importer.from_html(fragment, self.source, directory if self.options['images'] else None,
+                                    self.options['gallery'], report, computed=profiles, component=True)
+        return components.normalize(project), report
 
     def create_project(self, store, profiles):
         directory = store.assets
@@ -319,10 +375,11 @@ class Captures:
             options = dict(images=gallery or data.get('include_image') is True, gallery=gallery,
                            favicon=data.get('include_favicon') is True)
             media = {}
-            if options['images'] and directory is not None:
+            if options['images'] and directory is not None and data.get('block_import') is not True:
                 importer.import_page(html, source, observation, directory, gallery, image_cache=media)
-            document, probes, loaded, skipped = snapshot(html, source, local_images(media, directory))
-            capture = Capture(html, source, observation, options, media, document, probes, loaded, skipped,
+            sections = {}
+            document, probes, loaded, skipped = snapshot(html, source, local_images(media, directory), sections=sections)
+            capture = Capture(html, source, observation, options, media, document, probes, sections, loaded, skipped,
                               monotonic() + SNAPSHOT_TTL)
             token = token_hex(16)
             with self.lock:
@@ -358,6 +415,25 @@ class Captures:
         with self.lock:
             entry.project = result['id'], result['revision']
         return result
+
+    def prepare_group(self, directory, request):
+        capture = self.get(request.get('token'))
+        profiles = validate_measurements(request.get('styles'), capture.probes)
+        content, report = capture.prepare_group(directory, request.get('section'), profiles)
+        ident = token_hex(16)
+        with self.lock:
+            if len(capture.groups) >= 4:
+                capture.groups.pop(next(iter(capture.groups)))
+            capture.groups[ident] = content
+        return {'draft': ident, 'report': report,
+                'blocks': [{'kind': block['kind'], 'title': block['title']} for block in content['blocks']]}
+
+    def prepared_group(self, request):
+        capture = self.get(request.get('token'))
+        ident = request.get('draft')
+        if not isinstance(ident, str) or ident not in capture.groups:
+            raise KeyError('Подготовленный компонент недоступен.')
+        return capture.groups[ident]
 
 
 def validate_measurements(measurements, probes):
