@@ -81,7 +81,7 @@ def snapshot(zone_id, zone, name, token):
 def read(raw):
     zone_id, zone, name = destination(raw)
     token = cloudflare_api.token_from(raw, 'DNS Read')
-    return dict(zone=zone, name=name, records=snapshot(zone_id, zone, name, token))
+    return dict(zone_id=zone_id, zone=zone, name=name, records=snapshot(zone_id, zone, name, token))
 
 
 def proposal(raw, name, kind, operation):

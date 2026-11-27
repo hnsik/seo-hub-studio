@@ -1671,13 +1671,17 @@ class BrowserTests(unittest.TestCase):
             page.get_by_label('Тип блока').select_option('gallery')
             page.locator('#add').click()
             page.get_by_label('Загрузить медиа').set_input_files(Path(__file__).resolve().parents[1] / 'web/assets/crash.webp')
-            page.frame_locator('#preview').locator('.gallery').scroll_into_view_if_needed()
-            expect(page.frame_locator('#preview').locator('.gallery img')).to_be_visible()
+            gallery = page.frame_locator('#preview').locator('.gallery')
+            gallery_image = gallery.locator('img')
+            expect(gallery_image).to_have_attribute('src', re.compile('/assets/.+\\.webp'))
+            gallery.evaluate('section => section.scrollIntoView({block: "center", behavior: "instant"})')
+            expect(gallery_image).to_be_visible()
             page.reload(wait_until='networkidle')
             page.get_by_role('button', name='Aviamasters — копия — восстановлен', exact=True).click()
             page.get_by_label('Страница', exact=True).select_option('pt')
-            page.frame_locator('#preview').locator('.gallery').scroll_into_view_if_needed()
-            expect(page.frame_locator('#preview').locator('.gallery img')).to_be_visible()
+            expect(gallery_image).to_have_attribute('src', re.compile('/assets/.+\\.webp'))
+            gallery.evaluate('section => section.scrollIntoView({block: "center", behavior: "instant"})')
+            expect(gallery_image).to_be_visible()
             page.get_by_label('Тип блока').select_option('mobile_cta')
             page.locator('#add').click()
             expect(page.locator('#blocks button[aria-current=true]')).to_contain_text('Закреплённая мобильная кнопка')
@@ -2790,6 +2794,46 @@ class BrowserTests(unittest.TestCase):
             modal.get_by_role('button', name='Показать сохранённые откаты').click()
             expect(modal.locator('summary').filter(has_text='Откат подтверждён')).to_be_visible()
             expect(modal.get_by_label('Vercel Access Token')).to_have_value('')
+            browser.close()
+
+    def test_site_migration_downloads_saved_package_and_reopens_verification(self):
+        from test_site_migration import TARGET, migration_project
+
+        def page_check(origin, page):
+            self.assertEqual(origin, TARGET)
+            return dict(path=page['path'], state='verified', chain=[200])
+
+        def document_check(origin, item):
+            self.assertEqual(origin, TARGET)
+            return dict(file=item[0], state='verified')
+
+        with (TemporaryDirectory() as directory, patch('site_migration.check_page', side_effect=page_check),
+              patch('site_migration.check_document', side_effect=document_check),
+              browser_server(directory) as server, sync_playwright() as tools):
+            server.store.create(migration_project())
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(accept_downloads=True, viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Migration sample', exact=True).click()
+            open_migration = page.get_by_role('button', name='Перенос сайта', exact=True)
+            open_migration.click()
+            modal = page.get_by_role('dialog', name='Перенос сайта')
+            modal.get_by_label('Временный HTTPS-адрес нового хостинга').fill(TARGET)
+            modal.get_by_role('button', name='Подготовить пакет переноса').click()
+            expect(modal.get_by_role('status')).to_have_text('Пакет переноса подготовлен.')
+            with page.expect_download() as downloaded:
+                modal.get_by_role('link', name='Скачать пакет переноса').click()
+            with ZipFile(downloaded.value.path()) as package:
+                self.assertIn('backup/project.zip', package.namelist())
+                self.assertIn('site/guide.html', package.namelist())
+                self.assertIn('CUTOVER.txt', package.namelist())
+            modal.get_by_role('button', name='Проверить новое размещение и ссылки').click()
+            expect(modal.get_by_text('Проверки размещения прошли', exact=False)).to_be_visible()
+            expect(modal.get_by_text('HTTPS проверен')).to_be_visible()
+            page.reload()
+            page.get_by_role('button', name='Migration sample', exact=True).click()
+            open_migration.click()
+            expect(modal.get_by_text('Проверки размещения прошли', exact=False)).to_be_visible()
             browser.close()
 
     def test_domain_finder_generates_and_distinguishes_registrar_from_public_checks(self):

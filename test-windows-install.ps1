@@ -69,6 +69,11 @@ function Test-InstalledEditor {
     if ('studio-demo.pages.dev' -notin $candidates.name) {
         throw 'The installed domain finder did not generate the expected hosting candidate.'
     }
+    $migration = Invoke-WebRequest -Uri "$origin/site-migration.js" -TimeoutSec 10
+    $migrationHistory = Invoke-WebRequest -Uri "$origin/api/site-migration/history/$($page.id)" -TimeoutSec 10
+    if ($migration.Content -notmatch 'verificationPanel' -or $migrationHistory.Content -ne '[]') {
+        throw 'The installed migration workflow or its local history is unavailable.'
+    }
     $code = @{
         id = $page.id; revision = $page.revision; page = ''; html = '<p>A local code check</p>';
         css = '@media (max-width: 599px) { p { color: #334455 } }'; js = ''; preview = $false
