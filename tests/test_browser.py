@@ -1832,11 +1832,18 @@ class BrowserTests(unittest.TestCase):
             page.get_by_role('button', name='Смартфон', exact=True).click()
             page.get_by_role('button', name='Адаптивность', exact=True).click()
             page.get_by_label('Показывать кнопку до ширины, px').fill('390')
-            action_bar = page.frame_locator('#preview').locator('.mobile_cta')
-            expect(action_bar).to_be_visible()
-            body = page.frame_locator('#preview').locator('body')
-            self.assertGreaterEqual(float(body.evaluate('(el) => parseFloat(getComputedStyle(el).paddingBottom)')),
-                                    action_bar.evaluate('(el) => el.offsetHeight'))
+            page.get_by_role('button', name='Сохранить', exact=True).click()
+            preview = page.frame_locator('#preview')
+            frame = page.locator('#preview').element_handle().content_frame()
+            padding, height = frame.wait_for_function('''() => {
+                const styles = [...document.querySelectorAll('head style')].map(node => node.textContent).join('');
+                const height = document.querySelector('.mobile_cta')?.offsetHeight;
+                return height && styles.includes('min-width: 391px')
+                    ? [parseFloat(getComputedStyle(document.body).paddingBottom), height] : false;
+            }''').json_value()
+            self.assertGreaterEqual(padding, height)
+            action_bar = preview.locator('.mobile_cta')
+            body = preview.locator('body')
             page.get_by_label('Ширина предпросмотра').select_option('414')
             expect(action_bar).to_be_hidden()
             expect(body).to_have_css('padding-bottom', '0px')
