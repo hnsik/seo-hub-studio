@@ -167,10 +167,10 @@ def configure(db, project, value, days):
     return selected
 
 
-def reminders(db, now=None):
+def reminders(db, now=None, *, include_project_id=False):
     clock = datetime.now(UTC) if now is None else now
     result = []
-    for row in db.execute('''SELECT projects.name AS project, domain,expiration,days,checked
+    for row in db.execute('''SELECT projects.id AS project_id,projects.name AS project,domain,expiration,days,checked
         FROM domain_registrations JOIN projects ON projects.id=domain_registrations.project_id
         WHERE expiration IS NOT NULL ORDER BY expiration,domain,project'''):
         days = json.loads(row['days'])
@@ -180,4 +180,6 @@ def reminders(db, now=None):
         if reached:
             result.append(dict(project=row['project'], domain=row['domain'], expiration=row['expiration'],
                                checked=row['checked'], days_left=days_left, expired=delta <= 0, threshold=min(reached)))
+            if include_project_id:
+                result[-1]['project_id'] = row['project_id']
     return result

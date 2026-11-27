@@ -93,6 +93,12 @@ function Test-InstalledEditor {
     if ($productionHistory.Content -ne '[]') {
         throw 'The installed Cloudflare Production history is unavailable.'
     }
+    $telegramScript = Invoke-WebRequest -Uri "$origin/telegram-notifications.js" -TimeoutSec 10
+    $telegramSettings = Invoke-RestMethod -Uri "$origin/api/telegram/settings" -TimeoutSec 10
+    if ($telegramScript.Content -notmatch 'telegram/settings' -or $telegramSettings.enabled -ne $false -or
+        $telegramSettings.token_ready -ne $false -or $null -eq $telegramSettings.options.dns) {
+        throw 'The installed Telegram notification settings are unavailable.'
+    }
     $code = @{
         id = $page.id; revision = $page.revision; page = ''; html = '<p>A local code check</p>';
         css = '@media (max-width: 599px) { p { color: #334455 } }'; js = ''; preview = $false

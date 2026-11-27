@@ -14,6 +14,16 @@ $('finance').onclick = action(async () => {
   const nav = element('div', undefined, 'segments');
   const statusLine = element('p');
   statusLine.setAttribute('role', 'status');
+  const budgetCurrency = element('input');
+  budgetCurrency.value = 'USD';
+  budgetCurrency.maxLength = 3;
+  const budgetAmount = element('input');
+  budgetAmount.inputMode = 'decimal';
+  const saveBudget = element('button', 'Сохранить месячный бюджет');
+  const budgetResults = element('ul');
+  const budgets = element('section');
+  let savedBudgets = [];
+  let budgetMonth = '';
   const kinds = {cost: 'Фактический расход', estimate: 'Оценка расходов', revenue: 'Доход'};
   const categories = {domain: 'Домен', hosting: 'Хостинг', seo: 'SEO API', ai: 'AI API',
     content: 'Контент', design: 'Дизайн', other: 'Прочее'};
@@ -40,10 +50,41 @@ $('finance').onclick = action(async () => {
   }
 
   const money = (value) => (value / 100).toLocaleString('ru', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const selectedBudget = () => savedBudgets.find((row) => row.currency === budgetCurrency.value.trim().toUpperCase());
+  function loadBudgetAmount() {
+    const budget = selectedBudget();
+    budgetAmount.value = budget?.amount ? (budget.amount / 100).toFixed(2) : '';
+  }
+  budgetCurrency.onchange = loadBudgetAmount;
+  budgets.append(element('h3', 'Месячные бюджеты'), label('Валюта бюджета', budgetCurrency),
+    label('Лимит расходов', budgetAmount), element('small', 'Пустое поле снимает лимит для выбранной валюты.'),
+    saveBudget, budgetResults);
+  saveBudget.disabled = true;
+  saveBudget.onclick = async () => {
+    if (budgetMonth !== month.value) return;
+    const currency = budgetCurrency.value.trim().toUpperCase();
+    saveBudget.disabled = true;
+    try {
+      await api('finance/budget', {id: project.id, month: budgetMonth, currency, amount: budgetAmount.value.trim(),
+        revision: selectedBudget()?.revision ?? 0});
+      await refresh();
+      statusLine.textContent = 'Месячный бюджет сохранён.';
+    } catch (error) { showError(error); }
+    finally { saveBudget.disabled = budgetMonth !== month.value; }
+  };
   async function refresh() {
     const generation = ++sequence;
-    const data = await api('finance/report', {id: project.id, month: month.value, offset});
+    const viewedMonth = month.value;
+    const data = await api('finance/report', {id: project.id, month: viewedMonth, offset});
     if (generation !== sequence) return;
+    budgetMonth = viewedMonth;
+    savedBudgets = data.budgets;
+    loadBudgetAmount();
+    saveBudget.disabled = false;
+    budgetResults.replaceChildren(...savedBudgets.filter((row) => row.amount !== null).map((row) => {
+      const balance = row.remaining < 0 ? 'перерасход ' + money(-row.remaining) : 'остаток ' + money(row.remaining);
+      return element('li', `${row.currency} · лимит ${money(row.amount)} · расходы ${money(row.spent)} · ${balance}`);
+    }));
     results.replaceChildren();
     nav.replaceChildren();
     for (const item of data.totals) {
@@ -103,9 +144,9 @@ $('finance').onclick = action(async () => {
     } catch (error) { showError(error); }
     finally { upload.disabled = false; }
   };
-  month.onchange = () => { offset = 0; refresh().catch(showError); };
+  month.onchange = () => { offset = 0; saveBudget.disabled = true; refresh().catch(showError); };
   dialog('Финансы проекта', [element('small', 'Суммы вводятся вручную. Итоги считаются отдельно по каждой валюте.'), editing,
-    add, label('Месяц отчёта', month), exportButton, label('CSV с операциями', file), upload, statusLine, results, nav]);
+    add, label('Месяц отчёта', month), budgets, exportButton, label('CSV с операциями', file), upload, statusLine, results, nav]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => $('dialog').classList.remove('geo-dialog'), { once: true });
   await refresh();

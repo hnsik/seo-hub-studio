@@ -8,6 +8,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from image_processing import vision_image
+from provider_errors import inspect_quota
 from render import LANG, page_data
 from storage import Conflict
 
@@ -88,6 +89,7 @@ def request(provider, path, headers, body, *, response_limit=512_000, timeout=35
         })
         response = connection.getresponse()
         if not 200 <= response.status < 300:
+            inspect_quota(response, provider)
             explanation = {
                 400: 'Провайдер отклонил параметры запроса.',
                 401: 'Провайдер отклонил ключ API.',

@@ -5,6 +5,8 @@ from io import StringIO
 import re
 from urllib.parse import urlsplit, urlunsplit
 
+from telegram_events import observe
+
 CSV_LIMIT = 1_048_576
 FIELDS = ('date', 'engine', 'geo', 'language', 'device', 'query', 'domain', 'target_url', 'position', 'result_url')
 CONTEXT = FIELDS[1:8]
@@ -89,7 +91,7 @@ def parse_row(row):
     return (engine, geo, language, device, query, domain, target), (day, rank, result)
 
 
-def import_csv(db, project, raw):
+def import_csv(db, project, raw, *, notifications=False):
     imported = {}
     try:
         reader = csv.DictReader(StringIO(raw.decode('utf-8-sig'), newline=''), strict=True)
@@ -113,6 +115,7 @@ def import_csv(db, project, raw):
     if not imported:
         raise ValueError('В CSV нет наблюдений.')
     identities = {}
+    previous = {}
     fields = ','.join(CONTEXT)
     select = ' AND '.join(f'{key}=?' for key in CONTEXT)
     for (context, _), (day, rank, result) in imported.items():
@@ -121,10 +124,34 @@ def import_csv(db, project, raw):
                        (project, *context))
             identities[context] = db.execute(f'SELECT id FROM rank_series WHERE project=? AND {select}',
                                              (project, *context)).fetchone()['id']
+            if notifications:
+                ident = identities[context]
+                observed = latest_positions(db, ident)
+                previous[ident] = tuple(observed[0]) if observed else None
         db.execute('''INSERT INTO rank_snapshots VALUES (?,?,?,?)
                       ON CONFLICT(series,day) DO UPDATE SET position=excluded.position,result_url=excluded.result_url''',
                    (identities[context], day, rank, result))
+    if notifications:
+        for ident, earlier in previous.items():
+            notify_rank_change(db, project, ident, earlier)
     return len(imported)
+
+
+def latest_positions(db, ident):
+    return db.execute('SELECT day,position FROM rank_snapshots WHERE series=? ORDER BY day DESC LIMIT 2',
+                      (ident,)).fetchall()
+
+
+def notify_rank_change(db, project, ident, earlier):
+    rows = latest_positions(db, ident)
+    recent = tuple(rows[0])
+    if recent == earlier or len(rows) < 2:
+        return
+    day, rank = recent
+    prior_rank = rows[1]['position']
+    significant = rank != prior_rank and (rank is None or prior_rank is None or abs(rank - prior_rank) >= 5)
+    key = f'{day}/{rank}/{prior_rank}' if significant else ''
+    observe(db, 'rank', (project, ident), key, project)
 
 
 def page_offset(offset):

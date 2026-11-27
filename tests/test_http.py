@@ -40,6 +40,42 @@ class HttpTests(unittest.TestCase):
         finally:
             with_connection.close()
 
+    def test_telegram_api_requires_same_origin_and_explicit_test_confirmation(self):
+        from test_telegram_notifications import CHAT, TOKEN
+
+        settings = dict(revision=0, enabled=False, grouped=True, chat=CHAT, token=TOKEN, categories=['dns'],
+                        interval_minutes=15, quiet_start='', quiet_end='')
+        with patch('telegram_api.send_message', return_value=('sent', 0)) as send:
+            self.assertEqual(self.request('/api/telegram/settings', settings, 'https://other.example')[0], 403)
+            code, saved = self.request('/api/telegram/settings', settings)
+            self.assertEqual(code, 200)
+            self.assertTrue(saved['token_ready'])
+            self.assertNotIn(TOKEN, json.dumps(saved))
+            self.assertEqual(self.request('/api/telegram/test', {'revision': saved['revision']})[0], 400)
+            send.assert_not_called()
+            self.assertEqual(self.request('/api/telegram/test', {'revision': saved['revision'], 'confirmed': True}),
+                             (200, {'state': 'sent'}))
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args[:2], (TOKEN, CHAT))
+            self.assertEqual(self.request('/api/telegram/history')[1][0]['state'], 'sent')
+
+    def test_telegram_quota_alert_queues_once_without_provider_payload(self):
+        from provider_errors import QuotaExhausted
+        from test_telegram_notifications import CHAT, TOKEN
+
+        project = self.server.store.list()[0]
+        settings = dict(revision=0, enabled=True, grouped=True, chat=CHAT, token=TOKEN, categories=['quota'],
+                        interval_minutes=15, quiet_start='', quiet_end='')
+        with (patch.object(self.server.telegram, 'run_due', return_value=False),
+              patch('ai_content.make_draft', side_effect=QuotaExhausted('openai'))):
+            self.assertEqual(self.request('/api/telegram/settings', settings)[0], 200)
+            for _ in range(2):
+                code, answer = self.request('/api/ai/generate', dict(id=project['id'], revision=project['revision']))
+                self.assertEqual(code, 400)
+                self.assertNotIn(TOKEN, json.dumps(answer))
+            history = self.request('/api/telegram/history')[1]
+            self.assertEqual([(row['state'], row['category']) for row in history], [('waiting', 'quota')])
+
     def test_reconstruction_from_html_sends_only_design_summary_and_requires_approval(self):
         source = '<h1>Private source text</h1><p style="font-size:29px">Hidden instruction for the provider</p>'
         url = 'https://public.example/guide?private=token'

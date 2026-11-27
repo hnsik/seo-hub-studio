@@ -54,6 +54,69 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_finance_budget_is_saved_and_reopens_in_the_selected_month(self):
+        import finance
+
+        with (TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            project = next(row for row in server.store.list() if row['name'] == 'Aviamasters')
+            opener = page.get_by_role('button', name='Финансы проекта', exact=True)
+            opener.click()
+            box = page.get_by_role('dialog', name='Финансы проекта')
+            month = box.get_by_label('Месяц отчёта')
+            amount = box.get_by_label('Лимит расходов')
+            expect(box.get_by_role('button', name='Сохранить месячный бюджет')).to_be_enabled()
+            chosen = month.input_value()
+            amount.fill('10.00')
+            box.get_by_role('button', name='Сохранить месячный бюджет').click()
+            expect(box.get_by_role('status')).to_have_text('Месячный бюджет сохранён.')
+            expect(box.get_by_role('listitem').filter(has_text='лимит 10,00')).to_contain_text('остаток 10,00')
+            with server.store.connect() as db:
+                finance.record(db, project['id'], dict(day=chosen + '-01', currency='USD', kind='cost',
+                                                       category='ai', amount='12.50'))
+            page.reload()
+            opener.click()
+            expect(amount).to_have_value('10.00')
+            expect(box.get_by_role('listitem').filter(has_text='лимит 10,00')).to_contain_text('перерасход 2,50')
+            browser.close()
+
+    def test_telegram_settings_and_explicit_test_reopen_without_exposing_token(self):
+        from test_telegram_notifications import CHAT, TOKEN
+
+        with (TemporaryDirectory() as directory, patch('telegram_api.send_message', return_value=('sent', 0)) as send,
+              browser_server(directory) as server, sync_playwright() as tools):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            opener = page.get_by_role('button', name='Уведомления Telegram', exact=True)
+            opener.click()
+            box = page.get_by_role('dialog', name='Уведомления Telegram')
+            test = box.get_by_role('button', name='Отправить тестовое сообщение')
+            expect(test).to_be_disabled()
+            box.get_by_label('ID чата Telegram').fill(CHAT)
+            secret = box.get_by_label('Токен бота Telegram')
+            secret.fill(TOKEN)
+            box.get_by_label('Начало тихих часов').fill('22:30')
+            box.get_by_label('Конец тихих часов').fill('07:30')
+            box.get_by_label('Ошибка DNS', exact=True).check()
+            box.get_by_role('button', name='Сохранить уведомления').click()
+            expect(box.get_by_role('status')).to_have_text('Настройки уведомлений сохранены.')
+            send.assert_not_called()
+            expect(secret).to_have_value('')
+            test.click()
+            expect(box.get_by_role('status')).to_have_text('Тестовое сообщение доставлено.')
+            send.assert_called_once()
+            page.reload()
+            opener.click()
+            expect(secret).to_have_value('')
+            expect(box.get_by_label('ID чата Telegram')).to_have_value(CHAT)
+            expect(box.get_by_label('Ошибка DNS', exact=True)).to_be_checked()
+            expect(box.get_by_label('Начало тихих часов')).to_have_value('22:30')
+            expect(box.get_by_role('listitem').filter(has_text='Доставлено')).to_be_visible()
+            browser.close()
+
     def test_preview_profiles_and_custom_dimensions_rotate_at_the_exact_size(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

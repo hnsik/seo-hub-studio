@@ -9,6 +9,7 @@ from math import isfinite
 import re
 from urllib.parse import quote, urlencode
 
+from provider_errors import inspect_quota
 from render import external
 
 PROVIDERS = {'google': 'www.googleapis.com', 'yandex': 'api.webmaster.yandex.net'}
@@ -131,6 +132,7 @@ def request(provider, path, token, data=None, *, inspection=False):
                            {'Authorization': authorization, 'Content-Type': 'application/json',
                             'Accept': 'application/json', 'User-Agent': 'SEOHubStudio'})
         response = connection.getresponse()
+        inspect_quota(response, provider)
         if response.status in (401, 403):
             raise ProviderError('authorization', 'Провайдер отклонил авторизацию. Проверьте токен и права на ресурс.')
         if response.status == 404:

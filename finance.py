@@ -6,6 +6,8 @@ from io import StringIO
 import re
 from uuid import uuid4
 
+from storage import Conflict
+
 KINDS = ('cost', 'estimate', 'revenue')
 CSV_LIMIT = 512_000
 CSV_FIELDS = ('day', 'currency', 'kind', 'category', 'amount', 'clicks', 'conversions', 'note')
@@ -18,11 +20,47 @@ def create_tables(db):
         clicks INTEGER NOT NULL, conversions INTEGER NOT NULL, note TEXT NOT NULL
     )''')
     db.execute('CREATE INDEX IF NOT EXISTS finance_project ON finance_entries(project,day)')
+    db.execute('''CREATE TABLE IF NOT EXISTS finance_budgets(
+        project TEXT NOT NULL, month TEXT NOT NULL, currency TEXT NOT NULL,
+        amount INTEGER, revision INTEGER NOT NULL, PRIMARY KEY(project,month,currency)
+    )''')
 
 def integer(value):
     if not isinstance(value, str) or not re.fullmatch(r'[0-9]{1,9}', value or '0'):
         raise ValueError('Клики и конверсии должны быть целыми неотрицательными числами.')
     return int(value or '0')
+
+def money(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9]{1,9}(?:[.,][0-9]{1,2})?', value):
+        raise ValueError('Проверьте сумму. Допустимо до двух знаков после запятой.')
+    return int(Decimal(value.replace(',', '.')) * 100)
+
+def month_value(value):
+    if not isinstance(value, str) or not re.fullmatch(r'\d{4}-(?:0[1-9]|1[0-2])', value):
+        raise ValueError('Выберите месяц.')
+    return value
+
+def budget(db, project, raw):
+    month = month_value(raw.get('month'))
+    currency, expected = raw.get('currency'), raw.get('revision')
+    if not isinstance(currency, str) or not re.fullmatch(r'[A-Z]{3}', currency) or type(expected) is not int:
+        raise ValueError('Укажите валюту бюджета и обновите отчёт.')
+    entered = raw.get('amount')
+    amount = None if entered == '' else money(entered)
+    if amount == 0:
+        raise ValueError('Укажите положительный лимит или оставьте поле пустым, чтобы снять его.')
+    db.execute('BEGIN IMMEDIATE')
+    prior = db.execute('SELECT amount,revision FROM finance_budgets WHERE project=? AND month=? AND currency=?',
+                       (project, month, currency)).fetchone()
+    revision = prior['revision'] if prior else 0
+    if revision != expected:
+        raise Conflict('Бюджет изменился. Обновите отчёт.')
+    if (prior['amount'] if prior else None) == amount:
+        return {'revision': revision, 'amount': amount}
+    db.execute('''INSERT INTO finance_budgets VALUES (?,?,?,?,?) ON CONFLICT(project,month,currency)
+        DO UPDATE SET amount=excluded.amount,revision=excluded.revision''',
+               (project, month, currency, amount, revision + 1))
+    return {'revision': revision + 1, 'amount': amount}
 
 def record(db, project, raw):
     day, currency, kind, category, amount, note = (raw.get(key, '') for key in
@@ -33,19 +71,17 @@ def record(db, project, raw):
         raise ValueError('Укажите дату операции.')
     date.fromisoformat(day)
     currency = currency.strip().upper()
-    if (not re.fullmatch(r'[A-Z]{3}', currency) or kind not in KINDS or category not in CATEGORIES
-            or len(note) > 500 or not re.fullmatch(r'[0-9]{1,9}(?:[.,][0-9]{1,2})?', amount)):
+    if (not re.fullmatch(r'[A-Z]{3}', currency) or kind not in KINDS or category not in CATEGORIES or len(note) > 500):
         raise ValueError('Проверьте валюту (например, USD), тип, категорию и сумму.')
     clicks, conversions = integer(raw.get('clicks', '')), integer(raw.get('conversions', ''))
     if kind != 'revenue' and (clicks or conversions):
         raise ValueError('Клики и конверсии указывайте в строках доходов.')
-    units = int(Decimal(amount.replace(',', '.')) * 100)
+    units = money(amount)
     db.execute('INSERT INTO finance_entries VALUES (?,?,?,?,?,?,?,?,?,?)',
                (uuid4().hex, project, day, currency, kind, category, units, clicks, conversions, note.strip()))
 
 def report(db, project, month, offset=0):
-    if not isinstance(month, str) or not re.fullmatch(r'\d{4}-(?:0[1-9]|1[0-2])', month):
-        raise ValueError('Выберите месяц.')
+    month = month_value(month)
     if type(offset) is not int or not 0 <= offset <= 1000000:
         raise ValueError('Некорректная страница.')
     where = 'project=? AND day LIKE ?'
@@ -65,7 +101,14 @@ def report(db, project, month, offset=0):
         item['roi'] = round(100 * item['profit'] / item['cost'], 2) if item['cost'] else None
         item['epc'] = round(item['revenue'] / item['clicks'] / 100, 4) if item['clicks'] else None
         totals.append(item)
-    return dict(entries=[dict(row) for row in entries], totals=totals, total=total)
+    costs = {item['currency']: item['cost'] for item in totals}
+    budgets = []
+    for row in db.execute('''SELECT currency,amount,revision FROM finance_budgets
+        WHERE project=? AND month=? ORDER BY currency''', (project, month)):
+        spent = costs.get(row['currency'], 0)
+        remaining = row['amount'] - spent if row['amount'] is not None else None
+        budgets.append(dict(row, spent=spent, remaining=remaining))
+    return dict(entries=[dict(row) for row in entries], totals=totals, total=total, budgets=budgets)
 
 def import_csv(db, project, payload):
     try:

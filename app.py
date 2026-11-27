@@ -3,10 +3,12 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import logging
 import mimetypes
 import os
 from pathlib import Path
 import re
+from sqlite3 import Error as SQLiteError
 import threading
 from urllib.parse import parse_qs
 from urllib.parse import urlsplit
@@ -30,6 +32,7 @@ from render import WEB, asset_path, audit, export, mobile_audit, mobile_performa
 from site_audit import check_site
 from storage import Conflict, Store, clean
 import ai_content
+from provider_errors import QuotaExhausted
 import ai_images
 import design_reconstruction
 import analytics
@@ -42,6 +45,8 @@ import connection_diagnostics
 import competitors
 import site_health
 import health_scheduler
+import telegram_events
+import telegram_notifications
 import indexing
 import editorial
 import duplicate_content
@@ -188,6 +193,16 @@ class Handler(BaseHTTPRequestHandler):
             self.json({'error': str(exc)}, 409)
         except KeyError as exc:
             self.json({'error': exc.args[0]}, 404)
+        except QuotaExhausted as exc:
+            try:
+                with self.server.store.connect() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    if telegram_events.enabled(db, 'quota'):
+                        observed = datetime.now(UTC).date().isoformat()
+                        telegram_events.observe(db, 'quota', (exc.provider,), observed)
+            except SQLiteError:
+                logging.getLogger(__name__).error('Could not queue quota notification')
+            self.json({'error': str(exc)}, 400)
         except (ValueError, TypeError, TimeoutError) as exc:
             self.json({'error': str(exc)}, 400)
         except OSError:
@@ -198,6 +213,10 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path == '/api/telegram/settings':
+                return self.json(self.server.telegram.settings())
+            if path == '/api/telegram/history':
+                return self.json(self.server.telegram.history())
             if path == '/api/connection-diagnostics/options':
                 return self.json(connection_diagnostics.TARGETS)
             if path.startswith('/api/connection-diagnostics/history/'):
@@ -345,7 +364,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
@@ -432,7 +451,7 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.read(rank_tracker.CSV_LIMIT)
             with store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
-                count = rank_tracker.import_csv(db, project['id'], raw)
+                count = rank_tracker.import_csv(db, project['id'], raw, notifications=telegram_events.enabled(db, 'rank'))
             return self.json({'imported': count})
         if path == '/api/finance/import':
             project = store.get(query.get('id', [''])[0])
@@ -584,7 +603,7 @@ class Handler(BaseHTTPRequestHandler):
             attempted = datetime.now(UTC).isoformat()
             try:
                 report = adapter.load(data)
-            except analytics.ProviderError as error:
+            except (analytics.ProviderError, QuotaExhausted) as error:
                 with store.connect() as db:
                     analytics.record_connection(db, ident, provider, analytics.field(data, 'target'), attempted, error.code)
                 raise
@@ -762,6 +781,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(site_health.save(db, project['id'], report))
         if path == '/api/site-health/schedule':
             return self.json(health_scheduler.configure(store, data))
+        if path == '/api/telegram/settings':
+            return self.json(self.server.telegram.configure(data))
+        if path == '/api/telegram/test':
+            return self.json(self.server.telegram.test(data))
         if path == '/api/domain-registration/check':
             project = store.get(data.get('id'))
             report = domain_expiration.inspect(data.get('domain'))
@@ -772,8 +795,12 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 return self.json(domain_expiration.configure(db, project['id'], data.get('domain'), data.get('days')))
         if path == '/api/dns/inspect':
-            store.get(data.get('id'))
-            return self.json(dns_diagnostics.inspect(data))
+            project = store.get(data.get('id'))
+            report = dns_diagnostics.inspect(data)
+            with store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                telegram_events.observe_dns(db, project['id'], report)
+            return self.json(report)
         if path == '/api/dns/cloudflare':
             store.get(data.get('id'))
             return self.json(dns_manager.read(data))
@@ -838,10 +865,16 @@ class Handler(BaseHTTPRequestHandler):
                 if path.endswith('/series'):
                     return self.json(rank_tracker.series_list(db, project['id'], offset))
                 return self.json(rank_tracker.history(db, project['id'], data.get('series'), offset))
+        if path == '/api/finance/budget':
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                updated = finance.budget(db, project['id'], data)
+            return self.json(updated)
         if path in ('/api/finance/report', '/api/finance/add', '/api/finance/export'):
             project = store.get(data.get('id'))
             with store.connect() as db:
                 if path.endswith('/report'):
+                    db.execute('BEGIN')
                     return self.json(finance.report(db, project['id'], data.get('month'), data.get('offset', 0)))
                 if path.endswith('/export'):
                     return self.reply(finance.export(db, project['id']), 'text/csv; charset=utf-8', download='finance.csv')
@@ -1077,6 +1110,7 @@ class StudioServer(ThreadingHTTPServer):
         monitors = [threading.Thread(target=target, args=(self.store, stop), daemon=True)
                     for target in (health_scheduler.monitor, deployment_checks.monitor)]
         monitors.append(threading.Thread(target=self.scheduled_publisher.monitor, args=(stop,), daemon=True))
+        monitors.append(threading.Thread(target=self.telegram.monitor, args=(stop,), daemon=True))
         for monitor in monitors:
             monitor.start()
         try:
@@ -1095,6 +1129,7 @@ def make_server(root, port=0):
     server.import_captures = import_capture.Captures()
     server.design_drafts = design_reconstruction.Drafts()
     server.scheduled_publisher = scheduled_publish.Scheduler(server.store)
+    server.telegram = telegram_notifications.Notifier(server.store)
     with server.store.connect() as db:
         research.create_tables(db)
         cluster_plans.create_tables(db)
@@ -1131,6 +1166,7 @@ def make_server(root, port=0):
         themes.create_tables(db)
         animations.create_tables(db)
         user_templates.create_tables(db)
+        telegram_notifications.create_tables(db)
     server.catalog = presets()
     return server
 

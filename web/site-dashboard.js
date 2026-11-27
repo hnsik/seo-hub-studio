@@ -2,6 +2,7 @@
 
 const analyticsStatuses = {ok: 'Запрос выполнен', authorization: 'Ошибка авторизации',
   unavailable: 'Провайдер недоступен', not_found: 'Ресурс не найден', rate_limit: 'Лимит запросов',
+  quota_exhausted: 'Квота исчерпана',
   invalid_response: 'Неожиданный ответ', http_error: 'Ошибка API', partial_data: 'Ограниченная выборка'};
 const renderDashboardNumber = (value) => value === null || value === undefined ? 'Нет данных'
   : value.toLocaleString('ru', {maximumFractionDigits: 2});
