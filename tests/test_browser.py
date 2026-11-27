@@ -2660,6 +2660,53 @@ class BrowserTests(unittest.TestCase):
             expect(modal.get_by_text('Ревизия подтверждена', exact=False)).to_be_visible()
             browser.close()
 
+    def test_scheduled_publication_confirms_preview_then_sends_at_due_time(self):
+        from threading import Event
+        from time import time
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            now = [int(time())]
+            server.scheduled_publisher.clock = lambda: now[0]
+            finished = Event()
+            finish = server.scheduled_publisher.finish
+
+            def record(*args, **kwargs):
+                finish(*args, **kwargs)
+                finished.set()
+
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 950})
+            page.goto(f'http://127.0.0.1:{server.server_port}', wait_until='networkidle')
+            open_publish = page.get_by_role('button', name='Публикация Vercel', exact=True)
+            open_publish.click()
+            modal = page.get_by_role('dialog', name='Публикация Vercel')
+            modal.get_by_label('Project ID существующего проекта').fill('prj_schedule')
+            modal.get_by_text('Расписание публикаций', exact=True).click()
+            due = modal.get_by_label('Дата и время публикации').evaluate('input => Date.parse(input.value) / 1000')
+            self.assertGreater(due, now[0])
+            with (patch('publishing.verify_target', return_value='fixture') as verify,
+                  patch('publishing.submit', return_value=dict(id='dpl_schedule', status='BUILDING', url='', mode='preview')) as submit,
+                  patch.object(server.scheduled_publisher, 'finish', side_effect=record)):
+                modal.get_by_role('button', name='Подготовить публикацию по расписанию').click()
+                preview = modal.get_by_role('link', name='Открыть предпросмотр этой ревизии')
+                expect(preview).to_have_attribute('href', re.compile(r'/preview/[a-f0-9]{32}\?version=1$'))
+                expect(modal.get_by_text('Ожидает подтверждения', exact=True)).to_be_visible()
+                verify.assert_not_called()
+                modal.get_by_label('Vercel Access Token').fill('synthetic-schedule-token')
+                modal.get_by_role('button', name='Подтвердить расписание').click()
+                expect(modal.get_by_text('Запланировано', exact=True)).to_be_visible()
+                submit.assert_not_called()
+                now[0] = int(due)
+                self.assertTrue(finished.wait(10))
+                submit.assert_called_once()
+            page.reload(wait_until='networkidle')
+            open_publish.click()
+            expect(modal.get_by_label('Vercel Access Token')).to_have_value('')
+            modal.get_by_text('Расписание публикаций', exact=True).click()
+            expect(modal.get_by_text('Принято площадкой', exact=True)).to_be_visible()
+            expect(modal.get_by_text('dpl_schedule', exact=True)).to_be_visible()
+            browser.close()
+
     def test_production_rollback_requires_confirmation_and_reopens_history(self):
         from test_vercel_rollbacks import DOMAIN, OLD, TOKEN, VercelEndpoint, job, save_deployment
 

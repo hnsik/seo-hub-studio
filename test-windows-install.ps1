@@ -153,6 +153,22 @@ Path(sys.argv[1]).write_bytes(example_font())
             throw 'The installed screenshot service did not return a 390 x 844 PNG.'
         }
     }
+    $publishedProject = $inserted.project
+    $body = @{ id = $publishedProject.id; revision = $publishedProject.revision; provider = 'vercel';
+        target = 'prj_SmokeTest'; mode = 'preview'; due = ([DateTimeOffset]::UtcNow.AddHours(1).ToUnixTimeSeconds()) } |
+        ConvertTo-Json -Compress
+    $schedule = Invoke-RestMethod -Method Post -Uri "$origin/api/scheduled-publish/plan" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    if ($schedule.state -ne 'planned') { throw 'The installed editor did not prepare a publication schedule.' }
+    $body = @{ id = $publishedProject.id; schedule = $schedule.id; confirmed = $true; token = 'synthetic-schedule-token' } |
+        ConvertTo-Json -Compress
+    $confirmed = Invoke-RestMethod -Method Post -Uri "$origin/api/scheduled-publish/confirm" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    if ($confirmed.state -ne 'waiting') { throw 'The installed editor did not protect the token and confirm the schedule.' }
+    $body = @{ id = $publishedProject.id; schedule = $schedule.id } | ConvertTo-Json -Compress
+    $cancelled = Invoke-RestMethod -Method Post -Uri "$origin/api/scheduled-publish/cancel" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    if ($cancelled.state -ne 'cancelled') { throw 'The installed editor did not cancel the publication schedule.' }
     return Join-Path (Split-Path $database) ('assets\' + $copy.filename)
 }
 
@@ -194,6 +210,8 @@ with sqlite3.connect(sys.argv[1]) as db:
             assert sum(item['body'] == 'Editable component content' for item in blocks) == 2
             component, = db.execute('SELECT body FROM components WHERE name=?', ('Reusable fixture',)).fetchone()
             assert json.loads(component)['blocks'][0]['title'] == 'Reusable fixture'
+            schedule, = db.execute('SELECT state,credential FROM scheduled_publications').fetchall()
+            assert schedule == ('cancelled', None)
 '@
 
 try {

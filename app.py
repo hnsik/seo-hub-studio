@@ -57,6 +57,7 @@ import keywords
 import cluster_plans
 import keyword_research
 import publishing
+import scheduled_publish
 import vercel_rollbacks
 import research
 import trends
@@ -286,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
@@ -502,6 +503,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/deployment-checks/history':
             with store.connect() as db:
                 return self.json(deployment_checks.history(db, data))
+        if path == '/api/scheduled-publish/plan':
+            return self.json(self.server.scheduled_publisher.plan(data))
+        if path == '/api/scheduled-publish/confirm':
+            return self.json(self.server.scheduled_publisher.confirm(data))
+        if path == '/api/scheduled-publish/cancel':
+            return self.json(self.server.scheduled_publisher.cancel(data))
+        if path == '/api/scheduled-publish/history':
+            return self.json(self.server.scheduled_publisher.history(data))
         if path == '/api/batch-publish/prepare':
             return self.json(batch_publish.prepare(store, data))
         if path == '/api/batch-publish/run':
@@ -933,6 +942,7 @@ class StudioServer(ThreadingHTTPServer):
         stop = threading.Event()
         monitors = [threading.Thread(target=target, args=(self.store, stop), daemon=True)
                     for target in (health_scheduler.monitor, deployment_checks.monitor)]
+        monitors.append(threading.Thread(target=self.scheduled_publisher.monitor, args=(stop,), daemon=True))
         for monitor in monitors:
             monitor.start()
         try:
@@ -950,10 +960,12 @@ def make_server(root, port=0):
     server.mobile_loads = mobile_load.Runs()
     server.import_captures = import_capture.Captures()
     server.design_drafts = design_reconstruction.Drafts()
+    server.scheduled_publisher = scheduled_publish.Scheduler(server.store)
     with server.store.connect() as db:
         research.create_tables(db)
         cluster_plans.create_tables(db)
         publishing.create_tables(db)
+        scheduled_publish.create_tables(db)
         vercel_rollbacks.create_tables(db)
         deployment_checks.create_tables(db)
         batch_publish.create_tables(db)

@@ -140,20 +140,28 @@ def summarize(data, expected=None):
     url = data.get('url', '')
     return dict(id=data['id'], status=status, url=url if isinstance(url, str) and PREVIEW_URL.fullmatch(url) else '')
 
-def publish(project, directory, raw):
-    token = token_from(raw)
+def destination(raw):
     account, name = raw.get('account', ''), raw.get('project', '')
     if not isinstance(account, str) or not ACCOUNT.fullmatch(account) or not isinstance(name, str) or not PROJECT.fullmatch(name):
         raise ValueError('Укажите Account ID и имя существующего проекта Cloudflare Pages.')
+    return account, name
+
+
+def verify_preview(project_id, account, name, token):
     path = f'/accounts/{account}/pages/projects/{name}'
     remote = api('GET', path, token)
     if not isinstance(remote, dict) or remote.get('name') != name or remote.get('source'):
         raise ValueError('Выберите существующий проект Cloudflare Pages в режиме Direct Upload.')
-    branch = 'seo-hub-preview-' + project['id'][:12]
+    branch = 'seo-hub-preview-' + project_id[:12]
     production = remote.get('production_branch')
     if not isinstance(production, str) or not production or branch.casefold() == production.casefold():
         raise ValueError('Не удалось подтвердить отдельную ветку Preview.')
-    manifest, assets = pack(files_for(project, directory))
+    return branch
+
+
+def send_preview(account, name, branch, token, files, *, before_submit=None):
+    path = f'/accounts/{account}/pages/projects/{name}'
+    manifest, assets = pack(files)
     issued = api('GET', path + '/upload-token', token)
     jwt = token_from({'token': issued.get('jwt', '')}) if isinstance(issued, dict) else ''
     if not jwt:
@@ -168,8 +176,17 @@ def publish(project, directory, raw):
         api('POST', '/pages/assets/upsert-hashes', jwt, {'hashes': keys})
     payload, mime = multipart({'manifest': json.dumps(manifest), 'branch': branch},
                               {'_headers': b'/*\n  X-Robots-Tag: noindex\n'})
+    if before_submit is not None:
+        before_submit()
     response = api('POST', path + '/deployments', token, payload, mime)
     return dict(summarize(response), account=account, project=name, branch=branch)
+
+
+def publish(project, directory, raw):
+    token = token_from(raw)
+    account, name = destination(raw)
+    branch = verify_preview(project['id'], account, name, token)
+    return send_preview(account, name, branch, token, files_for(project, directory))
 
 def refresh(old, raw):
     token = token_from(raw)

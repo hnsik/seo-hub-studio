@@ -16,6 +16,9 @@ $('cloudflare').onclick = action(async () => {
   const list = element('div', undefined, 'deployments');
   const publish = element('button', 'Создать Preview', 'primary');
   const automatic = automaticDeploymentCheckOption();
+  const settings = () => ({account: account.value.trim(), project: target.value.trim(), check_after_publish: automatic.input.checked});
+  const schedules = scheduledPublicationPanel(project, 'cloudflare', settings, () => token.value.trim(),
+    [account, target, automatic.input]);
   const states = { SUCCESS: 'Готов', FAILURE: 'Ошибка', CANCELED: 'Отменён',
     SKIPPED: 'Пропущен', ACTIVE: 'Выполняется', IDLE: 'Ожидает', UNKNOWN: 'Статус неизвестен' };
 
@@ -63,8 +66,7 @@ $('cloudflare').onclick = action(async () => {
     const check = automatic.input.checked;
     statusLine.textContent = 'Загружаем файлы в Cloudflare Pages…';
     try {
-      const saved = await api('cloudflare/deploy', { id: project.id, revision: project.revision, account: account.value.trim(),
-        project: target.value.trim(), token: token.value.trim(), check_after_publish: check });
+      const saved = await api('cloudflare/deploy', {id: project.id, revision: project.revision, ...settings(), token: token.value.trim()});
       const readyPending = !['SUCCESS', 'FAILURE', 'CANCELED', 'SKIPPED'].includes(saved.status);
       const verification = check && readyPending ? ' Проверка доступности ждёт готовности деплоя.' : '';
       statusLine.textContent = 'Деплой принят Cloudflare.' + verification;
@@ -75,7 +77,7 @@ $('cloudflare').onclick = action(async () => {
   dialog('Cloudflare Pages', [
     element('small', 'Выберите существующий проект Direct Upload. Сайт будет отправлен в отдельную ветку Preview. Индексация отключена.'),
     fieldLabel('Account ID', account), fieldLabel('Имя проекта Pages', target),
-    fieldLabel('API Token с правом Pages Write', token), automatic.label, publish, statusLine, list
+    fieldLabel('API Token с правом Pages Write', token), automatic.label, publish, statusLine, schedules, list
   ]);
   $('dialog').addEventListener('close', () => { token.value = ''; }, { once: true });
   await history();
