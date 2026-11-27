@@ -94,7 +94,7 @@
 - [ ] 90. Logo Studio — Частично — изображение, текст, значок, цвет и размеры в шапках страниц
 - [x] 91. Favicon Generator — Проверено — PNG нескольких размеров, ICO, SVG и Apple Touch Icon
 - [x] 92. Social Preview Editor — Проверено — Open Graph, форматы X и приблизительный предпросмотр Telegram, Facebook и X
-- [ ] 93. Custom Font Manager — Не начато
+- [ ] 93. Custom Font Manager — Частично — локальные WOFF, WOFF2, TTF и OTF, лицензии, начертания, проверка символов и fallback
 - [x] 94. Page Duplicator — Проверено — копирование страницы с независимыми блоками
 - [x] 95. Global Search & Replace — Проверено — предпросмотр, применение с проверкой ревизии и история
 - [ ] 96. DNS Manager — Не начато

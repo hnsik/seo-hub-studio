@@ -8,7 +8,7 @@ import re
 from urllib.parse import quote, urlencode, urlsplit
 
 import deployment_manifest
-from render import asset_path, media_names, canonical, site_files
+from render import asset_path, project_assets, canonical, site_files
 
 BODY_LIMIT = 3 * 1024 * 1024
 PROJECT_ID = re.compile(r'prj_[A-Za-z0-9]{1,100}\Z')
@@ -126,7 +126,7 @@ def api_request(method, path, token, team='', data=None, *, empty_ok=False):
         connection.close()
 
 def deployment_files(project, directory, production):
-    if any(not asset_path(name, directory) for name in media_names(project)):
+    if any(not asset_path(name, directory) for name in project_assets(project)):
         raise ValueError('В проекте есть недоступные медиа. Сначала замените или уберите их.')
     files = deployment_manifest.mark(site_files(project if production else dict(project, base=''), directory), project)
     if not production:

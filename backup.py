@@ -5,7 +5,8 @@ import os
 from uuid import uuid4
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
 
-from render import asset_path, media_names
+from render import asset_path, project_assets
+from site_fonts import FONT_FILE, FONT_LIMIT, inspect_font
 from storage import clean
 
 LIMIT = 45 * 1024 * 1024
@@ -16,7 +17,7 @@ MAX_ARCHIVE_ENTRIES = 3133
 def make_backup(project, directory):
     result = BytesIO()
     total = 0
-    names = media_names(project)
+    names = project_assets(project)
     if sum(len(name.split('.')[0]) == 64 for name in names) >= MAX_ARCHIVE_ENTRIES:
         raise ValueError('Слишком много медиафайлов для резервной копии.')
     with ZipFile(result, 'w', ZIP_DEFLATED) as archive:
@@ -47,16 +48,18 @@ def read_backup(raw, limit=LIMIT):
             if not isinstance(data, dict) or data.get('format') != 1:
                 raise ValueError('Версия резервной копии не поддерживается.')
             project = clean(data.get('project'))
-            assets = media_names(project)
+            assets = project_assets(project)
             custom = {name for name in assets if len(name.split('.')[0]) == 64}
             if set(names) != {'project.json'} | {'assets/' + name for name in custom}:
                 raise ValueError('Архив содержит неожиданные файлы или в нём отсутствуют медиа.')
             for name in custom:
                 entry = archive.getinfo('assets/' + name)
-                if entry.file_size > MEDIA_LIMIT:
+                font = FONT_FILE.fullmatch(name)
+                if entry.file_size > (FONT_LIMIT if font else MEDIA_LIMIT):
                     raise ValueError('Слишком большой медиафайл.')
                 payload = archive.read(entry)
-                if sha256(payload).hexdigest() + '.' + media_type(payload) != name:
+                suffix = inspect_font(payload)['extension'] if font else media_type(payload)
+                if sha256(payload).hexdigest() + '.' + suffix != name:
                     raise ValueError('Повреждённый или неподдерживаемый медиафайл.')
                 media[name] = payload
     except (BadZipFile, UnicodeDecodeError, RuntimeError, NotImplementedError) as exc:

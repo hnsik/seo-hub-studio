@@ -14,6 +14,7 @@ from block_markup import html_frame, rich_text, table_rows
 from demo import demo_enabled, demo_markup
 from icons import svg_icon
 from favicons import icon_links, site_icons
+from site_fonts import FONT_FILE, font_names, font_styles
 from logos import HEADER_TYPES, logo_markup
 from responsive import DEVICES, QUERIES, container_styles, styles, theme_styles, visible
 
@@ -43,7 +44,7 @@ def pairs(value):
     return [tuple(row.split('|', 1)) for row in value.splitlines() if '|' in row]
 
 def asset_path(name, directory):
-    if not ASSET.fullmatch(name):
+    if not (ASSET.fullmatch(name) or FONT_FILE.fullmatch(name)):
         return None
     for root in (directory, WEB / 'assets'):
         path = root / name
@@ -123,6 +124,10 @@ def media_names(project):
     if project.get('logo', {}).get('asset'):
         names.add(project['logo']['asset'])
     return names
+
+
+def project_assets(project):
+    return media_names(project) | font_names(project)
 
 
 def page_logo_asset(project, page, device=None):
@@ -529,7 +534,8 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
     motion = ' motion' if project['motion'] else ''
     page_styles = (theme_styles(project.get('theme_style', {})) + container_styles(page.get('container_layout', {}))
                    + ''.join(background_rules)
-                   + styles(page['blocks']))
+                   + styles(page['blocks'])
+                   + font_styles(project.get('custom_fonts', {}), asset_prefix, directory, asset_path, assets))
     html = f"""<!doctype html>
 <html lang="{escape(page['lang'])}"{direction}><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -553,7 +559,7 @@ def canonical(project):
 def audit(project, directory, slug=''):
     page = page_data(project, slug)
     extra_media = [page.get('social_image'), project.get('favicon'), page_logo_asset(project, page),
-                   *project.get('favicon_sizes', {}).values()]
+                   *project.get('favicon_sizes', {}).values(), *font_names(project)]
     return [
         ('SEO-заголовок (рекомендуется 1–60 символов)', 0 < len(page['title'].strip()) <= 60),
         ('Описание (рекомендуется 1–160 символов)', 0 < len(page['description'].strip()) <= 160),
@@ -606,6 +612,7 @@ def mobile_performance(project, directory, slug=''):
             files[script] = ((WEB / script).stat().st_size, 'initial')
     selected = {}
     usages = {}
+    selected.update(dict.fromkeys(font_names(project), 'initial'))
     first_hero = next((block for block in page['blocks'] if block['kind'] in HERO_TYPES), None)
     if project.get('favicon'):
         selected[project['favicon']] = 'initial'

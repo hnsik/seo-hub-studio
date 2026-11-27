@@ -9,7 +9,7 @@ import re
 from uuid import uuid4
 
 import deployment_manifest
-from render import asset_path, media_names, site_files
+from render import asset_path, project_assets, site_files
 
 MAX_TOTAL = 32 * 1024 * 1024
 MAX_FILE = 16 * 1024 * 1024
@@ -91,7 +91,7 @@ def api(method, path, token, body=None, content_type='application/json'):
         connector.close()
 
 def files_for(project, directory):
-    if any(not asset_path(name, directory) for name in media_names(project)):
+    if any(not asset_path(name, directory) for name in project_assets(project)):
         raise ValueError('В проекте есть недоступные медиафайлы.')
     files = deployment_manifest.mark(site_files(dict(project, base=''), directory), project)
     sizes = [value.stat().st_size if isinstance(value, Path) else len(value) for value in files.values()]

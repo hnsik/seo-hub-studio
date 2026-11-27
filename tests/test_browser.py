@@ -53,6 +53,46 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_local_font_import_license_coverage_and_published_preview(self):
+        from test_site_fonts import example_font
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_role('button', name='Дизайн', exact=True).click()
+            page.get_by_role('button', name='Локальные шрифты', exact=True).click()
+            modal = page.get_by_role('dialog', name='Локальные шрифты')
+            sample = example_font('woff2')
+            filename = sha256(sample).hexdigest() + '.woff2'
+            modal.get_by_label('Загрузить файл шрифта').set_input_files(
+                {'name': 'studio.woff2', 'mimeType': 'font/woff2', 'buffer': sample})
+            expect(modal.get_by_text('Studio Test · WOFF2 · 2 символов')).to_be_visible()
+            add = modal.get_by_role('button', name='Добавить или заменить начертание')
+            expect(add).to_be_disabled()
+            modal.get_by_label('Текст проверки шрифта').fill('A Б В')
+            modal.get_by_role('button', name='Проверить символы и показать шрифт').click()
+            expect(modal.get_by_text('Символы для резервного шрифта: В')).to_be_visible()
+            expect(modal.locator('.font-sample')).to_have_text('A Б В')
+            modal.get_by_label('Лицензия шрифта').fill('Original test fixture')
+            modal.get_by_label('Разрешено распространять на сайте').check()
+            add.click()
+            modal.get_by_label('Резервное семейство', exact=True).select_option('serif')
+            modal.get_by_role('button', name='Применить шрифты').click()
+            frame = page.frame_locator('#preview')
+            body = frame.locator('body')
+            expect(body).to_have_css('font-family', '"Studio Custom", Georgia, serif')
+            self.assertEqual(body.evaluate("async () => (await document.fonts.load('16px \"Studio Custom\"', 'AБ')).length"), 1)
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(download.value.path()) as archive:
+                self.assertEqual(archive.read('assets/' + filename), sample)
+            published = open_exported_page(browser, download.value.path(), 390)
+            expect(published.locator('body')).to_have_css('font-family', '"Studio Custom", Georgia, serif')
+            self.assertEqual(published.evaluate("async () => (await document.fonts.load('16px \"Studio Custom\"', 'AБ')).length"), 1)
+            browser.close()
+
     def test_social_profiles_and_raster_vector_favicons_survive_export(self):
         from backup import make_backup, restore_backup
         from favicons import png_size

@@ -659,6 +659,135 @@ function globalStyles(project) {
   return box;
 }
 
+function editFonts(project) {
+  const settings = structuredClone(project.custom_fonts ?? {fallback: 'system', faces: []});
+  const panel = element('div', undefined, 'font-options');
+  function wrap(text, control) {
+    const label = element('label', text);
+    label.append(control);
+    return label;
+  }
+  function select(label, items, value) {
+    const control = element('select');
+    control.setAttribute('aria-label', label);
+    for (const [key, caption] of items) control.add(new Option(caption, key));
+    control.value = value;
+    return control;
+  }
+  const fallback = select('Резервное семейство', Object.entries(fontFamilies), settings.fallback);
+  const list = select('Начертание проекта', [], '');
+  const remove = element('button', 'Убрать начертание');
+  const upload = element('input');
+  upload.type = 'file';
+  upload.accept = '.woff,.woff2,.ttf,.otf';
+  const weight = select('Вес шрифта', Array.from({length: 9}, (_, index) => {
+    const value = String((index + 1) * 100);
+    return [value, value];
+  }), '400');
+  const style = select('Стиль шрифта', [['normal', 'Обычный'], ['italic', 'Курсив']], 'normal');
+  const license = element('input');
+  license.maxLength = 500;
+  const approved = element('input');
+  approved.type = 'checkbox';
+  const add = element('button', 'Добавить или заменить начертание');
+  const info = element('p');
+  info.setAttribute('role', 'status');
+  const sample = element('textarea');
+  sample.maxLength = 480;
+  sample.value = 'Aa Bb Аа Бб Ёё 0123456789';
+  const result = element('p', sample.value, 'font-sample');
+  const coverage = element('p');
+  coverage.setAttribute('role', 'status');
+  const check = element('button', 'Проверить символы и показать шрифт');
+  const apply = element('button', 'Применить шрифты', 'primary');
+  let pending;
+  let previewFace;
+  const dialogBox = $('dialog');
+  const active = () => state.project === project && dialogBox.open && panel.isConnected;
+  function refresh() {
+    list.replaceChildren(...settings.faces.map((face, index) =>
+      new Option(`${face.family || face.file} · ${face.weight} · ${face.style === 'italic' ? 'курсив' : 'обычный'}`, index)));
+    remove.disabled = !settings.faces.length;
+    add.disabled = !(pending && license.value.trim() && approved.checked);
+    check.disabled = !pending && !settings.faces.length;
+  }
+  upload.onchange = async () => {
+    pending = null;
+    refresh();
+    if (!upload.files.length) return;
+    upload.disabled = true;
+    try {
+      const file = await api('fonts/upload', upload.files[0], true);
+      if (!active()) return;
+      pending = file;
+      info.textContent = `${file.family} · ${file.extension.toUpperCase()} · ${file.glyphs} символов`;
+      refresh();
+    } catch (error) { info.textContent = error.message; }
+    finally { upload.disabled = false; }
+  };
+  license.oninput = approved.onchange = refresh;
+  add.onclick = () => {
+    const face = {file: pending.file, family: pending.family, weight: Number(weight.value), style: style.value,
+      license: license.value.trim(), approved: true};
+    const slot = settings.faces.findIndex((item) => item.weight === face.weight && item.style === face.style);
+    if (slot >= 0) settings.faces[slot] = face;
+    else settings.faces.push(face);
+    pending = null;
+    upload.value = '';
+    license.value = '';
+    approved.checked = false;
+    refresh();
+    list.value = String(slot >= 0 ? slot : settings.faces.length - 1);
+    info.textContent = face.license;
+  };
+  list.onchange = () => { info.textContent = settings.faces[Number(list.value)]?.license ?? ''; };
+  remove.onclick = () => {
+    settings.faces.splice(Number(list.value), 1);
+    refresh();
+    list.onchange();
+  };
+  check.onclick = async () => {
+    const font = pending || settings.faces[Number(list.value)];
+    const text = sample.value;
+    check.disabled = true;
+    try {
+      const analysis = await api('fonts/check', {file: font.file, text});
+      if (!active()) return;
+      coverage.textContent = analysis.missing.length
+        ? 'Символы для резервного шрифта: ' + analysis.missing.join(' ')
+        : `Шрифт содержит все ${analysis.checked} проверенных символов.`;
+      const face = new FontFace('Studio Editor Preview', 'url("/assets/' + font.file + '")');
+      await face.load();
+      if (!active()) return;
+      if (previewFace) document.fonts.delete(previewFace);
+      previewFace = face;
+      document.fonts.add(face);
+      result.textContent = text;
+      result.style.fontFamily = '"Studio Editor Preview",' + {
+        system: 'system-ui,sans-serif', serif: 'Georgia,serif', mono: 'monospace'
+      }[fallback.value];
+    } catch (error) { coverage.textContent = error.message; }
+    finally { refresh(); }
+  };
+  apply.onclick = () => {
+    if (!active()) return;
+    if (settings.faces.length) project.custom_fonts = {...settings, fallback: fallback.value};
+    else delete project.custom_fonts;
+    dialogBox.close();
+    changed();
+  };
+  dialogBox.addEventListener('close', () => {
+    if (previewFace) document.fonts.delete(previewFace);
+  }, {once: true});
+  panel.append(wrap('Резервное семейство', fallback), wrap('Начертание проекта', list), remove,
+    wrap('Загрузить файл шрифта', upload), wrap('Вес шрифта', weight), wrap('Стиль шрифта', style),
+    wrap('Лицензия шрифта', license), wrap('Разрешено распространять на сайте', approved), add,
+    info, wrap('Текст проверки шрифта', sample), check, result, coverage, apply);
+  refresh();
+  list.onchange();
+  dialog('Локальные шрифты', [panel]);
+}
+
 function editLogo(project) {
   const form = element('form', undefined, 'logo-form');
   const settings = {...project.logo};
@@ -1573,7 +1702,9 @@ function fields() {
     palettes.onclick = action(() => editPalettes(project));
     const logo = element('button', 'Логотип сайта');
     logo.onclick = () => editLogo(project);
-    box.append(palettes, logo, field('Цвет фона', project, 'background', { type: 'color' }),
+    const fonts = element('button', 'Локальные шрифты');
+    fonts.onclick = () => editFonts(project);
+    box.append(palettes, logo, fonts, field('Цвет фона', project, 'background', { type: 'color' }),
       field('Цвет акцента', project, 'accent', { type: 'color' }),
       field('Анимация баннера', project, 'motion', { type: 'checkbox' }), globalStyles(project));
     return;

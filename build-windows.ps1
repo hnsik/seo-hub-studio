@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Push-Location $PSScriptRoot
 try {
-    python -m pip install -r requirements-windows.txt -r requirements-mcp.txt -r requirements-cloudflare.txt
+    python -m pip install -r requirements-windows.txt -r requirements-mcp.txt -r requirements-cloudflare.txt -r requirements-fonts.txt
     $offlineTests = @'
 from pathlib import Path
 import sys
@@ -16,7 +16,7 @@ suite = unittest.TestSuite(
 sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
 '@
     python -c $offlineTests
-    python -m PyInstaller --noconfirm --clean --windowed --onedir --name SEOHubStudio --add-data "web:web" desktop.py
+    python -m PyInstaller --noconfirm --clean --windowed --onedir --name SEOHubStudio --add-data "web:web" --hidden-import brotli --collect-submodules fontTools.ttLib desktop.py
     python -m PyInstaller --noconfirm --clean --console --onefile --name SEOHubStudio-MCP --add-data "web/assets:web/assets" mcp_server.py
     Copy-Item dist/SEOHubStudio-MCP.exe dist/SEOHubStudio/SEOHubStudio-MCP.exe
     $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'

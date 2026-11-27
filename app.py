@@ -18,6 +18,7 @@ import animations
 import backgrounds
 from demo import clean_demo
 from favicons import clean_vector, vector_svg
+from site_fonts import FONT_FILE, FONT_LIMIT, MIME as FONT_MIME, inspect_font
 from icons import icon_catalog
 from importer import MAX_BYTES as IMPORT_LIMIT, import_file, import_url
 from pages import change_page
@@ -83,6 +84,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
+        if content_type in FONT_MIME.values() and self.headers.get('Origin') == 'null':
+            self.send_header('Access-Control-Allow-Origin', 'null')
+            self.send_header('Vary', 'Origin')
         origin = f'http://127.0.0.1:{self.server.server_port}'
         if code_lab:
             policy = (f"default-src 'none'; script-src {origin}/code-lab.js 'unsafe-eval'; "
@@ -92,7 +96,7 @@ class Handler(BaseHTTPRequestHandler):
             if edit_preview:
                 script_sources += f' {origin}/preview-edit.js'
             policy = (f"default-src 'none'; script-src {script_sources}; style-src 'self' 'unsafe-inline'; "
-                      "img-src 'self'; media-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
+                      "img-src 'self'; media-src 'self'; font-src 'self'; frame-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'")
             if edit_preview:
                 policy += '; sandbox allow-scripts'
         else:
@@ -124,7 +128,7 @@ class Handler(BaseHTTPRequestHandler):
     def file(self, path):
         if not path or not path.is_file():
             raise KeyError('Файл не найден.')
-        self.reply(path.read_bytes(), mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
+        self.reply(path.read_bytes(), FONT_MIME.get(path.suffix) or mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
 
     def do_GET(self):
         self.dispatch(False)
@@ -322,6 +326,12 @@ class Handler(BaseHTTPRequestHandler):
             existed = (directory / name).is_file()
             write_asset(directory, name, raw)
             return self.json({'name': name, 'existed': existed})
+        if path == '/api/fonts/upload':
+            raw = self.read(FONT_LIMIT)
+            info = inspect_font(raw)
+            name = f'{sha256(raw).hexdigest()}.{info["extension"]}'
+            write_asset(directory, name, raw)
+            return self.json(dict(info, file=name))
         if path == '/api/import-file':
             report = {}
             imported = store.create(import_file(self.read(IMPORT_LIMIT), report))
@@ -330,6 +340,16 @@ class Handler(BaseHTTPRequestHandler):
         data = json.loads(self.read(limit))
         if not isinstance(data, dict):
             raise ValueError('Некорректный запрос.')
+        if path == '/api/fonts/check':
+            name = data.get('file', '')
+            if not isinstance(name, str) or not FONT_FILE.fullmatch(name):
+                raise ValueError('Выберите файл шрифта.')
+            candidate = asset_path(name, directory)
+            if not candidate:
+                raise KeyError('Файл шрифта не найден.')
+            with candidate.open('rb') as stream:
+                raw = stream.read(FONT_LIMIT + 1)
+            return self.json(inspect_font(raw, data.get('text', '')))
         if path in {'/api/serp-archive/add', '/api/serp-archive/list', '/api/serp-archive/detail'}:
             project = store.get(data.get('id'))
             with store.connect() as db:

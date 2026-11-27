@@ -14,6 +14,7 @@ from icons import clean_icon
 from favicons import clean_sizes, clean_vector
 from logos import clean_logo
 from responsive import clean_container_layouts, clean_layout, clean_theme_style
+from site_fonts import clean_fonts
 from presets import TYPES, presets
 from render import ASSET, HEX, LANG, SLUG
 
@@ -37,6 +38,8 @@ def clean(data):
     theme = clean_theme_style(data.get('theme_style', {}))
     if theme:
         result['theme_style'] = theme
+    if custom_fonts := clean_fonts(data.get('custom_fonts', {})):
+        result['custom_fonts'] = custom_fonts
     logo = clean_logo(data.get('logo', {}))
     if logo:
         asset = logo.get('asset', '')

@@ -10,6 +10,7 @@ from bulk_styles import selected_projects
 from importer import fetch_resource
 from link_manager import locations
 from render import asset_path, block_media_names, external, page_logo_asset
+from site_fonts import font_names
 from site_audit import local_destination_exists, rendered_pages
 
 NETWORK_BATCH = 20
@@ -60,6 +61,7 @@ def inventory(project, directory):
         if project.get('favicon'):
             files.add(project['favicon'])
         files.update(project.get('favicon_sizes', {}).values())
+        files.update(font_names(project))
         if logo := page_logo_asset(project, page):
             files.add(logo)
         if page.get('social_image'):

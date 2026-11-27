@@ -127,6 +127,8 @@ dialog::backdrop{background:#05070bbb}
 .social-card[data-platform=x][data-card=summary]:has(img:not([hidden])){grid-template-columns:62px minmax(0,1fr)}
 .social-card[data-platform=x][data-card=summary] img{aspect-ratio:1}
 .favicon-controls{display:grid;gap:5px;margin-block:8px}
+.font-options{display:grid;gap:6px}
+.font-sample{min-height:2.5em;padding:6px;border:1px solid var(--line);border-radius:5px;overflow-wrap:anywhere}
 .canvas iframe.device-frame{min-height:0;align-self:flex-start}
 
 .webp-comparison:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
