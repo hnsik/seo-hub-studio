@@ -2485,6 +2485,10 @@ $('import').onclick = () => {
   const capture = element('input');
   capture.type = 'checkbox';
   captureOption.append(capture);
+  const dynamicOption = element('label', 'Выполнить скрипты в изолированном браузере');
+  const dynamic = element('input');
+  dynamic.type = 'checkbox';
+  dynamicOption.append(dynamic);
   const mode = comparisonSelect('Что импортировать', [['Новый проект', 'page'], ['Отдельная секция', 'section']]);
   mode.input.onchange = () => { capture.disabled = mode.input.value === 'section'; };
   const importController = new AbortController();
@@ -2506,9 +2510,10 @@ $('import').onclick = () => {
     try {
       let source;
       const component = mode.input.value === 'section';
-      if (component || capture.checked) {
+      if (component || capture.checked || dynamic.checked) {
         if (component && !raw) payload.block_import = true;
-        source = await measureSourcePage(payload, importController.signal, raw);
+        if (dynamic.checked) progress.textContent = 'Выполняем разрешённые скрипты без доступа к сети…';
+        source = await measureSourcePage(payload, importController.signal, raw, dynamic.checked);
         importController.signal.throwIfAborted();
         if (component) {
           await chooseImportedComponent(source, state.project, state.slug, importController.signal);
@@ -2520,6 +2525,7 @@ $('import').onclick = () => {
       if (importController.signal.aborted || !button.isConnected) return;
       const summary = element('p', `Блоков: ${report.blocks} · Ссылок: ${report.links} · Изображений: ${report.images}`);
       const adapted = [report.responsive_images ? `Адаптивных версий изображения: ${report.responsive_images}` : '',
+        report.dynamic_scripts ? `Обработано скриптов: ${report.dynamic_scripts}` : '',
         report.styled_blocks ? `Блоков с перенесённым оформлением: ${report.styled_blocks}` : '',
         report.containers ? `Контейнеров с раскладкой: ${report.containers}` : '',
         report.captured_profiles ? `Измерено размеров экрана: ${report.captured_profiles}` : ''].filter(Boolean);
@@ -2565,7 +2571,7 @@ $('import').onclick = () => {
     if (!input.value || !input.reportValidity()) return;
     submit('import-url', {
       url: input.value, include_image: media.value === 'hero', include_gallery: media.value === 'gallery',
-      include_favicon: favicon.checked
+      include_favicon: favicon.checked, render_dynamic: dynamic.checked
     });
   };
   fileButton.onclick = () => {
@@ -2581,7 +2587,7 @@ $('import').onclick = () => {
     importController.abort();
     openDesignReconstruction(input.value);
   };
-  dialog('Импорт HTML', [mode.field, label, mediaOption, faviconOption, captureOption, button, fileLabel, fileButton,
+  dialog('Импорт HTML', [mode.field, label, mediaOption, faviconOption, captureOption, dynamicOption, button, fileLabel, fileButton,
     reconstruct, note, progress]);
   input.focus();
 };

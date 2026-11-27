@@ -55,8 +55,9 @@ function openSourceFrame(frame, token, signal, holder = document.body) {
   });
 }
 
-async function measureSourcePage(options, signal, local = false) {
-  const {token, sections} = await api(local ? 'import-capture/file' : 'import-capture/start', options, local);
+async function measureSourcePage(options, signal, local = false, dynamic = false) {
+  const fileEndpoint = dynamic ? 'import-capture/file?dynamic=1' : 'import-capture/file';
+  const {token, sections} = await api(local ? fileEndpoint : 'import-capture/start', options, local);
   const frame = element('iframe', undefined, 'mobile-audit-probe');
   frame.title = 'Измерение исходного макета';
   frame.setAttribute('aria-hidden', 'true');

@@ -8,10 +8,11 @@ import re
 from secrets import token_hex
 from threading import Lock
 from time import monotonic
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin
 
 import importer
 import components
+import import_dynamic
 from import_media import picture_image
 from import_styles import probe_key
 from render import asset_path
@@ -246,11 +247,6 @@ class SnapshotHTML(HTMLParser):
             self.fragments.append(escape(data, quote=False))
 
 
-def origin(url):
-    parts = urlsplit(url)
-    return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == 'https' else 80)
-
-
 def local_images(cache, directory):
     approved = {}
     encoded = {}
@@ -291,7 +287,7 @@ def snapshot(html, source, approved=None, *, sections=None):
             remaining = deadline - monotonic()
             try:
                 url = urljoin(source, fragment.url)
-                if not source or origin(url) != origin(source) or fetched >= CSS_COUNT or remaining <= 0:
+                if not source or importer.origin(url) != importer.origin(source) or fetched >= CSS_COUNT or remaining <= 0:
                     raise ValueError('Stylesheet outside the snapshot budget.')
                 fetched += 1
                 payload, _, encoding = importer.fetch_resource(url, {'text/css'}, CSS_LIMIT,
@@ -329,6 +325,8 @@ class Capture:
     claimed: bool = False
     project: tuple[str, int] | None = None
     groups: dict = field(default_factory=dict)
+    dynamic_scripts: int = 0
+    dynamic_warnings: list[str] = field(default_factory=list)
 
     def prepare_group(self, directory, section, profiles):
         if not isinstance(section, str) or section not in self.sections:
@@ -337,6 +335,7 @@ class Capture:
         fragment = self.sections[section].extract(self.html)
         project = importer.from_html(fragment, self.source, directory if self.options['images'] else None,
                                     self.options['gallery'], report, computed=profiles, component=True)
+        report['warnings'].extend(self.dynamic_warnings)
         return components.normalize(project), report
 
     def create_project(self, store, profiles):
@@ -350,6 +349,9 @@ class Capture:
         report.update(captured_profiles=len(profiles), captured_stylesheets=self.loaded)
         if self.skipped:
             report['warnings'].append(f'Таблиц стилей пропущено или недоступно: {self.skipped}.')
+        if self.dynamic_scripts:
+            report['dynamic_scripts'] = self.dynamic_scripts
+        report['warnings'].extend(self.dynamic_warnings)
         report['warnings'].append('В исходном макете отключены скрипты, внешние шрифты и незагруженные изображения.')
         return dict(store.create(project), import_report=report)
 
@@ -367,10 +369,13 @@ class Captures:
                 raise ValueError('Дождитесь завершения подготовки другого исходного макета.')
             self.active += 1
         try:
+            dynamic_scripts, dynamic_warnings = 0, []
             if html_file is not None:
                 html, source, observation = importer.decode_html_file(html_file), '', {}
             else:
                 html, source, observation = importer.load_page(data.get('url'))
+            if data.get('render_dynamic') is True:
+                html, dynamic_scripts, dynamic_warnings = import_dynamic.restore(html, source)
             gallery = data.get('include_gallery') is True
             options = dict(images=gallery or data.get('include_image') is True, gallery=gallery,
                            favicon=data.get('include_favicon') is True)
@@ -380,7 +385,8 @@ class Captures:
             sections = {}
             document, probes, loaded, skipped = snapshot(html, source, local_images(media, directory), sections=sections)
             capture = Capture(html, source, observation, options, media, document, probes, sections, loaded, skipped,
-                              monotonic() + SNAPSHOT_TTL)
+                              monotonic() + SNAPSHOT_TTL, dynamic_scripts=dynamic_scripts,
+                              dynamic_warnings=dynamic_warnings)
             token = token_hex(16)
             with self.lock:
                 if len(self.entries) >= 4:

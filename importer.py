@@ -35,6 +35,11 @@ class RedirectOutsideOrigin(ValueError):
     pass
 
 
+def origin(url):
+    parts = urlsplit(url)
+    return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == 'https' else 80)
+
+
 @dataclass(frozen=True)
 class Section:
     tag: str

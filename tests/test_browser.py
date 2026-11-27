@@ -2023,6 +2023,63 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(rebuilt['container_layout'][group[0]['containers'][0]]['mobile']['columns'], 1)
             browser.close()
 
+    def test_dynamic_import_restores_editable_markup_and_blocks_runtime_requests(self):
+        from site_screenshots import Resource, snapshot_origin
+        from unittest.mock import Mock
+
+        source = 'https://example.org/dynamic'
+        html = b'''<!doctype html><html lang="en"><head><style>
+          .hydrated {font-size:32px} @media(max-width:599px){.hydrated{font-size:24px}}
+          </style><script src="/render.js" defer></script><script src="https://other.example/track.js"></script>
+          </head><body><main id="content"></main></body></html>'''
+        tracker = Mock(wraps=Resource(b'data', 'text/plain'))
+        with (TemporaryDirectory() as directory, browser_server(directory) as server,
+              snapshot_origin({'/probe': tracker}) as probe_origin, sync_playwright() as tools):
+            script = f'''document.addEventListener('DOMContentLoaded', () => setTimeout(() => {{
+                document.querySelector('#content').innerHTML = '<section><h1 class="hydrated">Restored website</h1>' +
+                  '<p>Script generated paragraph.</p></section>';
+                fetch('{probe_origin}/probe').then(() => document.querySelector('p').textContent='Tracker reached')
+                   .catch(() => document.querySelector('p').textContent += ' Offline capture.');
+            }}, 75));'''.encode()
+            def upstream(url, *_args, **_kwargs):
+                if url == source:
+                    return html, source, 'utf-8'
+                if url == 'https://example.org/render.js':
+                    return script, url, 'utf-8'
+                self.fail(f'Unexpected upstream call: {url}')
+
+            launcher = os.environ.get('STUDIO_CHROMIUM')
+            worker = os.environ.get('STUDIO_CAPTURE_CHROMIUM') or launcher or tools.chromium.executable_path
+            browser = tools.chromium.launch(executable_path=launcher)
+            with patch.dict(os.environ, STUDIO_CAPTURE_CHROMIUM=worker), patch('importer.fetch_resource', side_effect=upstream) as fetch:
+                page = browser.new_page(viewport={'width': 1440, 'height': 950}, accept_downloads=True)
+                page.goto(f'http://127.0.0.1:{server.server_port}', wait_until='networkidle')
+                page.get_by_role('button', name='Импорт HTML').click()
+                page.get_by_label('Адрес публичной страницы').fill(source)
+                page.get_by_label('Выполнить скрипты в изолированном браузере').check()
+                page.get_by_role('button', name='Импортировать URL').click()
+                result = page.get_by_role('dialog', name='Результат импорта')
+                expect(result.get_by_text('Обработано скриптов: 1', exact=False)).to_be_visible(timeout=20000)
+                expect(result.get_by_text('Пропущено скриптов: 1', exact=False)).to_be_visible()
+                result.get_by_role('button', name='Закрыть').click()
+                preview = page.frame_locator('#preview')
+                expect(preview.get_by_role('heading', name='Restored website')).to_have_css('font-size', '32px')
+                expect(preview.get_by_text('Script generated paragraph. Offline capture.')).to_be_visible()
+                expect(preview.get_by_text('Tracker reached')).to_have_count(0)
+                self.assertEqual([call.args[0] for call in fetch.call_args_list], [source, 'https://example.org/render.js'])
+                self.assertTrue(fetch.call_args.kwargs['same_origin'])
+                tracker.payload.assert_not_called()
+                page.reload(wait_until='networkidle')
+                page.locator('#projects').get_by_role('button', name='Restored website', exact=True).click()
+                expect(page.get_by_label('Заголовок блока', exact=True)).to_have_value('Restored website')
+                page.get_by_label('Заголовок блока', exact=True).fill('Edited import')
+                with page.expect_download() as downloaded:
+                    page.get_by_role('button', name='Экспорт ZIP').click()
+                exported = open_exported_page(browser, downloaded.value.path(), 390)
+                expect(exported.get_by_role('heading', name='Edited import')).to_have_css('font-size', '24px')
+                expect(exported.get_by_text('Script generated paragraph. Offline capture.')).to_be_visible()
+            browser.close()
+
     def test_screenshot_reconstruction_previews_and_saves_editable_blocks(self):
         import json
         from test_image_processing import raster_fixture

@@ -105,15 +105,20 @@ Path(sys.argv[1]).write_bytes(example_font())
         throw 'The installed editor could not create a smaller WOFF2 font.'
     }
     $htmlPath = Join-Path $testerRoot 'screenshot-fixture.html'
-    [System.IO.File]::WriteAllText($htmlPath, ('<style>body{background:#aabbcc}</style><h1>Screenshot fixture</h1>' +
-        '<section><h2>Reusable fixture</h2><p>Editable component content</p></section>'))
-    $source = Invoke-RestMethod -Method Post -Uri "$origin/api/import-capture/file" -Headers $headers `
-        -InFile $htmlPath -ContentType 'application/octet-stream' -TimeoutSec 10
+    [System.IO.File]::WriteAllText($htmlPath, ('<html><head><style>body{background:#aabbcc}</style></head>' +
+        '<body><h1>Screenshot fixture</h1><section><h2>Reusable fixture</h2><p id="dynamic"></p></section>' +
+        '<script>setTimeout(() => { document.getElementById("dynamic").textContent = "Editable component content"; }, 80);</script></body></html>'))
+    $source = Invoke-RestMethod -Method Post -Uri "$origin/api/import-capture/file?dynamic=1" -Headers $headers `
+        -InFile $htmlPath -ContentType 'application/octet-stream' -TimeoutSec 25
     $body = @{ token = $source.token; styles = @{ mobile = @{}; tablet = @{}; desktop = @{} } } |
         ConvertTo-Json -Depth 4 -Compress
     $imported = Invoke-RestMethod -Method Post -Uri "$origin/api/import-capture/finish" -Headers $headers `
         -Body $body -ContentType 'application/json' -TimeoutSec 10
     if ($imported.name -ne 'Screenshot fixture') { throw 'The installed editor could not import the local snapshot.' }
+    if ($imported.import_report.dynamic_scripts -ne 1 -or
+        @($imported.blocks | Where-Object { $_.body -eq 'Editable component content' }).Count -ne 1) {
+        throw 'The installed editor did not restore script-generated text.'
+    }
     if (@($source.sections).Count -ne 1) { throw 'The installed editor could not identify the source section.' }
     $body = @{ token = $source.token; section = $source.sections[0];
         styles = @{ mobile = @{}; tablet = @{}; desktop = @{} } } | ConvertTo-Json -Depth 4 -Compress
@@ -186,6 +191,7 @@ with sqlite3.connect(sys.argv[1]) as db:
             blocks = json.loads(captured)['blocks']
             assert blocks[1]['title'] == 'Screenshot fixture'
             assert sum(item['title'] == 'Reusable fixture' for item in blocks) == 2
+            assert sum(item['body'] == 'Editable component content' for item in blocks) == 2
             component, = db.execute('SELECT body FROM components WHERE name=?', ('Reusable fixture',)).fetchone()
             assert json.loads(component)['blocks'][0]['title'] == 'Reusable fixture'
 '@

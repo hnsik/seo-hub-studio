@@ -402,7 +402,8 @@ class Handler(BaseHTTPRequestHandler):
             imported = store.create(import_file(self.read(IMPORT_LIMIT), report))
             return self.json(dict(imported, import_report=report))
         if path == '/api/import-capture/file':
-            token = self.server.import_captures.start({}, html_file=self.read(IMPORT_LIMIT))
+            options = {'render_dynamic': query.get('dynamic', [''])[0] == '1'}
+            token = self.server.import_captures.start(options, html_file=self.read(IMPORT_LIMIT))
             return self.json({'token': token, 'sections': list(self.server.import_captures.get(token).sections)})
         limit = serp_archive.REQUEST_LIMIT if path == '/api/serp-archive/add' else 2 * 1024 * 1024
         data = json.loads(self.read(limit))

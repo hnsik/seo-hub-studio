@@ -114,7 +114,7 @@ def launch_browser(args):
 
 
 @contextmanager
-def isolated_chromium(program):
+def isolated_chromium(program, *, extra_flags=()):
     try:
         from websockets.sync.client import connect
         from websockets.exceptions import WebSocketException
@@ -129,7 +129,7 @@ def isolated_chromium(program):
                     f'--user-data-dir={profile}', '--no-first-run', '--no-default-browser-check', '--disable-background-networking',
                     '--disable-component-update', '--disable-extensions', '--disable-sync', '--no-proxy-server',
                     '--disable-breakpad', '--disable-crash-reporter', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
-                    '--force-color-profile=srgb', '--hide-scrollbars', 'about:blank']
+                    '--force-color-profile=srgb', '--hide-scrollbars', *extra_flags, 'about:blank']
             process = launch_browser(args)
             try:
                 endpoint = target_socket(profile, process)
