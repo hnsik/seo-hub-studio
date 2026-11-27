@@ -3037,6 +3037,40 @@ class BrowserTests(unittest.TestCase):
                 network.assert_not_called()
             browser.close()
 
+    def test_embedded_png_contains_registered_project_media_without_navigation(self):
+        from io import BytesIO
+        from PIL import Image
+
+        from import_capture import CAPTURE_POLICY
+        from presets import block, project
+        from site_screenshots import take_pair
+
+        worker = os.environ.get('STUDIO_CAPTURE_CHROMIUM') or os.environ.get('STUDIO_CHROMIUM')
+        if not worker:
+            with sync_playwright() as tools:
+                browser = tools.chromium.launch()
+                worker = tools.chromium.executable_path
+                browser.close()
+        with TemporaryDirectory() as directory:
+            color = (238, 44, 171)
+            image = BytesIO()
+            Image.new('RGB', (140, 140), color).save(image, 'PNG')
+            raw = image.getvalue()
+            name = sha256(raw).hexdigest() + '.png'
+            assets = Path(directory)
+            (assets / name).write_bytes(raw)
+            site = project('Embedded preview', '', '#151515', '#aaff77', [block('hero', 'Fixture', image=name)])
+            source = b'<!doctype html><style>body{background:#aaccee}</style><h1>Source fixture</h1>'
+            with (patch.dict(os.environ, STUDIO_CAPTURE_CHROMIUM=worker),
+                  patch('site_screenshots.embedded_capture', return_value=True),
+                  patch('site_screenshots.snapshot_origin', side_effect=AssertionError('Unexpected local navigation'))):
+                shots = take_pair(source, CAPTURE_POLICY, site, assets, 390)
+            with Image.open(BytesIO(b64decode(shots['original']))) as original:
+                self.assertEqual(original.convert('RGB').getpixel((1, 1)), (170, 204, 238))
+            with Image.open(BytesIO(b64decode(shots['reconstructed']))) as output:
+                colors = {value: count for count, value in output.convert('RGB').getcolors(390 * 844)}
+                self.assertGreater(colors.get(color, 0), 1000)
+
     def test_responsive_order_updates_dom_and_keyboard_order(self):
         from presets import block, project
 

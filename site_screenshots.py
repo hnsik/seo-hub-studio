@@ -1,7 +1,8 @@
 """Capture two offline documents through a short-lived Chromium profile."""
-from base64 import b64decode
+from base64 import b64decode, b64encode
 from contextlib import contextmanager
 from dataclasses import dataclass
+from html import escape
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -26,6 +27,9 @@ MAX_RESOURCE = 16 * 1024 * 1024
 WORKER = BoundedSemaphore(1)
 REBUILT_POLICY = ("default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; "
                   "form-action 'none'; base-uri 'none'")
+EMBEDDED_POLICY = ("default-src 'none'; style-src 'unsafe-inline' data:; img-src data:; font-src data:; "
+                   "form-action 'none'; base-uri 'none'")
+TOTAL_RESOURCES = 40 * 1024 * 1024
 
 
 def browser_program():
@@ -166,7 +170,7 @@ class Resource:
 
 @contextmanager
 def snapshot_origin(resources):
-    remaining = 40 * 1024 * 1024
+    remaining = TOTAL_RESOURCES
     guard = Lock()
     over_budget = Event()
     unavailable = Event()
@@ -226,6 +230,35 @@ def snapshot_origin(resources):
             worker.join()
 
 
+def embedded_document(resource, prefix, resources):
+    html = resource.payload().decode()
+    remaining = TOTAL_RESOURCES - len(html.encode())
+    encoded = {}
+
+    def replace(match):
+        nonlocal remaining
+        path = match[0]
+        if path not in resources:
+            return path
+        if path not in encoded:
+            entry = resources[path]
+            payload = entry.payload()
+            if len(payload) > MAX_RESOURCE:
+                raise ValueError('Размер файла проекта превышает предел захвата.')
+            mime = entry.mime.replace('; ', ';')
+            encoded[path] = f'data:{mime};base64,' + b64encode(payload).decode('ascii')
+        remaining -= len(encoded[path])
+        if remaining < 0:
+            raise ValueError('Размер ресурсов проекта превышает предел захвата.')
+        return encoded[path]
+
+    return re.sub(re.escape(prefix) + r'(?:assets/[a-zA-Z0-9_.-]+|site\.css)', replace, html)
+
+
+def embedded_capture():
+    return os.name == 'nt'
+
+
 class BrowserSession:
     def __init__(self, socket):
         self.socket = socket
@@ -251,13 +284,34 @@ class BrowserSession:
         self.phase = 'переход к локальному снимку'
         navigation = self.call('Page.navigate', url=url)
         if navigation.get('errorText') or not navigation.get('loaderId'):
-            raise ValueError('Страница не открылась для захвата.')
+            reason = navigation.get('errorText', '')
+            if isinstance(reason, str) and re.fullmatch(r'net::ERR_[A-Z_]+', reason):
+                raise ValueError(f'Страница не открылась для захвата. {reason}.')
+            raise ValueError('Chromium не начал загрузку документа для захвата.')
+        return self.capture_when_ready('[location.href, document.readyState]', [url, 'complete'], width, height)
+
+    def photograph_embedded(self, html, width, height):
+        self.phase = 'загрузка встроенного документа'
+        token = token_hex(16)
+        marker = 'seo-studio-capture'
+        head = (f'<meta http-equiv="Content-Security-Policy" content="{escape(EMBEDDED_POLICY, quote=True)}">'
+                f'<meta name="{marker}" content="{token}">')
+        position = re.match(r'(?is)\s*<!doctype\s+html\s*>', html)
+        if position:
+            html = html[:position.end()] + head + html[position.end():]
+        else:
+            html = '<!doctype html>' + head + html
+        frame = self.call('Page.getFrameTree')['frameTree']['frame']['id']
+        self.call('Page.setDocumentContent', frameId=frame, html=html)
+        return self.capture_when_ready(f'[document.querySelector(\'meta[name="{marker}"]\')?.content, document.readyState]',
+                                       [token, 'complete'], width, height)
+
+    def capture_when_ready(self, expression, expected, width, height):
         self.phase = 'ожидание документа'
         deadline = monotonic() + 8
         while True:
-            state = self.call('Runtime.evaluate', returnByValue=True,
-                              expression='[location.href, document.readyState]').get('result', {}).get('value')
-            if state == [url, 'complete']:
+            state = self.call('Runtime.evaluate', returnByValue=True, expression=expression).get('result', {}).get('value')
+            if state == expected:
                 break
             if monotonic() >= deadline:
                 raise ValueError('Документ Chromium не загрузился для захвата.')
@@ -315,13 +369,19 @@ def take_pair(source, source_policy, project, directory, width):
             mime = {'.avif': 'image/avif'}.get(asset.suffix) or FONT_MIME.get(asset.suffix) or mimetypes.guess_type(asset.name)[0]
             if mime and (mime.startswith('image/') or mime.startswith('font/')):
                 resources[prefix + 'assets/' + asset.name] = Resource(asset, mime)
-        with snapshot_origin(resources) as origin, isolated_chromium(program) as browser:
+        with isolated_chromium(program) as browser:
             browser.call('Page.enable')
             browser.call('Emulation.setScriptExecutionDisabled', value=True)
             browser.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-reduced-motion', 'value': 'reduce'}])
             browser.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=False)
-            original = browser.photograph(origin + prefix + 'source', width, height)
-            reconstructed = browser.photograph(origin + prefix + 'project', width, height)
+            if embedded_capture():
+                original = browser.photograph_embedded(source.decode(), width, height)
+                document = embedded_document(resources[prefix + 'project'], prefix, resources)
+                reconstructed = browser.photograph_embedded(document, width, height)
+            else:
+                with snapshot_origin(resources) as origin:
+                    original = browser.photograph(origin + prefix + 'source', width, height)
+                    reconstructed = browser.photograph(origin + prefix + 'project', width, height)
         return dict(original=original, reconstructed=reconstructed, width=width, height=height,
                     difference=pixel_difference(original, reconstructed, width, height))
     finally:
