@@ -41,6 +41,23 @@
   update();
 })();
 
+(() => {
+  const source = document.querySelector('video[data-mobile-source] source[media]');
+  if (!source) return;
+  const breakpoint = matchMedia(source.media);
+  breakpoint.addEventListener('change', () => {
+    for (const video of document.querySelectorAll('video[data-mobile-source]')) {
+      if (video.paused && video.readyState === HTMLMediaElement.HAVE_NOTHING) {
+        // A new element reselects its source while retaining preload="none".
+        const focused = document.activeElement === video;
+        const replacement = video.cloneNode(true);
+        video.replaceWith(replacement);
+        if (focused) replacement.focus({preventScroll: true});
+      }
+    }
+  });
+})();
+
 
 (() => {
   const bar = document.querySelector('.mobile_cta[data-show-after]');

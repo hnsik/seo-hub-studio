@@ -687,6 +687,7 @@ function editFonts(project) {
   const fallback = select('Резервное семейство', Object.entries(fontFamilies), settings.fallback);
   const list = select('Начертание проекта', [], '');
   const remove = element('button', 'Убрать начертание');
+  const compress = element('button', 'Создать копию WOFF2');
   const upload = element('input');
   upload.type = 'file';
   upload.accept = '.woff,.woff2,.ttf,.otf';
@@ -732,6 +733,7 @@ function editFonts(project) {
     if (selected) list.value = selected;
     if (list.selectedIndex < 0 && settings.faces.length) list.selectedIndex = 0;
     remove.disabled = !settings.faces.length;
+    compress.disabled = loading || Boolean(pending) || !/\.(ttf|otf)$/.test(settings.faces[list.selectedIndex]?.file || '');
     add.disabled = !(pending && license.value.trim() && approved.checked);
     check.disabled = !pending && !settings.faces.length;
     download.disabled = loading || !family.value || !google.weights.includes(Number(weight.value));
@@ -807,6 +809,25 @@ function editFonts(project) {
     refresh();
     list.onchange();
   };
+  compress.onclick = async () => {
+    const face = settings.faces[list.selectedIndex];
+    const source = face.file;
+    loading = true;
+    info.textContent = 'Сжимаем начертание…';
+    refresh();
+    try {
+      const result = await api('fonts/woff2', {file: source});
+      if (!active() || !settings.faces.includes(face) || face.file !== source) return;
+      face.file = result.file;
+      const kib = bytes => (bytes / 1024).toLocaleString('ru', {maximumFractionDigits: 1});
+      info.textContent = `WOFF2 · ${kib(result.original_bytes)} → ${kib(result.bytes)} КиБ. Примените шрифты, чтобы сохранить копию в проекте.`;
+    } catch (error) {
+      if (active()) info.textContent = error.message;
+    } finally {
+      loading = false;
+      if (active()) refresh();
+    }
+  };
   check.onclick = async () => {
     const font = pending || settings.faces[Number(list.value)];
     const text = sample.value;
@@ -840,7 +861,7 @@ function editFonts(project) {
   dialogBox.addEventListener('close', () => {
     if (previewFace) document.fonts.delete(previewFace);
   }, {once: true});
-  panel.append(wrap('Резервное семейство', fallback), wrap('Начертание проекта', list), remove,
+  panel.append(wrap('Резервное семейство', fallback), wrap('Начертание проекта', list), remove, compress,
     wrap('Загрузить файл шрифта', upload), wrap('Семейство Google Fonts', family),
     wrap('Вес шрифта', weight), wrap('Стиль шрифта', style), download,
     wrap('Лицензия шрифта', license), licenseDetails, wrap('Разрешено распространять на сайте', approved), add,
@@ -1143,6 +1164,9 @@ function responsiveFields(box, page) {
       remove.onclick = () => { update('image', ''); fields(); };
       box.append(remove);
     }
+  }
+  if (responsiveDevice === 'mobile' && media === 'video' && block.image?.endsWith('.mp4')) {
+    box.append(...mobileVideoFields(block, page, state.project));
   }
   box.append(element('small', 'Смартфон до 599 px, планшет 600–1023 px, десктоп от 1024 px.'));
 
@@ -1757,6 +1781,16 @@ function backgroundFields(box, project, page) {
           const remove = element('button', video ? 'Убрать видео слоя' : 'Убрать изображение слоя');
           remove.onclick = () => update('asset', '', true);
           row.append(element('small', layer.asset), remove);
+          if (video && device === 'mobile' && catalog.videoProcessing.available) {
+            const optimize = element('button', 'Подготовить лёгкий видеофон');
+            optimize.onclick = () => {
+              const source = layer.asset;
+              mobileVideoDialog(source, true,
+                () => row.isConnected && layers.includes(layer) && layer.asset === source,
+                async name => { update('asset', name, true); await save(); });
+            };
+            row.append(optimize);
+          }
         }
         if (!video) row.append(wrap('Повторять изображение', repeat));
         row.append(choice('Обрезка слоя', config.fit, layer.fit ?? 'cover', (value) => update('fit', value)),
@@ -1957,7 +1991,7 @@ function fields() {
       if (media === 'gallery') {
         block.body = [block.body.trimEnd(), result.name + '|'].filter(Boolean).join('\n');
       } else {
-        block.image = result.name;
+        setBlockMedia(block, result.name);
       }
       fields();
       changed();
@@ -1966,7 +2000,7 @@ function fields() {
     box.append(label);
     if (block.image) {
       const clear = element('button', 'Убрать медиа');
-      clear.onclick = () => { block.image = ''; fields(); changed(); };
+      clear.onclick = () => { setBlockMedia(block, ''); fields(); changed(); };
       box.append(clear);
     }
     if (media === 'image' && (block.image || Object.values(block.layout ?? {}).some((item) => item.image))) {

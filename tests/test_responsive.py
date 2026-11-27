@@ -237,3 +237,18 @@ class ResponsiveTests(unittest.TestCase):
             self.assertEqual(report['totals']['deferred'], 50)
             self.assertEqual(report['totals']['video'], 75)
             self.assertEqual(report['totals']['initial'], 25 + rows['index.html']['bytes'] + rows['site.css']['bytes'])
+
+    def test_mobile_video_requires_a_video_block_and_a_separate_mp4_source(self):
+        from presets import block
+
+        original, alternate = ('a' * 64 + '.mp4', 'b' * 64 + '.mp4')
+        clip = block('video', image=original)
+        self.project['blocks'] = [clip]
+        clip['mobile_video'] = alternate
+        self.assertEqual(clean(self.project)['blocks'][0]['mobile_video'], alternate)
+        for kind, image, mobile in (('image', original, alternate), ('video', '', alternate),
+                                    ('video', original, 'crash.webp'), ('video', original, '../clip.mp4')):
+            with self.subTest(kind=kind, image=image, mobile=mobile):
+                clip.update(kind=kind, image=image, mobile_video=mobile)
+                with self.assertRaises(ValueError):
+                    clean(self.project)

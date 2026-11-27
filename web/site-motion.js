@@ -46,11 +46,17 @@ if (parallaxLayers.length && 'IntersectionObserver' in window) {
 const backgroundVideos = document.querySelectorAll('.motion video[data-bg-video]');
 if (backgroundVideos.length && 'IntersectionObserver' in window) {
   const preference = matchMedia('(prefers-reduced-motion:no-preference)');
+  const connection = navigator.connection;
   const visible = new Set();
   const playing = new Set();
   const videos = new Map(Array.from(backgroundVideos, (video) => [video.parentElement, video]));
   function syncVideo(video) {
-    const enable = visible.has(video) && !document.hidden && preference.matches;
+    const saveData = connection?.saveData;
+    if (saveData && video.hasAttribute('src')) {
+      video.removeAttribute('src');
+      video.load();
+    }
+    const enable = visible.has(video) && !document.hidden && preference.matches && !saveData;
     if (enable === playing.has(video)) return;
     if (enable) {
       playing.add(video);
@@ -82,5 +88,6 @@ if (backgroundVideos.length && 'IntersectionObserver' in window) {
   }
   const syncAll = () => backgroundVideos.forEach(syncVideo);
   preference.addEventListener('change', syncAll);
+  connection?.addEventListener('change', syncAll);
   document.addEventListener('visibilitychange', syncAll);
 }

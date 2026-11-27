@@ -111,6 +111,8 @@ def block_images(block):
     else:
         if block['image']:
             yield block['image'], block['alt']
+        if block.get('mobile_video'):
+            yield block['mobile_video'], block['alt']
         for name in adaptive_images(block).values():
             if name:
                 yield name, block['alt']
@@ -254,6 +256,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
     sticky_button = False
     sticky_scroll = 0
     responsive_order = uses_responsive_order(page)
+    responsive_video = False
     viewport_motion = project['motion'] and any(needs_motion_script(block) for block in page['blocks'])
     background_rules = []
     previous_path = []
@@ -277,10 +280,17 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
                 assets.add(fallback)
                 source = asset_prefix + fallback.name
                 if fallback.suffix == '.mp4':
-                    if kind == 'background_video':
-                        media = f'<video controls muted playsinline preload="none" src="{source}"></video>'
+                    mute = ' muted' if kind == 'background_video' else ''
+                    tag = f'<video controls{mute} playsinline preload="none"'
+                    alternate = asset_path(b.get('mobile_video', ''), directory)
+                    if alternate:
+                        assets.add(alternate)
+                        responsive_video = True
+                        media = (f'{tag} data-mobile-source><source media="{QUERIES["mobile"]}"'
+                                 f' src="{asset_prefix}{alternate.name}" type="video/mp4">'
+                                 f'<source src="{source}" type="video/mp4"></video>')
                     else:
-                        media = f'<video controls preload="none" src="{source}"></video>'
+                        media = f'{tag} src="{source}"></video>'
                 else:
                     loading = 'eager' if kind == 'hero' and not top_anchor else 'lazy'
                     media = f'<img src="{source}" alt="{escape(b["alt"] or b["title"])}" loading="{loading}">'
@@ -523,7 +533,7 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
     structured = structured_page(project, page, root, base) if allow_index else ''
     css_path = resource_prefix + 'site.css'
     behavior_script = ''
-    if responsive_order or sticky_scroll:
+    if responsive_order or sticky_scroll or responsive_video:
         script_path = resource_prefix + 'site-order.js'
         behavior_script = f'<script defer src="{script_path}"></script>'
     if not preview and any(demo_enabled(block) for block in page['blocks']):
@@ -590,7 +600,7 @@ def mobile_media(block):
         yield from block_images(block)
         return
     alternatives = adaptive_images(block)
-    name = alternatives['mobile'] or block['image'] or next(
+    name = block.get('mobile_video') or alternatives['mobile'] or block['image'] or next(
         (name for name in reversed(alternatives.values()) if name), '')
     if name:
         yield name, block['alt']
@@ -612,14 +622,19 @@ def mobile_audit(project, directory, slug=''):
     ]
     return report
 
+def page_scripts(html):
+    for script in ('site-order.js', 'site-demo.js', 'site-motion.js'):
+        if any(f'<script defer src="{prefix}{script}">' in html for prefix in ('', '/')):
+            yield script
+
+
 def mobile_performance(project, directory, slug=''):
     page = page_data(project, slug)
     html, _ = render(project, directory, slug=slug)
     files = {'index.html' if not slug else slug + '.html': (len(html.encode()), 'initial'),
              'site.css': ((WEB / 'site.css').stat().st_size, 'initial')}
-    for script in ('site-order.js', 'site-demo.js', 'site-motion.js'):
-        if any(f'<script defer src="{prefix}{script}">' in html for prefix in ('', '/')):
-            files[script] = ((WEB / script).stat().st_size, 'initial')
+    for script in page_scripts(html):
+        files[script] = ((WEB / script).stat().st_size, 'initial')
     selected = {}
     usages = {}
     selected.update(dict.fromkeys(font_names(project), 'initial'))
@@ -677,14 +692,7 @@ def site_files(project, directory):
         files['FONT-LICENSES.txt'] = notices
     for slug, filename in pages:
         html, assets = render(project, directory, slug=slug, icon_files=icons)
-        page = page_data(project, slug)
-        if uses_responsive_order(page) or any(
-                block['kind'] == 'mobile_cta' and mobile_cta_scroll(block) for block in page['blocks']):
-            files['site-order.js'] = WEB / 'site-order.js'
-        if any(demo_enabled(block) for block in page['blocks']):
-            files['site-demo.js'] = WEB / 'site-demo.js'
-        if project['motion'] and any(needs_motion_script(block) for block in page['blocks']):
-            files['site-motion.js'] = WEB / 'site-motion.js'
+        files.update((name, WEB / name) for name in page_scripts(html))
         files[filename] = html.encode()
         for path in sorted(assets):
             files['assets/' + path.name] = path

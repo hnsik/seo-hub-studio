@@ -139,7 +139,7 @@ $('media-library').onclick = action(async () => {
       if (media === 'gallery') {
         selected.body = [selected.body.trimEnd(), item.filename + '|'].filter(Boolean).join('\n');
       } else {
-        selected.image = item.filename;
+        setBlockMedia(selected, item.filename);
       }
       $('dialog').close();
       fields();

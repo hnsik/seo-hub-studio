@@ -87,6 +87,23 @@ function Test-InstalledEditor {
     $body = @{ token = $token } | ConvertTo-Json -Compress
     $null = Invoke-RestMethod -Method Post -Uri "$origin/api/mobile-load/stop" -Headers $headers `
         -Body $body -ContentType 'application/json' -TimeoutSec 10
+    $fontFixture = Join-Path $testerRoot 'packaging-sample.ttf'
+    $makeFont = @'
+import sys
+from pathlib import Path
+sys.path.insert(0, 'tests')
+from test_site_fonts import example_font
+Path(sys.argv[1]).write_bytes(example_font())
+'@
+    python -c $makeFont $fontFixture
+    $font = Invoke-RestMethod -Method Post -Uri "$origin/api/fonts/upload" -Headers $headers `
+        -InFile $fontFixture -ContentType 'application/octet-stream' -TimeoutSec 10
+    $body = @{ file = $font.file } | ConvertTo-Json -Compress
+    $woff2 = Invoke-RestMethod -Method Post -Uri "$origin/api/fonts/woff2" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    if ($woff2.file -notmatch '^[a-f0-9]{64}\.woff2$' -or $woff2.bytes -ge $woff2.original_bytes) {
+        throw 'The installed editor could not create a smaller WOFF2 font.'
+    }
     return Join-Path (Split-Path $database) ('assets\' + $copy.filename)
 }
 

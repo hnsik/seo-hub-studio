@@ -620,12 +620,19 @@ class BrowserTests(unittest.TestCase):
             expect(add).to_be_disabled()
             modal.get_by_label('Разрешено распространять на сайте').check()
             add.click()
+            modal.get_by_role('button', name='Создать копию WOFF2').click()
+            expect(modal.get_by_text('WOFF2 ·', exact=False)).to_be_visible()
+            origin_font = next(server.store.assets.glob('*.ttf'))
+            compressed_font = next(server.store.assets.glob('*.woff2'))
+            self.assertLess(compressed_font.stat().st_size, origin_font.stat().st_size)
             modal.get_by_role('button', name='Применить шрифты').click()
             expect(page.frame_locator('#preview').locator('body')).to_have_css('font-family', '"Studio Custom", system-ui, sans-serif')
             with page.expect_download() as download:
                 page.get_by_role('button', name='Экспорт ZIP').click()
             with ZipFile(download.value.path()) as archive:
                 self.assertIn(GOOGLE_TEST_LICENSE, archive.read('FONT-LICENSES.txt'))
+                self.assertIn('assets/' + compressed_font.name, archive.namelist())
+                self.assertNotIn('assets/' + origin_font.name, archive.namelist())
             exported = open_exported_page(browser, download.value.path(), 390)
             self.assertEqual(exported.evaluate("async () => (await document.fonts.load('16px \"Studio Custom\"', 'AБ')).length"), 1)
             page.reload()
@@ -752,12 +759,129 @@ class BrowserTests(unittest.TestCase):
             self.assertTrue(video.evaluate('(el) => el.paused'))
             published.evaluate('scrollTo(0, 0)')
             expect(video).to_have_attribute('data-bg-playing', '')
+            published.evaluate("""() => {
+                Object.defineProperty(navigator.connection, 'saveData', {value: true, configurable: true});
+                navigator.connection.dispatchEvent(new Event('change'));
+            }""")
+            expect(video).not_to_have_attribute('data-bg-playing', '')
+            self.assertIsNone(video.get_attribute('src'))
+            published.evaluate("""() => {
+                delete navigator.connection.saveData;
+                navigator.connection.dispatchEvent(new Event('change'));
+            }""")
+            expect(video).to_have_attribute('data-bg-playing', '')
             published.emulate_media(reduced_motion='reduce')
             expect(video).not_to_have_attribute('data-bg-playing', '')
             self.assertTrue(video.evaluate('(el) => el.paused'))
             expect(published.get_by_role('heading', name='Video background')).to_be_visible()
             reduced = open_exported_page(browser, download.value.path(), 1366, reduced_motion='reduce')
             self.assertIsNone(reduced.locator('.studio-bg-video').get_attribute('src'))
+            browser.close()
+
+    def test_mobile_video_uses_lighter_file_and_defers_both_variants_until_playback(self):
+        from backup import make_backup, restore_backup
+        from presets import block, project
+        from render import mobile_performance
+
+        sample = (Path(__file__).with_name('fixtures') / 'background-sample.mp4').read_bytes()
+        original = sample + b'\x00\x00\x01\x08free' + bytes(256)
+        large = sha256(original).hexdigest() + '.mp4'
+        small = sha256(sample).hexdigest() + '.mp4'
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            (server.store.assets / large).write_bytes(original)
+            video_block = block('video', 'Test clip', image=large)
+            saved = server.store.create(project('Mobile video', '', '#112233', '#6644aa', [video_block]))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1366, 'height': 900}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}', wait_until='networkidle')
+            page.get_by_role('button', name='Mobile video', exact=True).click()
+            page.get_by_role('button', name='Смартфон', exact=True).click()
+            page.get_by_role('button', name='Адаптивность', exact=True).click()
+            page.get_by_label('Загрузить MP4 для смартфона').set_input_files(
+                {'name': 'mobile.mp4', 'mimeType': 'video/mp4', 'buffer': sample})
+            expect(page.get_by_role('button', name='Убрать мобильную копию видео')).to_be_visible()
+            expect(page.locator('#status')).to_contain_text('Сохранено')
+            loaded = server.store.get(saved['id'])
+            self.assertEqual(loaded['blocks'][0]['image'], large)
+            self.assertEqual(loaded['blocks'][0]['mobile_video'], small)
+            self.assertEqual(mobile_performance(loaded, server.store.assets)['totals']['video'], len(sample))
+            restored = restore_backup(make_backup(loaded, server.store.assets), server.store)
+            self.assertEqual(restored['blocks'][0]['mobile_video'], small)
+            page.reload(wait_until='networkidle')
+            page.get_by_role('button', name='Mobile video', exact=True).click()
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(download.value.path()) as site:
+                self.assertIn('assets/' + large, site.namelist())
+                self.assertIn('assets/' + small, site.namelist())
+                self.assertIn('site-order.js', site.namelist())
+            for width, asset in [(390, small), (1366, large)]:
+                exported = open_exported_page(browser, download.value.path(), width)
+                player = exported.locator('video')
+                expect(player).to_have_attribute('preload', 'none')
+                self.assertEqual(player.evaluate('(video) => video.networkState'), 1)
+                self.assertFalse(exported.evaluate("performance.getEntriesByType('resource').some(entry => entry.name.endsWith('.mp4'))"))
+                player.evaluate('(video) => { video.muted = true; return video.play(); }')
+                expect(player).to_have_js_property('currentSrc', 'https://export.example/assets/' + asset)
+                exported.close()
+            rotated = open_exported_page(browser, download.value.path(), 1366)
+            player = rotated.locator('video')
+            expect(player).to_have_js_property('currentSrc', 'https://export.example/assets/' + large)
+            rotated.set_viewport_size({'width': 390, 'height': 900})
+            expect(player).to_have_js_property('currentSrc', 'https://export.example/assets/' + small)
+            self.assertFalse(rotated.evaluate("performance.getEntriesByType('resource').some(entry => entry.name.endsWith('.mp4'))"))
+            rotated.close()
+            browser.close()
+
+    def test_mobile_video_encoder_previews_then_applies_a_smaller_clip(self):
+        import json
+        import subprocess
+
+        from presets import block, project
+        from video_processing import commands
+
+        ffmpeg, ffprobe = commands()
+        if not ffmpeg or not ffprobe:
+            self.skipTest('Requires local FFmpeg and FFprobe')
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            sample = Path(directory) / 'clip.mp4'
+            subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=960x540:rate=30',
+                            '-f', 'lavfi', '-i', 'sine=frequency=720', '-t', '1', '-c:v', 'libx264', '-preset',
+                            'ultrafast', '-crf', '15', '-c:a', 'aac', str(sample)], check=True, timeout=20)
+            raw = sample.read_bytes()
+            original = sha256(raw).hexdigest() + '.mp4'
+            (server.store.assets / original).write_bytes(raw)
+            saved = server.store.create(project('Video converter', '', '#112233', '#6644aa',
+                                                [block('video', 'Clip with audio', image=original)]))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1366, 'height': 900})
+            page.goto(f'http://127.0.0.1:{server.server_port}', wait_until='networkidle')
+            page.get_by_role('button', name='Video converter', exact=True).click()
+            page.get_by_role('button', name='Смартфон', exact=True).click()
+            page.get_by_role('button', name='Адаптивность', exact=True).click()
+            page.get_by_role('button', name='Создать лёгкую копию видео').click()
+            dialog = page.get_by_role('dialog', name='Мобильная копия видео')
+            apply = dialog.get_by_role('button', name='Применить мобильную копию')
+            expect(apply).to_be_disabled()
+            dialog.get_by_label('Профиль видео').select_option('light')
+            dialog.get_by_role('button', name='Сравнить MP4').click()
+            expect(dialog.get_by_role('status')).to_contain_text('КиБ →', timeout=25000)
+            expect(apply).to_be_enabled()
+            self.assertEqual(list(server.store.assets.glob('*.mp4')), [server.store.assets / original])
+            self.assertNotIn('mobile_video', server.store.get(saved['id'])['blocks'][0])
+            player = dialog.get_by_label('Мобильная копия', exact=True)
+            player.evaluate('(video) => { video.muted = true; return video.play(); }')
+            expect(player).to_have_js_property('videoWidth', 480)
+            apply.click()
+            expect(dialog).to_be_hidden()
+            video = server.store.get(saved['id'])['blocks'][0]
+            self.assertEqual(video['image'], original)
+            mobile = server.store.assets / video['mobile_video']
+            self.assertLess(mobile.stat().st_size, len(raw))
+            probe = subprocess.run([ffprobe, '-v', 'error', '-select_streams', 'a', '-show_entries',
+                                    'stream=codec_name,channels', '-of', 'json', str(mobile)],
+                                   capture_output=True, check=True, timeout=10)
+            self.assertEqual(json.loads(probe.stdout)['streams'], [{'codec_name': 'aac', 'channels': 1}])
             browser.close()
 
     def test_site_logo_applies_to_headers_and_exports_uploaded_asset(self):

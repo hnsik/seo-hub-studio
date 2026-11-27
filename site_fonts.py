@@ -2,6 +2,7 @@
 from io import BytesIO
 import re
 from struct import error as StructError, unpack_from
+from threading import BoundedSemaphore
 import zlib
 
 FONT_LIMIT = 4 * 1024 * 1024
@@ -14,6 +15,7 @@ MIME = {'.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf'
 FORMATS = {'woff': 'woff', 'woff2': 'woff2', 'ttf': 'truetype', 'otf': 'opentype'}
 FALLBACKS = {'system': 'system-ui,sans-serif', 'serif': 'Georgia,serif', 'mono': 'ui-monospace,monospace'}
 WEIGHTS = tuple(range(100, 1000, 100))
+COMPRESSION_WORKER = BoundedSemaphore(1)
 
 
 def check_compression(raw, extension):
@@ -88,6 +90,33 @@ def inspect_font(raw, sample=''):
     missing = [char for char in requested if ord(char) not in supported]
     return dict(extension=extension, family=(family or 'Шрифт')[:140], glyphs=len(supported),
                 missing=missing, checked=len(requested))
+
+
+def compress_woff2(raw):
+    if TYPES.get(raw[:4]) not in {'ttf', 'otf'}:
+        raise ValueError('Выберите начертание TTF или OTF.')
+    if not COMPRESSION_WORKER.acquire(blocking=False):
+        raise ValueError('Дождитесь завершения сжатия другого шрифта.')
+    try:
+        info = inspect_font(raw)
+        from fontTools.ttLib import TTFont, TTLibError
+
+        output = BytesIO()
+        try:
+            with TTFont(BytesIO(raw), lazy=True, recalcBBoxes=False, recalcTimestamp=False) as face:
+                face.flavor = 'woff2'
+                face.save(output)
+        except (TTLibError, OSError, KeyError, IndexError, OverflowError, StructError, ImportError) as exc:
+            raise ValueError('Не удалось преобразовать шрифт в WOFF2.') from exc
+        compressed = output.getvalue()
+        if len(compressed) >= len(raw):
+            raise ValueError('Копия WOFF2 не меньше исходного файла.')
+        converted = inspect_font(compressed)
+        if (converted['extension'], converted['family'], converted['glyphs']) != ('woff2', info['family'], info['glyphs']):
+            raise ValueError('Не удалось сохранить начертание при преобразовании в WOFF2.')
+        return compressed
+    finally:
+        COMPRESSION_WORKER.release()
 
 
 def clean_fonts(raw):

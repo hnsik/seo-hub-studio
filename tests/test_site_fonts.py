@@ -7,12 +7,13 @@ from unittest.mock import patch
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.t2CharStringPen import T2CharStringPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
+from fontTools.ttLib import TTFont
 
 from backup import make_backup, restore_backup
 import google_fonts
 from presets import block, project
 from render import site_files
-from site_fonts import clean_fonts, inspect_font
+from site_fonts import clean_fonts, compress_woff2, inspect_font
 from storage import Store
 
 
@@ -50,6 +51,19 @@ def example_font(extension='ttf', family='Studio Test'):
 
 
 class SiteFontTests(TestCase):
+    def test_woff2_repackages_ttf_and_otf_with_identical_unicode_mapping(self):
+        for extension in ('ttf', 'otf'):
+            with self.subTest(extension=extension):
+                raw = example_font(extension)
+                optimized = compress_woff2(raw)
+                self.assertLess(len(optimized), len(raw))
+                with TTFont(BytesIO(raw)) as original, TTFont(BytesIO(optimized)) as copy:
+                    self.assertEqual(copy.getBestCmap(), original.getBestCmap())
+                    self.assertEqual(copy['name'].getBestFamilyName(), original['name'].getBestFamilyName())
+                    self.assertEqual(copy['hmtx'].metrics, original['hmtx'].metrics)
+        with self.assertRaises(ValueError):
+            compress_woff2(example_font('woff2'))
+
     def test_font_formats_and_real_unicode_coverage(self):
         for extension in ('ttf', 'otf', 'woff', 'woff2'):
             with self.subTest(extension=extension):

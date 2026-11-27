@@ -7,7 +7,7 @@ import sqlite3
 from uuid import uuid4
 
 import activity
-from block_catalog import ADAPTIVE_IMAGE_TYPES, FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH, shared_container_depth
+from block_catalog import ADAPTIVE_IMAGE_TYPES, ADAPTIVE_VIDEO_TYPES, FIXED_ORDER_TYPES, MAX_CONTAINER_DEPTH, shared_container_depth
 from backgrounds import supports_background
 from demo import clean_demo
 from icons import clean_icon
@@ -112,6 +112,12 @@ def clean(data):
                 raise ValueError('Некорректный тип или идентификатор блока.')
             if row['image'] and not ASSET.fullmatch(row['image']):
                 raise ValueError('Некорректное имя медиафайла.')
+            mobile_video = field(raw, 'mobile_video', 80)
+            if mobile_video:
+                if (row['kind'] not in ADAPTIVE_VIDEO_TYPES or not row['image'].endswith('.mp4')
+                        or not ASSET.fullmatch(mobile_video) or not mobile_video.endswith('.mp4')):
+                    raise ValueError('Для мобильной копии сначала выберите основной ролик MP4.')
+                row['mobile_video'] = mobile_video
             path = raw.get('containers', [])
             if (not isinstance(path, list) or len(path) > MAX_CONTAINER_DEPTH
                     or any(not isinstance(ident, str) or not re.fullmatch(r'[a-f0-9]{32}', ident)

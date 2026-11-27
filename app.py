@@ -19,7 +19,7 @@ import backgrounds
 import google_fonts
 from demo import clean_demo
 from favicons import clean_vector, vector_svg
-from site_fonts import FONT_FILE, FONT_LIMIT, MIME as FONT_MIME, inspect_font
+from site_fonts import FONT_FILE, FONT_LIMIT, MIME as FONT_MIME, compress_woff2, inspect_font
 from icons import icon_catalog
 from importer import MAX_BYTES as IMPORT_LIMIT, import_file, import_url
 from pages import change_page
@@ -48,6 +48,7 @@ import games
 import media_library
 import mobile_load
 import image_processing
+import video_processing
 import mcp_proposals
 import keywords
 import cluster_plans
@@ -83,7 +84,7 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, payload, content_type, status=200, download=None, preview=False, code_lab=False,
-              edit_preview=False, preview_resources='/', transfer=None):
+              edit_preview=False, preview_resources='/', transfer=None, original_bytes=None):
         if transfer and not transfer.wait_for_headers():
             self.close_connection = True
             return
@@ -113,10 +114,12 @@ class Handler(BaseHTTPRequestHandler):
             policy = "default-src 'none'; frame-ancestors 'none'; sandbox"
         else:
             policy = ("default-src 'self'; img-src 'self' blob:; frame-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
-                      "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+                      "media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.send_header('Content-Security-Policy', policy)
         if download:
             self.send_header('Content-Disposition', f'attachment; filename="{download}"')
+        if original_bytes is not None:
+            self.send_header('X-Studio-Original-Bytes', str(original_bytes))
         try:
             self.end_headers()
             if transfer:
@@ -281,7 +284,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/indexing.js', '/finance.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/batch-publish.js', '/site-dashboard.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js',
-                        '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js'}:
+                        '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js'}:
                 return self.file(WEB / path[1:])
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -291,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
                                       maxContainerDepth=MAX_CONTAINER_DEPTH, icons=icon_catalog(),
                                       animations=animations.catalog(), backgrounds=backgrounds.catalog(),
                                       googleFonts=google_fonts.catalog(), imageProcessing=image_processing.catalog(),
-                                      aiImages=ai_images.catalog()))
+                                      videoProcessing=video_processing.catalog(), aiImages=ai_images.catalog()))
             if path == '/code-lab':
                 return self.reply((WEB / 'code-lab.html').read_bytes(), 'text/html; charset=utf-8', code_lab=True)
             if path == '/api/page-source':
@@ -389,11 +392,14 @@ class Handler(BaseHTTPRequestHandler):
         data = json.loads(self.read(limit))
         if not isinstance(data, dict):
             raise ValueError('Некорректный запрос.')
+        if path == '/api/mobile-video/optimize':
+            payload, original_bytes = video_processing.optimize(data, directory)
+            return self.reply(payload, 'video/mp4', original_bytes=original_bytes)
         if path == '/api/fonts/google':
             raw, info = google_fonts.download(data.get('family'), data.get('weight'), data.get('style'))
             write_asset(directory, info['file'], raw)
             return self.json(info)
-        if path == '/api/fonts/check':
+        if path in {'/api/fonts/check', '/api/fonts/woff2'}:
             name = data.get('file', '')
             if not isinstance(name, str) or not FONT_FILE.fullmatch(name):
                 raise ValueError('Выберите файл шрифта.')
@@ -402,6 +408,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise KeyError('Файл шрифта не найден.')
             with candidate.open('rb') as stream:
                 raw = stream.read(FONT_LIMIT + 1)
+            if path.endswith('/woff2'):
+                compressed = compress_woff2(raw)
+                filename = sha256(compressed).hexdigest() + '.woff2'
+                write_asset(directory, filename, compressed)
+                return self.json({'file': filename, 'original_bytes': len(raw), 'bytes': len(compressed)})
             return self.json(inspect_font(raw, data.get('text', '')))
         if path in {'/api/serp-archive/add', '/api/serp-archive/list', '/api/serp-archive/detail'}:
             project = store.get(data.get('id'))
