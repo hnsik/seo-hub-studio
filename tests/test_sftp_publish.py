@@ -245,7 +245,8 @@ class SftpWireTests(TestCase):
                 with paramiko.Transport(incoming) as transport:
                     transport.add_server_key(host_key)
                     transport.set_subsystem_handler('sftp', paramiko.SFTPServer, paramiko.SFTPServerInterface)
-                    transport.start_server(server=Server())
+                    # A client with an untrusted host key can disconnect during the server handshake.
+                    transport.start_server(event=Event(), server=Server())
                     while transport.is_active() and not stop.wait(0.01):
                         pass
 
