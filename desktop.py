@@ -2,6 +2,8 @@
 from argparse import ArgumentParser
 import os
 from pathlib import Path
+from subprocess import Popen
+import sys
 from threading import Thread
 
 from PySide6.QtCore import QUrl
@@ -12,6 +14,14 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from app import make_server
 from release_manifest import APP_VERSION
+
+
+def open_profile(path):
+    command = [sys.executable]
+    if not getattr(sys, 'frozen', False):
+        command.append(str(Path(__file__).resolve()))
+    command.extend(['--data', str(path)])
+    Popen(command, env={**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'})
 
 class LocalPage(QWebEnginePage):
     def __init__(self, profile, view, origin):
@@ -45,7 +55,7 @@ def run(argv=None):
     app.setApplicationName('SEO Hub Studio')
     app.setApplicationVersion(APP_VERSION)
     try:
-        server = make_server(options.data)
+        server = make_server(options.data, open_profile=open_profile)
     except (OSError, RuntimeError) as exc:
         QMessageBox.critical(None, 'SEO Hub Studio', str(exc))
         return 1

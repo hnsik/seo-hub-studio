@@ -582,6 +582,23 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.request('/api/new', {'index': 0}, 'https://outside.test')[0], 403)
         self.assertEqual(self.request('/api/restore-backup', b'plain text')[0], 400)
 
+    def test_full_profile_archive_checks_origin_and_opens_only_a_restored_directory(self):
+        self.server.open_profile = Mock()
+        self.assertEqual(self.request('/api/profile/backup', {}, origin='https://outside.example')[0], 403)
+        status, archive = self.request('/api/profile/backup', {})
+        self.assertEqual(status, 200)
+        with ZipFile(BytesIO(archive)) as bundle:
+            self.assertIn('studio.sqlite3', bundle.namelist())
+        self.assertEqual(self.request('/api/profile/restore', b'wrong format')[0], 400)
+        status, restored = self.request('/api/profile/restore', archive)
+        self.assertEqual(status, 200)
+        self.assertTrue(restored['can_open'])
+        self.assertEqual(self.request('/api/profile/open', {'profile': '../elsewhere'})[0], 400)
+        self.server.open_profile.assert_not_called()
+        status, opened = self.request('/api/profile/open', {'profile': restored['id']})
+        self.assertEqual((status, opened['opened']), (200, True))
+        self.assertEqual(str(self.server.open_profile.call_args.args[0]), restored['path'])
+
     def test_game_discovery_requires_origin_and_reviews_only_after_card_saved(self):
         url = 'https://provider.example/releases.rss'
         registration = {'url': url, 'developer': 'Public Developer'}

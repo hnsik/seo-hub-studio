@@ -8,6 +8,7 @@ $testDataRoot = Join-Path $testerRoot 'Local'
 $database = Join-Path $testDataRoot 'SEOHubStudio\studio.sqlite3'
 $previousLocal = $env:LOCALAPPDATA
 $program = $null
+$restoredDatabase = $null
 
 function Wait-Setup($process, [string]$label) {
     if (-not $process.WaitForExit(90000)) {
@@ -293,6 +294,43 @@ Path(sys.argv[1]).write_bytes(example_font())
         !$game.watched -or $monitor.report.history[0].value -ne 42) {
         throw 'The installed editor did not register a release feed and save a game trend report.'
     }
+    $profileZip = Join-Path $testerRoot 'profile.zip'
+    Invoke-WebRequest -Method Post -Uri "$origin/api/profile/backup" -Headers $headers -Body '{}' `
+        -ContentType 'application/json' -OutFile $profileZip -TimeoutSec 20
+    $restored = Invoke-RestMethod -Method Post -Uri "$origin/api/profile/restore" -Headers $headers `
+        -InFile $profileZip -ContentType 'application/octet-stream' -TimeoutSec 20
+    $script:restoredDatabase = Join-Path $restored.path 'studio.sqlite3'
+    if (!$restored.can_open -or $script:restoredDatabase -eq $database -or !(Test-Path $script:restoredDatabase)) {
+        throw 'The installed editor did not restore a separate Studio profile.'
+    }
+    $body = @{ profile = $restored.id } | ConvertTo-Json -Compress
+    $opened = Invoke-RestMethod -Method Post -Uri "$origin/api/profile/open" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    if (!$opened.opened) { throw 'The installed editor did not launch the restored profile.' }
+    $copyProgram = $null
+    try {
+        $deadline = [DateTime]::UtcNow.AddSeconds(25)
+        $connection = $null
+        while (!$connection -and [DateTime]::UtcNow -lt $deadline) {
+            $child = Get-CimInstance -ClassName Win32_Process -Filter "ParentProcessId=$($program.Id) AND Name='SEOHubStudio.exe'" |
+                Select-Object -First 1
+            if ($child) {
+                $copyProgram = Get-Process -Id $child.ProcessId
+                $connection = Get-NetTCPConnection -OwningProcess $copyProgram.Id -State Listen -ErrorAction SilentlyContinue |
+                    Where-Object LocalAddress -eq '127.0.0.1' | Select-Object -First 1
+            }
+            if (!$connection) { Start-Sleep -Milliseconds 250 }
+        }
+        if (!$connection) { throw 'The restored Studio profile did not start listening on loopback.' }
+        $restoredOrigin = 'http://127.0.0.1:' + $connection.LocalPort
+        $copyMonitor = Invoke-RestMethod -Uri "$restoredOrigin/api/games/trends?game=$($game.id)" -TimeoutSec 10
+        if ($copyMonitor.report.history[0].value -ne 42) { throw 'The restored profile lost its saved game research.' }
+    } finally {
+        if ($copyProgram -and !$copyProgram.HasExited) {
+            if ($copyProgram.CloseMainWindow()) { $null = $copyProgram.WaitForExit(4000) }
+            if (!$copyProgram.HasExited) { $copyProgram.Kill($true); $copyProgram.WaitForExit() }
+        }
+    }
     $publishedProject = $inserted.project
     $body = @{ id = $publishedProject.id; revision = $publishedProject.revision; provider = 'vercel';
         target = 'prj_SmokeTest'; mode = 'preview'; due = ([DateTimeOffset]::UtcNow.AddHours(1).ToUnixTimeSeconds()) } |
@@ -383,6 +421,7 @@ try {
     if (Test-Path $executable) { throw 'Uninstaller did not remove the program.' }
     if (-not (Test-Path $database)) { throw 'Uninstaller removed the user database.' }
     if (-not (Test-Path $convertedImage)) { throw 'Uninstaller removed the processed user image.' }
+    if (-not (Test-Path $restoredDatabase)) { throw 'Uninstaller removed the restored user profile.' }
     python -c $fixture $database capture
 } finally {
     $env:LOCALAPPDATA = $previousLocal

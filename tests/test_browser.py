@@ -2502,6 +2502,32 @@ class BrowserTests(unittest.TestCase):
             fetch.assert_called_once()
             browser.close()
 
+    def test_portable_profile_download_and_restore_in_separate_profile(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            server.open_profile = Mock()
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Резервная копия профиля', exact=True).click()
+            dialog = page.get_by_role('dialog', name='Резервная копия профиля')
+            with page.expect_download() as downloaded:
+                dialog.get_by_role('button', name='Скачать ZIP профиля').click()
+            archive = downloaded.value
+            self.assertEqual(archive.suggested_filename, 'SEOHubStudio-profile.zip')
+            local = Path(directory) / 'test-download.zip'
+            archive.save_as(local)
+            dialog.get_by_label('ZIP профиля для восстановления').set_input_files(local)
+            dialog.get_by_role('button', name='Восстановить в отдельный профиль').click()
+            expect(dialog.get_by_role('status')).to_have_text('Восстановленный профиль готов.')
+            profile = Path(dialog.get_by_label('Путь к восстановленному профилю').input_value())
+            self.assertEqual(profile.parent, Path(directory, 'restored-profiles').resolve())
+            dialog.get_by_role('button', name='Открыть в новом окне').click()
+            expect(dialog.get_by_role('status')).to_have_text('Запущено новое окно Studio.')
+            server.open_profile.assert_called_once_with(profile)
+            with make_server(profile) as restored:
+                self.assertEqual(restored.store.list(), server.store.list())
+            browser.close()
+
     def test_period_trends_and_forecast_with_explicit_exposure(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

@@ -8,7 +8,9 @@ import mimetypes
 import os
 from pathlib import Path
 import re
+from shutil import copyfileobj
 from sqlite3 import Error as SQLiteError
+from tempfile import TemporaryDirectory
 import threading
 from urllib.parse import parse_qs
 from urllib.parse import urlsplit
@@ -64,6 +66,7 @@ import link_checks
 import game_discovery
 import game_monitor
 import games
+import profile_archive
 import media_library
 import import_capture
 import import_queue
@@ -109,13 +112,14 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, payload, content_type, status=200, download=None, preview=False, code_lab=False,
-              edit_preview=False, preview_resources='/', transfer=None, original_bytes=None, capture=False):
+              edit_preview=False, preview_resources='/', transfer=None, original_bytes=None, capture=False,
+              file_size=None):
         if transfer and not transfer.wait_for_headers():
             self.close_connection = True
             return
         self.send_response(status)
         self.send_header('Content-Type', content_type)
-        self.send_header('Content-Length', str(len(payload)))
+        self.send_header('Content-Length', str(len(payload) if file_size is None else file_size))
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
@@ -151,9 +155,11 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             if transfer:
                 transfer.write(payload, self.wfile)
+            elif file_size is not None:
+                copyfileobj(payload, self.wfile, profile_archive.CHUNK)
             else:
                 self.wfile.write(payload)
-        except ConnectionError:
+        except (ConnectionError, TimeoutError):
             # A replaced or closed preview can cancel requests on any platform.
             self.close_connection = True
 
@@ -169,6 +175,35 @@ class Handler(BaseHTTPRequestHandler):
         if len(data) != size:
             raise ValueError('Запрос получен не полностью.')
         return data
+
+    def save_profile_upload(self, stream):
+        remaining = int(self.headers.get('Content-Length', '0'))
+        if not 0 < remaining <= profile_archive.ARCHIVE_LIMIT:
+            raise ValueError('Выберите ZIP профиля Studio размером до 4 ГиБ данных.')
+        self.connection.settimeout(30)
+        while remaining:
+            block = self.rfile.read(min(remaining, profile_archive.CHUNK))
+            if not block:
+                raise ValueError('Архив получен не полностью.')
+            stream.write(block)
+            remaining -= len(block)
+
+    def profile_zip(self, export):
+        if not self.server.profile_archive_lock.acquire(blocking=False):
+            raise Conflict('Дождитесь завершения текущей операции с профилем.')
+        try:
+            root = self.server.store.root
+            if export:
+                with TemporaryDirectory(dir=root) as temporary:
+                    archive = Path(temporary) / 'profile.zip'
+                    profile_archive.write_archive(root, archive)
+                    with archive.open('rb') as stream:
+                        return self.reply(stream, 'application/zip', download='SEOHubStudio-profile.zip',
+                                          file_size=archive.stat().st_size)
+            restored = profile_archive.stage_restore(root, self.save_profile_upload)
+            return self.json(dict(id=restored.name, path=str(restored.resolve()), can_open=self.server.open_profile is not None))
+        finally:
+            self.server.profile_archive_lock.release()
 
     def file(self, path, transfer=None):
         if not path or not path.is_file():
@@ -394,7 +429,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js', '/research-sources.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
-                        '/import-capture.js', '/import-measurements.js', '/import-queue.js', '/game-discovery.js'}:
+                        '/import-capture.js', '/import-measurements.js', '/import-queue.js', '/game-discovery.js',
+                        '/profile-archive.js'}:
                 return self.file(WEB / path[1:])
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -489,6 +525,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({'imported': count})
         if path == '/api/restore-backup':
             return self.json(restore_backup(self.read(LIMIT), store))
+        if path == '/api/profile/restore':
+            return self.profile_zip(export=False)
         if path == '/api/user-templates/import':
             return self.json({'imported': user_templates.import_library(self.read(LIMIT), store)})
         if path == '/api/media':
@@ -1162,6 +1200,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(store.restore(data.get('id'), data.get('version'), data.get('revision')))
         if path == '/api/backup':
             return self.reply(make_backup(data, directory), 'application/zip', download='project-backup.zip')
+        if path == '/api/profile/backup':
+            return self.profile_zip(export=True)
+        if path == '/api/profile/open':
+            if self.server.open_profile is None:
+                raise ValueError('Открытие отдельного окна доступно в настольной Studio.')
+            self.server.open_profile(profile_archive.restored_profile(store.root, data.get('profile')))
+            return self.json({'opened': True})
         if path == '/api/content-refresh':
             project = store.get(data.get('id'))
             with store.connect() as db:
@@ -1240,9 +1285,11 @@ class StudioServer(ThreadingHTTPServer):
                 monitor.join(timeout=0.2)
 
 
-def make_server(root, port=0):
+def make_server(root, port=0, open_profile=None):
     server = StudioServer(('127.0.0.1', port), Handler)
     server.store = Store(root)
+    server.open_profile = open_profile
+    server.profile_archive_lock = threading.Lock()
     server.ai_image_drafts = ai_images.Drafts()
     server.mobile_loads = mobile_load.Runs()
     server.import_captures = import_capture.Captures()
