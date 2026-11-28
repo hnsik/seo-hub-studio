@@ -14,6 +14,7 @@ globalThis.addEventListener('message', async ({data: {input, token}}) => {
   const before = serialize();
   Object.assign(globalThis, constructors, {document: imported, window: view,
     MutationObserver: view.MutationObserver, customElements: view.customElements});
+  Object.defineProperty(globalThis, 'Worker', { value: undefined, writable: false, configurable: false });
   let errors = 0;
   for (const {code, module} of input.scripts) {
     try {
