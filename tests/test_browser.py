@@ -1851,7 +1851,7 @@ class BrowserTests(unittest.TestCase):
             game_dialog = page.get_by_role('dialog')
             game_dialog.get_by_role('button', name='Новая карточка').click()
             game_dialog.get_by_label('Название', exact=True).fill('Test Game')
-            game_dialog.get_by_label('Разработчик').fill('Test Studio')
+            game_dialog.get_by_label('Разработчик', exact=True).fill('Test Studio')
             game_dialog.get_by_role('button', name='Сохранить карточку').click()
             expect(game_dialog.get_by_role('button', name='Создать проект по карточке')).to_be_enabled()
             game_dialog.get_by_role('button', name='Создать проект по карточке').click()
@@ -2437,6 +2437,69 @@ class BrowserTests(unittest.TestCase):
             expect(page.locator('#pages option')).to_have_count(2)
             page.locator('#pages').select_option('site-guide')
             expect(page.frame_locator('#preview').locator('h1')).to_have_text('Site guide')
+            browser.close()
+
+    def test_game_discovery_and_watchlist_keep_source_and_trends_after_reopen(self):
+        url = 'https://studio.example/games/releases.rss'
+        rss = (b'<rss version="2.0"><channel><item><title>Orbit Run</title><link>/orbit</link>'
+               b'<category>Arcade</category><pubDate>Thu, 8 Oct 2026 10:00:00 GMT</pubDate>'
+               b'<description>Studio release report</description></item></channel></rss>')
+        with (TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools,
+              patch('game_discovery.fetch_resource', return_value=(rss, url, 'utf-8')) as fetch):
+            import research
+
+            data = b'country,language,engine,source,date,query,volume,relation,seed_query\nGB,en,google,Demo,2026-10-01,Orbit Run,10,,\nGB,en,google,Demo,2026-10-08,Orbit Run,25,,\nGB,en,google,Demo,2026-10-08,Orbit Run tips,2,related,Orbit Run'
+            with server.store.connect() as db:
+                research.save_dataset(db, 'Orbit research', research.read_csv(data))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            catalog = page.get_by_role('button', name='Каталог игр', exact=True)
+            catalog.click()
+            dialog = page.get_by_role('dialog', name='Каталог игр')
+            dialog.get_by_role('button', name='Новые релизы', exact=True).click()
+            dialog.get_by_label('Разработчик ленты').fill('Example Studio')
+            dialog.get_by_label('Публичная лента RSS или Atom').fill(url)
+            dialog.get_by_role('button', name='Добавить источник').click()
+            dialog.get_by_label('Проверять ленту при запущенной Studio').select_option('24')
+            dialog.get_by_role('button', name='Сохранить расписание').click()
+            expect(dialog.get_by_text('Расписание сохранено.')).to_be_visible()
+            scan = dialog.get_by_role('button', name='Проверить ленту')
+            scan.click()
+            expect(catalog).to_have_text('Каталог игр · Новых записей: 1')
+            dialog.get_by_label('Файл ленты UTF-8').set_input_files({
+                'name': 'release.rss', 'mimeType': 'application/rss+xml', 'buffer': rss,
+            })
+            dialog.get_by_role('button', name='Импортировать ленту').click()
+            expect(dialog.get_by_text('Новых записей: 0. Прочитано из файла: 1.')).to_be_visible()
+            dialog.get_by_text('Orbit Run · Example Studio · Arcade', exact=True).click()
+            expect(dialog.get_by_text('Дата публикации в ленте: 2026-10-08')).to_be_visible()
+            expect(dialog.get_by_role('link', name='Запись у источника')).to_have_attribute('href', 'https://studio.example/orbit')
+            dialog.get_by_role('button', name='Подготовить карточку').click()
+            expect(dialog.get_by_label('Официальный источник')).to_have_value('https://studio.example/orbit')
+            expect(dialog.get_by_label('Дата выпуска', exact=True)).to_have_value('')
+            dialog.get_by_label('Следить за игрой').check()
+            dialog.get_by_label('В избранное').check()
+            dialog.get_by_role('button', name='Сохранить карточку').click()
+            history = dialog.get_by_role('button', name='История интереса')
+            history.click()
+            dialog.get_by_label('Исследование GEO').select_option(label='Orbit research')
+            dialog.get_by_label('Период', exact=True).select_option('7')
+            dialog.get_by_role('button', name='Сохранить и сравнить').click()
+            expect(dialog.get_by_text('Рост · GB · en · google · Demo · 10 → 25')).to_be_visible()
+            dialog.get_by_text('Связанные запросы · 1', exact=True).click()
+            expect(dialog.get_by_text('Orbit Run tips · GB · en · google · Demo · 2026-10-08')).to_be_visible()
+            page.reload()
+            catalog.click()
+            dialog.get_by_label('Список', exact=True).select_option('favorite')
+            dialog.get_by_label('Фильтр по разработчику').fill('Example')
+            dialog.get_by_label('Фильтр по жанру').fill('Arcade')
+            dialog.get_by_role('button', name='Найти', exact=True).click()
+            dialog.get_by_role('button', name='Orbit Run · Example Studio · Arcade').click()
+            history.click()
+            expect(dialog.get_by_label('Поисковый запрос игры')).to_have_value('Orbit Run')
+            expect(dialog.get_by_text('Рост · GB · en · google · Demo · 10 → 25')).to_be_visible()
+            fetch.assert_called_once()
             browser.close()
 
     def test_period_trends_and_forecast_with_explicit_exposure(self):

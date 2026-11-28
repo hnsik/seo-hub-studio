@@ -61,6 +61,8 @@ import dns_diagnostics
 import dns_manager
 import internal_links
 import link_checks
+import game_discovery
+import game_monitor
 import games
 import media_library
 import import_capture
@@ -314,8 +316,21 @@ class Handler(BaseHTTPRequestHandler):
                 with store.connect() as db:
                     return self.json(site_health.history(db, ident))
             if path == '/api/games':
+                options = {name: query.get(name, [''])[0] for name in ('developer', 'category', 'scope')}
                 with store.connect() as db:
-                    return self.json(games.listing(db, query.get('query', [''])[0], int(query.get('offset', ['0'])[0])))
+                    return self.json(games.listing(db, query.get('query', [''])[0],
+                                                   int(query.get('offset', ['0'])[0]), **options))
+            if path == '/api/games/discover':
+                with store.connect() as db:
+                    return self.json(game_discovery.inbox(db, query.get('scope', ['new'])[0],
+                                                          query.get('feed', [''])[0], int(query.get('offset', ['0'])[0])))
+            if path == '/api/games/unread':
+                with store.connect() as db:
+                    return self.json({'new': game_discovery.unread_count(db)})
+            if path == '/api/games/trends':
+                with store.connect() as db:
+                    return self.json(game_monitor.report(db, query.get('game', [''])[0],
+                                                         int(query.get('offset', ['0'])[0])))
             if path == '/api/games/export':
                 with store.connect() as db:
                     return self.reply(games.export_csv(db), 'text/csv; charset=utf-8', download='games.csv')
@@ -379,7 +394,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js', '/research-sources.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
-                        '/import-capture.js', '/import-measurements.js', '/import-queue.js'}:
+                        '/import-capture.js', '/import-measurements.js', '/import-queue.js', '/game-discovery.js'}:
                 return self.file(WEB / path[1:])
             if path.startswith('/assets/'):
                 return self.file(asset_path(path.removeprefix('/assets/'), directory))
@@ -450,6 +465,8 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
                 return self.json(games.import_csv(db, raw))
+        if path == '/api/games/import-feed':
+            return self.json(game_discovery.import_feed(store, query.get('feed', [''])[0], self.read(game_discovery.LIMIT)))
         if path == '/api/backlinks/import':
             params = {key: values[0] for key, values in query.items()}
             project = store.get(params.get('id'))
@@ -801,7 +818,31 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/games/save':
             with store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
-                return self.json(games.save(db, data))
+                saved = games.save(db, data)
+                if 'discovery' in data:
+                    game_discovery.review(db, data['discovery'], saved['id'])
+            return self.json(saved)
+        if path == '/api/games/feed':
+            with store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                feed = game_discovery.add_feed(db, data)
+            return self.json(feed)
+        if path == '/api/games/scan':
+            return self.json(game_discovery.scan(store, data.get('feed')))
+        if path == '/api/games/schedule':
+            with store.connect() as db:
+                game_discovery.schedule(db, data.get('feed'), data.get('hours'))
+            return self.json({'saved': True})
+        if path == '/api/games/review':
+            with store.connect() as db:
+                game_discovery.review(db, data.get('discovery'))
+            return self.json({'reviewed': True})
+        if path == '/api/games/trends':
+            with store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                game_monitor.save(db, data.get('game'), data)
+                result = game_monitor.report(db, data['game'])
+            return self.json(result)
         if path == '/api/games/project':
             with store.connect() as db:
                 game = games.lookup(db, data.get('game'))
@@ -1185,7 +1226,7 @@ class StudioServer(ThreadingHTTPServer):
     def serve_forever(self, poll_interval=0.5):
         stop = threading.Event()
         monitors = [threading.Thread(target=target, args=(self.store, stop), daemon=True)
-                    for target in (health_scheduler.monitor, deployment_checks.monitor)]
+                    for target in (health_scheduler.monitor, deployment_checks.monitor, game_discovery.monitor)]
         monitors.append(threading.Thread(target=self.scheduled_publisher.monitor, args=(stop,), daemon=True))
         monitors.append(threading.Thread(target=self.telegram.monitor, args=(stop,), daemon=True))
         monitors.append(threading.Thread(target=self.import_queue.monitor, args=(stop,), daemon=True))
@@ -1229,6 +1270,8 @@ def make_server(root, port=0):
         sftp_publish.create_tables(db)
         media_library.create_tables(db)
         games.create_tables(db)
+        game_discovery.create_tables(db)
+        game_monitor.create_tables(db)
         competitors.create_tables(db)
         site_health.create_tables(db)
         domain_expiration.create_tables(db)

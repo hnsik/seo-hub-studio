@@ -17,6 +17,9 @@ class GameCatalogTests(unittest.TestCase):
         row = games.validate({'name': 'Example', 'rtp': '97,5', 'source': 'https://example.org/game',
                               'verified_on': '2020-02-02'})
         self.assertEqual(row['rtp'], '97.5')
+        self.assertEqual(games.validate(dict(row, released_on='2020-02-02'))['released_on'], '2020-02-02')
+        with self.assertRaisesRegex(ValueError, 'предшествовать'):
+            games.validate(dict(row, released_on='2020-02-03'))
 
     def test_duplicate_and_concurrent_edit_are_rejected(self):
         with self.store.connect() as db:

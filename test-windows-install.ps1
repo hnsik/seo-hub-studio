@@ -271,6 +271,28 @@ Path(sys.argv[1]).write_bytes(example_font())
     if ($observations.total -ne 1 -or $observations.rows[0].volume -ne 42) {
         throw 'The installed editor did not merge GEO observations without duplicates.'
     }
+    $gameScript = Invoke-WebRequest -Uri "$origin/game-discovery.js" -TimeoutSec 10
+    $body = @{ url = 'https://studio.example/releases.rss'; developer = 'Example Studio' } | ConvertTo-Json -Compress
+    $feed = Invoke-RestMethod -Method Post -Uri "$origin/api/games/feed" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    $feedFixture = Join-Path $testerRoot 'releases.rss'
+    [System.IO.File]::WriteAllText($feedFixture, ('<rss version="2.0"><channel><item><title>Example game</title>' +
+        '<link>/games/example</link></item></channel></rss>'))
+    $feedImport = Invoke-RestMethod -Method Post -Uri "$origin/api/games/import-feed?feed=$($feed.id)" `
+        -Headers $headers -InFile $feedFixture -ContentType 'application/octet-stream' -TimeoutSec 10
+    $inbox = Invoke-RestMethod -Uri "$origin/api/games/discover" -TimeoutSec 10
+    $body = @{ name = 'Example game'; developer = 'Example Studio'; watched = $true;
+        discovery = $inbox.items[0].id } | ConvertTo-Json -Compress
+    $game = Invoke-RestMethod -Method Post -Uri "$origin/api/games/save" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    $body = @{ game = $game.id; dataset = $merged.id; query = 'example search'; metric = 'volume'; period = 30 } |
+        ConvertTo-Json -Compress
+    $monitor = Invoke-RestMethod -Method Post -Uri "$origin/api/games/trends" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    if ($gameScript.Content -notmatch 'gameDiscoveryView' -or $feed.id -notin $inbox.feeds.id -or $feedImport.added -ne 1 -or
+        !$game.watched -or $monitor.report.history[0].value -ne 42) {
+        throw 'The installed editor did not register a release feed and save a game trend report.'
+    }
     $publishedProject = $inserted.project
     $body = @{ id = $publishedProject.id; revision = $publishedProject.revision; provider = 'vercel';
         target = 'prj_SmokeTest'; mode = 'preview'; due = ([DateTimeOffset]::UtcNow.AddHours(1).ToUnixTimeSeconds()) } |

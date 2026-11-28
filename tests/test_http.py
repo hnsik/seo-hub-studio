@@ -582,5 +582,29 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.request('/api/new', {'index': 0}, 'https://outside.test')[0], 403)
         self.assertEqual(self.request('/api/restore-backup', b'plain text')[0], 400)
 
+    def test_game_discovery_requires_origin_and_reviews_only_after_card_saved(self):
+        url = 'https://provider.example/releases.rss'
+        registration = {'url': url, 'developer': 'Public Developer'}
+        self.assertEqual(self.request('/api/games/feed', registration, origin='https://bad.example')[0], 403)
+        status, feed = self.request('/api/games/feed', registration)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request('/api/games/feed', registration)[0], 409)
+        payload = b'<rss><channel><item><title>Orbiter</title><link>/orbiter</link></item></channel></rss>'
+        with patch('game_discovery.fetch_resource', return_value=(payload, url, 'utf-8')) as fetch:
+            self.assertEqual(self.request('/api/games/scan', {'feed': feed['id']})[1]['added'], 1)
+            fetch.assert_called_once()
+        inbox = self.request('/api/games/discover')[1]
+        candidate = inbox['items'][0]
+        self.assertEqual((inbox['new'], candidate['name']), (1, 'Orbiter'))
+        card = {'name': candidate['name'], 'discovery': candidate['id'], 'watched': True}
+        self.assertEqual(self.request('/api/games/save', dict(card, released_on='2020-01-01'))[0], 400)
+        self.assertEqual(self.request('/api/games/discover')[1]['new'], 1)
+        status, saved = self.request('/api/games/save', card)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request('/api/games/discover?scope=all')[1]['items'][0]['game'], saved['id'])
+        self.assertEqual(self.request('/api/games/save', dict(card, name='Unwanted duplicate'))[0], 409)
+        self.assertEqual(self.request('/api/games?scope=watched')[1]['total'], 1)
+
+
 if __name__ == '__main__':
     unittest.main()
