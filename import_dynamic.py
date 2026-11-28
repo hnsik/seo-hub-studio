@@ -1,5 +1,4 @@
 """Run preloaded public scripts against a virtual DOM in an offline Chromium worker."""
-from base64 import b64encode
 from dataclasses import dataclass
 from html.parser import HTMLParser
 import json
@@ -20,16 +19,13 @@ SCRIPT_TYPES = {'application/javascript', 'application/ecmascript', 'text/javasc
 INERT = {'template', 'noscript', 'iframe', 'object', 'form'}
 WORKER_CSP = ("default-src 'none'; connect-src 'none'; worker-src blob:; script-src blob: 'unsafe-eval'; "
               "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
-MODULE_ORIGIN = 'https://seo-studio-import.invalid'
-MODULE_PAGE_CSP = "default-src 'none'; connect-src 'none'; worker-src 'self'; base-uri 'none'; frame-ancestors 'none'"
-MODULE_WORKER_CSP = "default-src 'none'; connect-src 'none'; script-src 'self' 'unsafe-eval'; worker-src 'none'"
-RUN_SCRIPT = """({workerCode, workerUrl, input, token}) => new Promise(resolve => {
-    const url = workerUrl || URL.createObjectURL(new Blob([workerCode], {type: 'text/javascript'}));
+RUN_SCRIPT = """({workerCode, input, token}) => new Promise(resolve => {
+    const url = URL.createObjectURL(new Blob([workerCode], {type: 'text/javascript'}));
     let worker;
     const finish = value => {
         clearTimeout(timer);
         worker?.terminate();
-        if (!workerUrl) URL.revokeObjectURL(url);
+        URL.revokeObjectURL(url);
         resolve(value);
     };
     const timer = setTimeout(() => finish({timeout: true}), 2800);
@@ -187,65 +183,30 @@ def collect_scripts(html, source):
     return ScriptPlan(scripts, files, parser.skipped, modules.unavailable)
 
 
-def open_module_snapshot(browser, worker_code, modules):
-    worker_path = '/worker.js'
-    page = ('<!doctype html><meta charset="utf-8">').encode()
-    resources = {'/': ('text/html; charset=utf-8', MODULE_PAGE_CSP, page),
-                 worker_path: ('text/javascript; charset=utf-8', MODULE_WORKER_CSP, worker_code.encode())}
-    resources.update({path: ('text/javascript; charset=utf-8', '', code) for path, code in modules.items()})
-    resources = {MODULE_ORIGIN + path: (kind, policy, b64encode(code).decode('ascii'))
-                 for path, (kind, policy, code) in resources.items()}
-
-    def respond(method, params):
-        if method != 'Fetch.requestPaused':
-            return
-        request = params['request']
-        request_id = params['requestId']
-        resource = resources.get(request['url']) if request['method'] == 'GET' else None
-        if resource is None:
-            browser.send('Fetch.failRequest', requestId=request_id, errorReason='BlockedByClient')
-            return
-        mime, policy, code = resource
-        headers = {'Content-Type': mime, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
-        if policy:
-            headers['Content-Security-Policy'] = policy
-        browser.send('Fetch.fulfillRequest', requestId=request_id, responseCode=200, body=code,
-                     responseHeaders=[{'name': name, 'value': value} for name, value in headers.items()])
-
-    # The browser receives only these in-memory responses, even if a script tries a computed import.
-    browser.on_event = respond
-    browser.call('Fetch.enable')
-    result = browser.call('Page.navigate', url=MODULE_ORIGIN + '/')
-    if result.get('errorText') or not result.get('loaderId'):
-        raise ValueError('Chromium не открыл изолированный снимок модулей.')
-    browser.call('Runtime.evaluate', expression='document.readyState', returnByValue=True)
-    return MODULE_ORIGIN + worker_path
-
-
 def run_worker(program, html, source, plan):
     distribution = (WEB / 'vendor' / 'linkedom-worker.js').read_text(encoding='utf-8')
-    # Both worker variants use the same pinned virtual DOM implementation.
     bundle, declaration, _ = distribution.rpartition('\nexport {')
     if not declaration:
         raise ValueError('Не удалось загрузить модель DOM для динамического импорта.')
-    worker = (WEB / 'import-dom-worker.js').read_text(encoding='utf-8')
+    scripts = ['import-dom-worker.js']
+    if plan.modules:
+        scripts[:0] = ['vendor/babel-standalone.js', 'vendor/systemjs.js', 'import-module-loader.js']
     worker_code = ("const studioVirtualDOM = (() => { 'use strict';\n" + bundle
-                   + '\nreturn {parseHTML, HTMLElement, Node, Event: GlobalEvent, CustomEvent, DOMParser};\n})();\n' + worker)
-    config = {'token': token_hex(16),
-              'input': {'html': html, 'source': source, 'scripts': plan.scripts, 'limit': importer.MAX_BYTES}}
+                   + '\nreturn {parseHTML, HTMLElement, Node, Event: GlobalEvent, CustomEvent, DOMParser};\n})();\n'
+                   + '\n;\n'.join((WEB / name).read_text(encoding='utf-8') for name in scripts))
+    modules = {name: body.decode('utf-8') for name, body in plan.modules.items()}
+    config = {'token': token_hex(16), 'workerCode': worker_code,
+              'input': {'html': html, 'source': source, 'scripts': plan.scripts,
+                        'modules': modules, 'limit': importer.MAX_BYTES}}
     page = ('<!doctype html><meta charset="utf-8">'
             f'<meta http-equiv="Content-Security-Policy" content="{WORKER_CSP}">')
     with isolated_chromium(program, extra_flags=('--js-flags=--max-old-space-size=96',)) as browser:
         browser.phase = 'обработка динамического HTML'
         browser.deadline = monotonic() + 8
-        if plan.modules:
-            config['workerUrl'] = open_module_snapshot(browser, worker_code, plan.modules)
-        else:
-            config['workerCode'] = worker_code
-            browser.call('Network.emulateNetworkConditions', offline=True, latency=0,
-                         downloadThroughput=0, uploadThroughput=0)
-            frame = browser.call('Page.getFrameTree')['frameTree']['frame']['id']
-            browser.call('Page.setDocumentContent', frameId=frame, html=page)
+        browser.call('Network.emulateNetworkConditions', offline=True, latency=0,
+                     downloadThroughput=0, uploadThroughput=0)
+        frame = browser.call('Page.getFrameTree')['frameTree']['frame']['id']
+        browser.call('Page.setDocumentContent', frameId=frame, html=page)
         expression = '(' + RUN_SCRIPT + ')(' + json.dumps(config) + ')'
         reply = browser.call('Runtime.evaluate', expression=expression, awaitPromise=True, returnByValue=True)
     return reply.get('result', {}).get('value', {})

@@ -2248,6 +2248,7 @@ class BrowserTests(unittest.TestCase):
                     return script, url, 'utf-8'
                 if url == 'https://example.org/scripts/main.js':
                     module = b"""import { label } from 'message';
+                    if (typeof Worker !== 'undefined') throw new Error('Nested workers are disabled in the import worker');
                     export function suffix() { return new URL('./asset.png', import.meta.url).pathname === '/scripts/asset.png'
                         ? ' included.' : ' from unexpected source.'; }
                     const { details } = await import('./later.js');
