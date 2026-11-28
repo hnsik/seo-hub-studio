@@ -631,7 +631,7 @@ class BrowserTests(unittest.TestCase):
             page.reload()
             self.assertEqual(page.frame_locator('#preview').locator(f'img[src="{asset}"]').evaluate(load), 40)
             with page.expect_download() as backup:
-                page.get_by_role('button', name='Резервная копия').click()
+                page.get_by_role('button', name='Резервная копия', exact=True).click()
             page.locator('#backup-file').set_input_files({'name': 'avif-backup.zip', 'mimeType': 'application/zip',
                                                           'buffer': Path(backup.value.path()).read_bytes()})
             expect(page.locator('#name')).to_have_text('Aviamasters — восстановлен')
@@ -681,7 +681,7 @@ class BrowserTests(unittest.TestCase):
             load = 'async el => { el.parentElement.scrollIntoView(); await el.decode(); return el.naturalWidth; }'
             self.assertEqual(preview.evaluate(load), 20)
             with page.expect_download() as backup:
-                page.get_by_role('button', name='Резервная копия').click()
+                page.get_by_role('button', name='Резервная копия', exact=True).click()
             page.locator('#backup-file').set_input_files({'name': 'drawing-backup.zip', 'mimeType': 'application/zip',
                                                           'buffer': Path(backup.value.path()).read_bytes()})
             expect(page.locator('#name')).to_have_text('Aviamasters — восстановлен')
@@ -1752,7 +1752,7 @@ class BrowserTests(unittest.TestCase):
                 self.assertIn('sitemap.xml', site.namelist())
                 self.assertIn('Мой новый обзор', site.read('index.html').decode())
             with page.expect_download() as info:
-                page.get_by_role('button', name='Резервная копия').click()
+                page.get_by_role('button', name='Резервная копия', exact=True).click()
             page.locator('#backup-file').set_input_files({'name':'test.zip','mimeType':'application/zip',
                                                           'buffer':Path(info.value.path()).read_bytes()})
             expect(page.locator('#name')).to_have_text('Aviamasters — копия — восстановлен')
