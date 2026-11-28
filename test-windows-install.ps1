@@ -9,6 +9,7 @@ $database = Join-Path $testDataRoot 'SEOHubStudio\studio.sqlite3'
 $previousLocal = $env:LOCALAPPDATA
 $program = $null
 $restoredDatabase = $null
+$scheduledProfileArchive = $null
 
 function Wait-Setup($process, [string]$label) {
     if (-not $process.WaitForExit(90000)) {
@@ -294,6 +295,21 @@ Path(sys.argv[1]).write_bytes(example_font())
         !$game.watched -or $monitor.report.history[0].value -ne 42) {
         throw 'The installed editor did not register a release feed and save a game trend report.'
     }
+    $scheduleSettings = Invoke-RestMethod -Uri "$origin/api/profile/schedule" -TimeoutSec 10
+    $body = @{ revision = $scheduleSettings.settings.revision; interval_days = 7; keep = 3 } | ConvertTo-Json -Compress
+    $null = Invoke-RestMethod -Method Post -Uri "$origin/api/profile/schedule" -Headers $headers `
+        -Body $body -ContentType 'application/json' -TimeoutSec 10
+    $deadline = [DateTime]::UtcNow.AddSeconds(20)
+    do {
+        $scheduleSettings = Invoke-RestMethod -Uri "$origin/api/profile/schedule" -TimeoutSec 10
+        if ($scheduleSettings.copies.Count -and !$scheduleSettings.settings.running) { break }
+        Start-Sleep -Milliseconds 250
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if (!$scheduleSettings.copies.Count -or $scheduleSettings.settings.running) {
+        throw 'The installed editor did not create a scheduled profile archive.'
+    }
+    $script:scheduledProfileArchive = Join-Path (Split-Path $database) "profile-backups\$($scheduleSettings.copies[0].name)"
+    if (!(Test-Path $script:scheduledProfileArchive)) { throw 'The scheduled profile ZIP is missing.' }
     $profileZip = Join-Path $testerRoot 'profile.zip'
     Invoke-WebRequest -Method Post -Uri "$origin/api/profile/backup" -Headers $headers -Body '{}' `
         -ContentType 'application/json' -OutFile $profileZip -TimeoutSec 20
@@ -422,6 +438,7 @@ try {
     if (-not (Test-Path $database)) { throw 'Uninstaller removed the user database.' }
     if (-not (Test-Path $convertedImage)) { throw 'Uninstaller removed the processed user image.' }
     if (-not (Test-Path $restoredDatabase)) { throw 'Uninstaller removed the restored user profile.' }
+    if (-not (Test-Path $scheduledProfileArchive)) { throw 'Uninstaller removed the automatic profile archive.' }
     python -c $fixture $database capture
 } finally {
     $env:LOCALAPPDATA = $previousLocal

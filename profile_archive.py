@@ -65,6 +65,9 @@ def portable_database(path):
                         state=CASE WHEN state='sending' THEN 'unknown'
                                    WHEN state IN ('waiting','checking') THEN 'needs_token' ELSE state END,
                         credential=NULL,credential_owner=NULL,lease=NULL,lease_until=NULL''')
+                if 'profile_backup_schedule' in tables:
+                    db.execute('''UPDATE profile_backup_schedule SET last_at=NULL,last_error='',lease=NULL,lease_until=NULL,
+                        next_at=CASE WHEN interval_days>0 THEN CAST(strftime('%s','now') AS INTEGER) + interval_days * 86400 END''')
             db.execute('VACUUM')
     except SQLiteError as exc:
         raise ValueError('Не удалось прочитать или подготовить базу данных Studio.') from exc
@@ -147,15 +150,12 @@ def extract_profile(source, destination):
         raise ValueError('Не удалось прочитать ZIP профиля Studio.') from exc
 
 
-def stage_restore(root, save_upload):
+def restore_archive(root, source):
     destination = root / 'restored-profiles'
     if destination.is_symlink() or destination.is_junction():
         raise ValueError('Каталог восстановленных профилей должен быть локальным.')
     destination.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=destination) as temporary:
-        source = Path(temporary) / 'upload.zip'
-        with source.open('xb') as stream:
-            save_upload(stream)
         staged = Path(temporary) / 'profile'
         staged.mkdir()
         extract_profile(source, staged)
@@ -163,6 +163,14 @@ def stage_restore(root, save_upload):
         restored = destination / f'{timestamp}-{uuid4().hex[:12]}'
         staged.rename(restored)
     return restored
+
+
+def stage_restore(root, save_upload):
+    with TemporaryDirectory(dir=root) as temporary:
+        source = Path(temporary) / 'upload.zip'
+        with source.open('xb') as stream:
+            save_upload(stream)
+        return restore_archive(root, source)
 
 
 def restored_profile(root, name):

@@ -18,6 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -58,12 +59,28 @@ jobs:
         run: |
           ./test-windows-install.ps1 -BaselineInstaller ''
           if ($env:STUDIO_BASELINE_INSTALLER) { ./test-windows-install.ps1 }
+      - name: Record the tested source and installer checksum
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $revision = git rev-parse HEAD
+          if ($revision -ne $env:SOURCE_SHA) { throw 'The tested sources do not match the requested revision.' }
+          $installer = 'installer/SEOHubStudio-Setup-x64.exe'
+          $checksum = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$installer.sha256" -Value "$checksum  SEOHubStudio-Setup-x64.exe" -Encoding ascii
+          "Tested source revision $revision" >> $env:GITHUB_STEP_SUMMARY
+          "Installer SHA-256: $checksum" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
         id: installer_artifact
         continue-on-error: true
         with:
           name: SEOHubStudio-Setup-x64
-          path: installer/SEOHubStudio-Setup-x64.exe
+          path: |
+            installer/SEOHubStudio-Setup-x64.exe
+            installer/SEOHubStudio-Setup-x64.exe.sha256
           if-no-files-found: error
           retention-days: 7
           compression-level: 0
@@ -83,7 +100,7 @@ jobs:
           $installer = 'installer/SEOHubStudio-Setup-x64.exe'
           $checksum = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
           $tag = "windows-validation-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
-          $notes = "CI run $env:GITHUB_RUN_ID. SHA-256 ($installer): $checksum. Internal validation build."
+          $notes = "Source commit $env:SOURCE_SHA. CI run $env:GITHUB_RUN_ID. SHA-256 ($installer): $checksum. Internal validation build."
           $title = "Windows x64 validation — $($env:SOURCE_SHA.Substring(0, 7))"
           $PSNativeCommandUseErrorActionPreference = $false
           for ($attempt = 1; $attempt -le 3; $attempt++) {

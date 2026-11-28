@@ -67,6 +67,7 @@ import game_discovery
 import game_monitor
 import games
 import profile_archive
+import profile_schedule
 import media_library
 import import_capture
 import import_queue
@@ -188,19 +189,27 @@ class Handler(BaseHTTPRequestHandler):
             stream.write(block)
             remaining -= len(block)
 
-    def profile_zip(self, export):
-        if not self.server.profile_archive_lock.acquire(blocking=False):
+    def profile_download(self, archive, filename):
+        with archive.open('rb') as stream:
+            return self.reply(stream, 'application/zip', download=filename, file_size=os.fstat(stream.fileno()).st_size)
+
+    def profile_zip(self, operation, name=None):
+        if not self.server.profile_archive_lock.acquire(timeout=1):
             raise Conflict('Дождитесь завершения текущей операции с профилем.')
         try:
             root = self.server.store.root
-            if export:
+            if operation == 'backup':
                 with TemporaryDirectory(dir=root) as temporary:
                     archive = Path(temporary) / 'profile.zip'
                     profile_archive.write_archive(root, archive)
-                    with archive.open('rb') as stream:
-                        return self.reply(stream, 'application/zip', download='SEOHubStudio-profile.zip',
-                                          file_size=archive.stat().st_size)
-            restored = profile_archive.stage_restore(root, self.save_profile_upload)
+                    return self.profile_download(archive, 'SEOHubStudio-profile.zip')
+            if operation == 'upload':
+                restored = profile_archive.stage_restore(root, self.save_profile_upload)
+            else:
+                archive = profile_schedule.backup_path(root, name)
+                if operation == 'download':
+                    return self.profile_download(archive, archive.name)
+                restored = profile_archive.restore_archive(root, archive)
             return self.json(dict(id=restored.name, path=str(restored.resolve()), can_open=self.server.open_profile is not None))
         finally:
             self.server.profile_archive_lock.release()
@@ -254,6 +263,8 @@ class Handler(BaseHTTPRequestHandler):
         directory = store.assets
         catalog = self.server.catalog
         if not write:
+            if path == '/api/profile/schedule':
+                return self.json(self.server.profile_scheduler.status())
             if path == '/api/import-queue':
                 with store.connect() as db:
                     return self.json(import_queue.jobs(db))
@@ -526,7 +537,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/restore-backup':
             return self.json(restore_backup(self.read(LIMIT), store))
         if path == '/api/profile/restore':
-            return self.profile_zip(export=False)
+            return self.profile_zip('upload')
         if path == '/api/user-templates/import':
             return self.json({'imported': user_templates.import_library(self.read(LIMIT), store)})
         if path == '/api/media':
@@ -1201,7 +1212,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/backup':
             return self.reply(make_backup(data, directory), 'application/zip', download='project-backup.zip')
         if path == '/api/profile/backup':
-            return self.profile_zip(export=True)
+            return self.profile_zip('backup')
+        if path == '/api/profile/schedule':
+            return self.json(self.server.profile_scheduler.configure(data))
+        if path in ('/api/profile/schedule/download', '/api/profile/schedule/restore'):
+            return self.profile_zip(path.rsplit('/', 1)[-1], data.get('name'))
         if path == '/api/profile/open':
             if self.server.open_profile is None:
                 raise ValueError('Открытие отдельного окна доступно в настольной Studio.')
@@ -1275,6 +1290,7 @@ class StudioServer(ThreadingHTTPServer):
         monitors.append(threading.Thread(target=self.scheduled_publisher.monitor, args=(stop,), daemon=True))
         monitors.append(threading.Thread(target=self.telegram.monitor, args=(stop,), daemon=True))
         monitors.append(threading.Thread(target=self.import_queue.monitor, args=(stop,), daemon=True))
+        monitors.append(threading.Thread(target=self.profile_scheduler.monitor, args=(stop,), daemon=True))
         for monitor in monitors:
             monitor.start()
         try:
@@ -1290,6 +1306,7 @@ def make_server(root, port=0, open_profile=None):
     server.store = Store(root)
     server.open_profile = open_profile
     server.profile_archive_lock = threading.Lock()
+    server.profile_scheduler = profile_schedule.Scheduler(server.store, server.profile_archive_lock)
     server.ai_image_drafts = ai_images.Drafts()
     server.mobile_loads = mobile_load.Runs()
     server.import_captures = import_capture.Captures()
@@ -1340,6 +1357,7 @@ def make_server(root, port=0, open_profile=None):
         user_templates.create_tables(db)
         telegram_notifications.create_tables(db)
         desktop_updates.create_tables(db)
+        profile_schedule.create_tables(db)
     server.catalog = presets()
     return server
 

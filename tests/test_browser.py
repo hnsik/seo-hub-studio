@@ -2528,6 +2528,36 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(restored.store.list(), server.store.list())
             browser.close()
 
+    def test_scheduled_profile_copy_is_listed_and_restores_without_upload(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            opener = page.get_by_role('button', name='Резервная копия профиля', exact=True)
+            opener.click()
+            dialog = page.get_by_role('dialog', name='Резервная копия профиля')
+            dialog.get_by_label('Период копирования').select_option('7')
+            dialog.get_by_label('Хранить последних копий').select_option('3')
+            dialog.get_by_role('button', name='Сохранить расписание копий').click()
+            expect(dialog.get_by_role('status')).to_have_text('Расписание сохранено.')
+            saved = dialog.get_by_role('button', name='Скачать сохранённую копию')
+            expect(saved).to_be_visible(timeout=20000)
+            with page.expect_download() as downloaded:
+                saved.click()
+            self.assertRegex(downloaded.value.suggested_filename, r'^SEOHubStudio-\d{8}-\d{6}-[a-f0-9]{12}\.zip$')
+            dialog.get_by_role('button', name='Восстановить сохранённую копию').click()
+            expect(dialog.get_by_role('status')).to_have_text('Восстановленный профиль готов.')
+            profile = Path(dialog.get_by_label('Путь к восстановленному профилю').input_value())
+            self.assertEqual(profile.parent, Path(directory, 'restored-profiles').resolve())
+            with make_server(profile) as restored:
+                self.assertEqual(restored.store.list(), server.store.list())
+                self.assertEqual(restored.profile_scheduler.status()['settings']['keep'], 3)
+            page.reload()
+            opener.click()
+            expect(dialog.get_by_label('Период копирования')).to_have_value('7')
+            expect(saved).to_be_visible()
+            browser.close()
+
     def test_period_trends_and_forecast_with_explicit_exposure(self):
         with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
