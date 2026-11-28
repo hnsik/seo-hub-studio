@@ -28,7 +28,8 @@ RUN_SCRIPT = """({workerCode, input, token}) => new Promise(resolve => {
         URL.revokeObjectURL(url);
         resolve(value);
     };
-    const timer = setTimeout(() => finish({timeout: true}), 2800);
+    const workerBudget = Object.keys(input.modules).length ? 5400 : 2800;
+    const timer = setTimeout(() => finish({timeout: true}), workerBudget);
     try {
         worker = new Worker(url);
         worker.onerror = () => finish({failed: true});
