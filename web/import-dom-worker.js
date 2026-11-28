@@ -2,6 +2,7 @@
 globalThis.addEventListener('message', async ({data: {input, token}}) => {
   const send = globalThis.postMessage.bind(globalThis);
   const execute = globalThis.eval;
+  const loadModule = Object.keys(input.modules).length ? studioModuleLoader(input.modules) : null;
   const wait = globalThis.setTimeout.bind(globalThis);
   const {parseHTML, ...constructors} = studioVirtualDOM;
   const globals = input.source ? {location: new URL(input.source)} : null;
@@ -18,7 +19,7 @@ globalThis.addEventListener('message', async ({data: {input, token}}) => {
   let errors = 0;
   for (const {code, module} of input.scripts) {
     try {
-      if (module) await import(module);
+      if (module) await loadModule(module);
       else execute(code);
     }
     catch (_) { errors += 1; }

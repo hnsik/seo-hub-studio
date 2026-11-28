@@ -1,5 +1,4 @@
 """Run preloaded public scripts against a virtual DOM in an offline Chromium worker."""
-from base64 import b64encode
 from dataclasses import dataclass
 from html.parser import HTMLParser
 import json
@@ -18,8 +17,7 @@ SCRIPT_BUDGET = 720 * 1024
 SCRIPT_TYPES = {'application/javascript', 'application/ecmascript', 'text/javascript',
                 'text/ecmascript', 'application/x-javascript'}
 INERT = {'template', 'noscript', 'iframe', 'object', 'form'}
-MODULE_ORIGIN = 'https://seo-studio-import.invalid'
-WORKER_CSP = ("default-src 'none'; connect-src 'none'; worker-src blob:; script-src blob: 'unsafe-eval'{modules}; "
+WORKER_CSP = ("default-src 'none'; connect-src 'none'; worker-src blob:; script-src blob: 'unsafe-eval'; "
               "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
 RUN_SCRIPT = """({workerCode, input, token}) => new Promise(resolve => {
     const url = URL.createObjectURL(new Blob([workerCode], {type: 'text/javascript'}));
@@ -185,52 +183,26 @@ def collect_scripts(html, source):
     return ScriptPlan(scripts, files, parser.skipped, modules.unavailable)
 
 
-def intercept_modules(browser, modules):
-    resources = {MODULE_ORIGIN + path: b64encode(code).decode('ascii') for path, code in modules.items()}
-
-    def respond(method, params):
-        if method != 'Fetch.requestPaused':
-            return
-        request = params['request']
-        request_id = params['requestId']
-        resource = resources.get(request['url']) if request['method'] == 'GET' else None
-        if resource is None:
-            browser.send('Fetch.failRequest', requestId=request_id, errorReason='BlockedByClient')
-            return
-        headers = {'Content-Type': 'text/javascript; charset=utf-8', 'Access-Control-Allow-Origin': '*',
-                   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
-        browser.send('Fetch.fulfillRequest', requestId=request_id, responseCode=200, body=resource,
-                     responseHeaders=[{'name': name, 'value': value} for name, value in headers.items()])
-
-    # The browser receives only these in-memory responses, even if a script tries a computed import.
-    browser.on_event = respond
-    browser.call('Fetch.enable')
-
-
 def run_worker(program, html, source, plan):
     distribution = (WEB / 'vendor' / 'linkedom-worker.js').read_text(encoding='utf-8')
-    # Both worker variants use the same pinned virtual DOM implementation.
     bundle, declaration, _ = distribution.rpartition('\nexport {')
     if not declaration:
         raise ValueError('Не удалось загрузить модель DOM для динамического импорта.')
-    worker = (WEB / 'import-dom-worker.js').read_text(encoding='utf-8')
-    worker_code = ("const studioVirtualDOM = (() => { 'use strict';\n" + bundle
-                   + '\nreturn {parseHTML, HTMLElement, Node, Event: GlobalEvent, CustomEvent, DOMParser};\n})();\n' + worker)
-    scripts = [dict(entry, module=MODULE_ORIGIN + entry['module']) if 'module' in entry else entry
-               for entry in plan.scripts]
+    libraries = ['import-dom-worker.js']
+    if plan.modules:
+        libraries[:0] = ['vendor/babel-standalone.js', 'vendor/systemjs.js', 'import-module-loader.js']
+    worker_code = bundle + '\n;\n' + '\n;\n'.join((WEB / name).read_text(encoding='utf-8') for name in libraries)
+    modules = {name: body.decode('utf-8') for name, body in plan.modules.items()}
     config = {'token': token_hex(16), 'workerCode': worker_code,
-              'input': {'html': html, 'source': source, 'scripts': scripts, 'limit': importer.MAX_BYTES}}
-    policy = WORKER_CSP.format(modules=f' {MODULE_ORIGIN}' if plan.modules else '')
+              'input': {'html': html, 'source': source, 'scripts': plan.scripts,
+                        'modules': modules, 'limit': importer.MAX_BYTES}}
     page = ('<!doctype html><meta charset="utf-8">'
-            f'<meta http-equiv="Content-Security-Policy" content="{policy}">')
+            f'<meta http-equiv="Content-Security-Policy" content="{WORKER_CSP}">')
     with isolated_chromium(program, extra_flags=('--js-flags=--max-old-space-size=96',)) as browser:
         browser.phase = 'обработка динамического HTML'
         browser.deadline = monotonic() + 8
-        if plan.modules:
-            intercept_modules(browser, plan.modules)
-        else:
-            browser.call('Network.emulateNetworkConditions', offline=True, latency=0,
-                         downloadThroughput=0, uploadThroughput=0)
+        browser.call('Network.emulateNetworkConditions', offline=True, latency=0,
+                     downloadThroughput=0, uploadThroughput=0)
         frame = browser.call('Page.getFrameTree')['frameTree']['frame']['id']
         browser.call('Page.setDocumentContent', frameId=frame, html=page)
         expression = '(' + RUN_SCRIPT + ')(' + json.dumps(config) + ')'
