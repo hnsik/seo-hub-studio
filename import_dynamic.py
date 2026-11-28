@@ -188,10 +188,12 @@ def run_worker(program, html, source, plan):
     bundle, declaration, _ = distribution.rpartition('\nexport {')
     if not declaration:
         raise ValueError('Не удалось загрузить модель DOM для динамического импорта.')
-    libraries = ['import-dom-worker.js']
+    scripts = ['import-dom-worker.js']
     if plan.modules:
-        libraries[:0] = ['vendor/babel-standalone.js', 'vendor/systemjs.js', 'import-module-loader.js']
-    worker_code = bundle + '\n;\n' + '\n;\n'.join((WEB / name).read_text(encoding='utf-8') for name in libraries)
+        scripts[:0] = ['vendor/babel-standalone.js', 'vendor/systemjs.js', 'import-module-loader.js']
+    worker_code = ("const studioVirtualDOM = (() => { 'use strict';\n" + bundle
+                   + '\nreturn {parseHTML, HTMLElement, Node, Event: GlobalEvent, CustomEvent, DOMParser};\n})();\n'
+                   + '\n;\n'.join((WEB / name).read_text(encoding='utf-8') for name in scripts))
     modules = {name: body.decode('utf-8') for name, body in plan.modules.items()}
     config = {'token': token_hex(16), 'workerCode': worker_code,
               'input': {'html': html, 'source': source, 'scripts': plan.scripts,
