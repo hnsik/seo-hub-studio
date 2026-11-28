@@ -1,0 +1,46 @@
+name: Preserve the verified Windows installer
+on:
+  push:
+    branches: [ci/verified-installer-delivery]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      SOURCE_RUN: '46158711953'
+      SOURCE_REVISION: fb38a3057fd805cc1e5e4c8aac2c93557a42c3b3
+      DRAFT_TAG: windows-validation-46158711953-delivery
+      GH_REPO: hnsik/seo-hub-studio
+    steps:
+      - name: Confirm successful native validation for the exact sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" |
+            jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
+      - name: Download the tested installer
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+          name: SEOHubStudio-Setup-x64
+          path: installer
+      - name: Verify and attach the installer to a private draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd installer
+          tr -d '\r' < SEOHubStudio-Setup-x64.exe.sha256 | sha256sum --check -
+          sha="$(sha256sum SEOHubStudio-Setup-x64.exe | cut -d ' ' -f1)"
+          echo "Verified SHA-256 $sha"
+          stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
+          if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
+            gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
+              --title 'Verified Windows x64 installer — fb38a30' \
+              --notes "Validated source commit $SOURCE_REVISION. Windows install verification run $SOURCE_RUN. SHA-256 $sha. Preview build."
+          fi
+          gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
+          gh release upload "$DRAFT_TAG" SEOHubStudio-Setup-x64.exe SEOHubStudio-Setup-x64.exe.sha256 --clobber
