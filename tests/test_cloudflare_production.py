@@ -1,3 +1,4 @@
+from contextlib import closing
 from pathlib import Path
 from sqlite3 import connect
 from tempfile import TemporaryDirectory
@@ -181,7 +182,7 @@ class CloudflareProductionTests(TestCase):
             self.plan()
 
     def test_previous_preview_database_retains_rows_and_default_mode(self):
-        with TemporaryDirectory() as directory, connect(Path(directory) / 'previous.db') as db:
+        with TemporaryDirectory() as directory, closing(connect(Path(directory) / 'previous.db')) as db, db:
             db.row_factory = None
             db.execute('''CREATE TABLE cf_deployments (id TEXT PRIMARY KEY, studio_id TEXT, revision INTEGER,
                           account TEXT, project TEXT, branch TEXT, status TEXT, url TEXT, created TEXT)''')

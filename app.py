@@ -210,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
                 if operation == 'download':
                     return self.profile_download(archive, archive.name)
                 restored = profile_archive.restore_archive(root, archive)
-            return self.json(dict(id=restored.name, path=str(restored.resolve()), can_open=self.server.open_profile is not None))
+            return self.json(dict(id=restored.name, path=str(restored), can_open=self.server.open_profile is not None))
         finally:
             self.server.profile_archive_lock.release()
 

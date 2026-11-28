@@ -162,7 +162,7 @@ def restore_archive(root, source):
         timestamp = datetime.now(UTC).strftime('%Y%m%d-%H%M%S')
         restored = destination / f'{timestamp}-{uuid4().hex[:12]}'
         staged.rename(restored)
-    return restored
+    return restored.resolve()
 
 
 def stage_restore(root, save_upload):
