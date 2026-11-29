@@ -61,6 +61,21 @@ function Test-InstalledEditor {
     $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
     $headers = @{ Origin = $origin; 'X-Studio' = '1' }
     $page = $library.projects[0]
+    $auditUrl = [Uri]::EscapeDataString('https://fixture.example/article')
+    $content = Invoke-RestMethod -Method Post -Uri "$origin/api/competitors/file?id=$($page.id)&url=$auditUrl" -Headers $headers `
+        -Body '<h2>Orbital dust?</h2><p>Reference data.</p>' -ContentType 'text/html' -TimeoutSec 10
+    if ($content.coverage.rows[0].state -ne 'missing' -or $content.input -ne 'html') { throw 'Installed content gap analysis failed.' }
+    $plan = Invoke-WebRequest -Method Post -Uri "$origin/api/competitors/plan" -Headers $headers `
+        -Body (@{id=$page.id; snapshot=$content.snapshot} | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 10
+    if ($plan.Headers['Content-Disposition'] -notmatch 'content-plan.csv') { throw 'Content plan export failed.' }
+    $observations = @'
+provider,property,dimension,start,end,key,page,impressions,position
+google,https://fixture.example/,query_page,2026-01-01,2026-01-31,orbital dust,https://fixture.example/,10,3
+google,https://fixture.example/,query_page,2026-01-01,2026-01-31,orbital dust,https://fixture.example/guide.html,8,6
+'@
+    $comparison = Invoke-RestMethod -Method Post -Uri "$origin/api/cannibalization/import?id=$($page.id)" -Headers $headers `
+        -Body $observations -ContentType 'text/csv' -TimeoutSec 10
+    if ($comparison.total -ne 1 -or $comparison.pairs[0].match -ne 'exact') { throw 'Installed query comparison failed.' }
     $probeArgs = @{id=$page.id; targets=@('mcp')} | ConvertTo-Json -Compress
     $probe = Invoke-RestMethod -Method Post -Uri "$origin/api/connection-diagnostics/run" -Headers $headers -ContentType 'application/json' -Body $probeArgs -TimeoutSec 35
     if ($probe.checks[0].state -ne 'connected' -or $probe.checks[0].scope -ne 'selected-projects') {

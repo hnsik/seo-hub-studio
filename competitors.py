@@ -6,9 +6,10 @@ import json
 from urllib.parse import urljoin
 from uuid import uuid4
 
-from importer import Document, fetch_html
+import content_gap
+from importer import Document, fetch_html, source_language
 from keywords import STOP, tokens
-from render import external, render
+from render import canonical, external, page_data, render
 
 class Scan(Document):
     def __init__(self):
@@ -38,7 +39,7 @@ class Scan(Document):
                 self.image_count += 1
                 self.no_alt += int('alt' not in data)
 
-def summarize(html, address):
+def parse_html(html, address):
     scan = Scan()
     scan.feed(html)
     scan.close()
@@ -50,7 +51,7 @@ def summarize(html, address):
     except ValueError:
         canonical = ''
     headings = [{'level': tag, 'text': value[:240]} for tag, value in scan.rows if tag.startswith('h')]
-    return {
+    return scan, {
         'address': address, 'title': scan.title.strip()[:240], 'description': scan.description,
         'canonical': canonical if external(canonical) else '', 'viewport': scan.viewport, 'robots': scan.robots,
         'headings': headings[:40], 'headings_total': len(headings), 'words': len(words),
@@ -58,6 +59,10 @@ def summarize(html, address):
         'fingerprint': sha256(' '.join(words).encode()).hexdigest(),
         'terms': dict(candidates.most_common(200)),
     }
+
+def summarize(html, address):
+    return parse_html(html, address)[1]
+
 
 def create_tables(db):
     db.execute('''CREATE TABLE IF NOT EXISTS competitor_snapshots(
@@ -70,11 +75,24 @@ def create_tables(db):
 def search(db, project_id, address):
     if not isinstance(address, str) or len(address) > 2000:
         raise ValueError('Некорректный URL для поиска снимков.')
-    return [dict(json.loads(row['payload']), created=row['created']) for row in db.execute(
-        '''SELECT payload,created FROM competitor_snapshots WHERE project_id=? AND requested=?
+    return [dict(json.loads(row['payload']), created=row['created'], snapshot=row['id']) for row in db.execute(
+        '''SELECT id,payload,created FROM competitor_snapshots WHERE project_id=? AND requested=?
            ORDER BY created DESC, id DESC LIMIT 5''', (project_id, address))]
 
-def capture(project, directory, raw):
+def export_plan(db, project, snapshot):
+    if not isinstance(snapshot, str):
+        raise ValueError('Выберите сохранённый снимок.')
+    row = db.execute('SELECT payload,created FROM competitor_snapshots WHERE project_id=? AND id=?',
+                     (project, snapshot)).fetchone()
+    if not row:
+        raise KeyError('Снимок не найден.')
+    report = json.loads(row['payload'])
+    if report.get('coverage', {}).get('status') != 'ok':
+        raise ValueError('Для этого снимка контент-план недоступен.')
+    return content_gap.plan_csv(dict(report, created=row['created']))
+
+
+def capture(project, directory, raw, file=None):
     address, slug = raw.get('url'), raw.get('page', '')
     if not isinstance(address, str) or len(address) > 2000 or not isinstance(slug, str):
         raise ValueError('Укажите публичный адрес страницы.')
@@ -82,12 +100,27 @@ def capture(project, directory, raw):
     if not external(address):
         raise ValueError('Введите публичный HTTP(S)-адрес.')
     ours, _ = render(project, directory, slug=slug)
-    html, final_url = fetch_html(address)
-    public = summarize(html, final_url)
-    local = summarize(ours, project['base'])
+    if file is None:
+        html, final_url = fetch_html(address)
+    else:
+        try:
+            html = file.decode('utf-8-sig')
+        except UnicodeDecodeError as exc:
+            raise ValueError('Сохраните HTML в кодировке UTF-8.') from exc
+        final_url = address
+    local_page = page_data(project, slug)
+    public_doc, public = parse_html(html, final_url)
+    if not public_doc.rows and not public_doc.title.strip():
+        raise ValueError('В HTML отсутствует распознаваемое содержимое.')
+    name = (slug or 'index') + '.html'
+    local_doc, local = parse_html(ours, urljoin(canonical(project), name))
+    language = source_language(public_doc.lang or public_doc.meta_language or public_doc.locale)
+    coverage = content_gap.compare(content_gap.outline(public_doc.rows), content_gap.outline(local_doc.rows),
+                                   language, local_page['lang'])
     gap = [{'term': term, 'count': count} for term, count in public['terms'].items()
            if count >= 2 and term not in local['terms']]
-    return address, dict(public=public, local=local, missing_terms=gap[:20])
+    return address, dict(public=public, local=local, missing_terms=gap[:20], coverage=coverage,
+                         input='url' if file is None else 'html', page=name, revision=project['revision'])
 
 def store_snapshot(db, project_id, address, report):
     previous = search(db, project_id, address)
@@ -99,9 +132,10 @@ def store_snapshot(db, project_id, address, report):
         changed = [label for key, label in fields.items() if old[key] != current[key]]
     created = datetime.now(UTC).isoformat()
     result = dict(report, changed=changed, has_previous=bool(previous))
+    snapshot = uuid4().hex
     db.execute('INSERT INTO competitor_snapshots VALUES (?,?,?,?,?)',
-               (uuid4().hex, project_id, address, created, json.dumps(result, ensure_ascii=False)))
+               (snapshot, project_id, address, created, json.dumps(result, ensure_ascii=False)))
     db.execute('''DELETE FROM competitor_snapshots WHERE project_id=? AND id NOT IN (
                   SELECT id FROM competitor_snapshots WHERE project_id=?
                   ORDER BY created DESC, id DESC LIMIT 100)''', (project_id, project_id))
-    return dict(result, created=created)
+    return dict(result, created=created, snapshot=snapshot)

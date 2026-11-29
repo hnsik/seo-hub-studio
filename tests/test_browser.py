@@ -54,6 +54,37 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_offline_content_plan_and_competing_pages_reopen(self):
+        from test_seo_reviews import BASE, HEADER, QUERY, observation
+        with (TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.locator('#competitors').click()
+            panel = page.get_by_role('dialog')
+            panel.get_by_label('Публичный URL для сравнения').fill(BASE)
+            panel.get_by_label('Сохранённый HTML в UTF-8').set_input_files(dict(
+                name='source.html', mimeType='text/html', buffer=b'<h2>Lunar dust?</h2><p>Known hazards.</p>'))
+            panel.get_by_role('button', name='Сравнить файл').click()
+            expect(panel.get_by_text('Добавить раздел · Lunar dust?')).to_be_visible()
+            panel.get_by_role('button', name='История URL').click()
+            expect(panel.get_by_role('status')).to_have_text('Выберите сохранённый отчёт')
+            panel.locator('.geo-table button').first.click()
+            with page.expect_download() as download:
+                panel.get_by_role('button', name='Скачать контент-план CSV').click()
+            self.assertIn('Lunar dust?', download.value.path().read_text('utf-8-sig'))
+            panel.get_by_role('button', name='Закрыть', exact=True).click()
+            page.locator('#cannibalization').click()
+            report = '\n'.join((HEADER, observation(QUERY, ''), observation(QUERY + ' guide', 'manual.html'))).encode()
+            panel.get_by_label('Отчёт Google').set_input_files(dict(name='data.csv', mimeType='text/csv', buffer=report))
+            panel.get_by_role('button', name='Импортировать CSV').click()
+            expect(panel.get_by_role('status')).to_contain_text('пар страниц: 1')
+            page.reload()
+            page.locator('#cannibalization').click()
+            panel.get_by_text('близкие запросы', exact=False).click()
+            expect(panel.get_by_text('средняя позиция: 4', exact=False)).to_have_count(2)
+            browser.close()
+
     def test_ai_budget_quote_and_limit_are_applied_in_the_editor(self):
         import json
 

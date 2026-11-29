@@ -176,3 +176,63 @@ $('analytics').onclick = action(async () => {
     for (const input of inputs) input.disabled = false;
   }
 });
+
+$('cannibalization').onclick = action(async () => {
+  await save();
+  if (!state.project) return;
+  const id = state.project.id;
+  const file = element('input');
+  file.type = 'file';
+  file.accept = '.csv,text/csv';
+  const label = element('label', 'Отчёт Google «Запрос и страница» в CSV');
+  label.append(file);
+  const load = element('button', 'Импортировать CSV');
+  const message = element('p');
+  message.setAttribute('role', 'status');
+  const results = element('div', undefined, 'deployments');
+  function show(report) {
+    results.replaceChildren();
+    if (!report) {
+      message.textContent = 'Загрузите отчёт Google с группировкой «Запрос и страница» в аналитике сайта или выберите CSV.';
+      return;
+    }
+    message.textContent = report.target + ' · ' + report.start + ' — ' + report.end + ' · ' +
+      (report.source === 'csv' ? 'CSV' : 'Search Console API') + ' · строк: ' + report.rows +
+      ' · пар страниц: ' + report.total + ' · ревизия проекта: ' + report.revision;
+    if (!report.total) results.append(element('p', 'В выбранном отчёте нет пересечений между страницами.'));
+    for (const pair of report.pairs) {
+      const panel = element('details');
+      panel.append(element('summary', pair.pages[0].query + ' · ' +
+        (pair.match === 'exact' ? 'совпадающий запрос' : 'близкие запросы')));
+      for (const item of pair.pages) {
+        panel.append(element('p', item.query + ' · ' + item.url + ' · показы: ' + item.impressions +
+          ' · средняя позиция: ' + (item.position ?? '—')));
+        if (item.local) {
+          panel.append(element('p', item.local.title + ' · canonical: ' + (item.local.canonical || '—') +
+            ' · входящие со страниц: ' + (item.local.incoming.join(', ') || 'нет')));
+        } else panel.append(element('p', 'Для этого адреса нет совпадения в локальном экспорте.'));
+      }
+      if (pair.shared_percent !== null) panel.append(element('p', 'Совпадение слов контента: ' + pair.shared_percent + '%'));
+      panel.append(element('p', 'Совпадающих сочетаний запросов: ' + pair.combinations));
+      for (const tip of pair.recommendations) panel.append(element('p', tip));
+      results.append(panel);
+    }
+    if (report.total > report.pairs.length) results.append(element('p', 'Показаны первые ' + report.pairs.length + ' пар.'));
+  }
+  load.onclick = async () => {
+    if (!file.files[0]) { message.textContent = 'Выберите файл CSV.'; return; }
+    load.disabled = true;
+    try { show(await api('cannibalization/import?id=' + encodeURIComponent(id), file.files[0], true)); }
+    catch (error) { message.textContent = error.message; }
+    finally { load.disabled = false; }
+  };
+  const format = element('details');
+  format.append(element('summary', 'Формат CSV и метод сравнения'),
+    element('p', 'До 250 строк UTF-8 с заголовком provider,property,dimension,start,end,key,page,impressions,position. Для provider укажите google, для dimension укажите query_page. Даты вводятся в формате ГГГГ-ММ-ДД. Можно открыть CSV из аналитики Studio.'),
+    element('p', 'Учитываются строки с показами. Для близких запросов нужны как минимум два общих слова и совпадение 75% слов. Позиции относятся к выбранному периоду. Содержание, canonical и входящие ссылки проверяются по текущему проекту. Подтвердите вывод на опубликованном сайте.'));
+  dialog('Конкурирующие страницы', [label, load, format, message, results]);
+  load.disabled = true;
+  try { show(await api('cannibalization', {id})); }
+  catch (error) { message.textContent = error.message; }
+  finally { load.disabled = false; }
+});

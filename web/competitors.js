@@ -12,8 +12,14 @@ $('competitors').onclick = action(async () => {
   inputLabel.append(input);
   const scan = element('button', 'Сравнить', 'primary');
   const history = element('button', 'История URL');
+  const file = element('input');
+  file.type = 'file';
+  file.accept = '.html,.htm,text/html';
+  const fileLabel = element('label', 'Сохранённый HTML в UTF-8');
+  fileLabel.append(file);
+  const compareFile = element('button', 'Сравнить файл');
   const controls = element('div', undefined, 'segments');
-  controls.append(scan, history);
+  controls.append(scan, compareFile, history);
   const summary = element('p');
   summary.setAttribute('role', 'status');
   const display = element('div', undefined, 'geo-table');
@@ -45,16 +51,49 @@ $('competitors').onclick = action(async () => {
       details.append(list);
       display.append(details);
     }
+    if (data.coverage) {
+      display.append(element('h3', 'Тематическое покрытие'));
+      if (data.coverage.status === 'different_languages') {
+        display.append(element('p', 'Языки страниц различаются. Сравнение тем требует общего языка.'));
+      } else {
+        const labels = {missing: 'Добавить раздел', brief: 'Расширить ответ', mentioned: 'Проверить упоминание', covered: 'Раздел есть'};
+        const list = element('ul');
+        for (const item of data.coverage.rows) {
+          const match = item.local_heading ? ' · ' + item.local_heading : '';
+          const words = item.local_words == null ? '' : ' · слов в разделе: ' + item.local_words;
+          list.append(element('li', labels[item.state] + ' · ' + item.topic + match + words));
+        }
+        if (!list.childElementCount) list.append(element('li', 'В источнике нет заголовков или вопросов с распознаваемой темой.'));
+        display.append(list);
+        if (data.coverage.omitted) display.append(element('p', 'Тем за пределами отчёта: ' + data.coverage.omitted));
+        if (data.coverage.rows.some(item => item.state !== 'covered')) {
+          const plan = element('button', 'Скачать контент-план CSV');
+          plan.onclick = action(async () => {
+            const blob = await api('competitors/plan', {id: project.id, snapshot: data.snapshot});
+            const link = element('a');
+            link.href = URL.createObjectURL(blob);
+            link.download = 'content-plan.csv';
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+          });
+          display.append(plan);
+        }
+        display.append(element('small', 'Сопоставляются слова заголовков, вопросов и текста. Короткие ответы отмечаются по числу слов. Проверьте смысл перед редактированием.'));
+      }
+      display.append(element('p', data.page + ' · ревизия ' + data.revision + ' · ' +
+        (data.input === 'html' ? 'HTML из файла' : 'Загружено по URL')));
+    }
     const change = data.has_previous ? (data.changed.join(', ') || 'изменений не обнаружено') : 'первый снимок';
     summary.textContent = `${data.public.address} · ${new Date(data.created).toLocaleString()} · ${change}`;
   }
 
-  async function request(endpoint, data) {
-    scan.disabled = history.disabled = true;
+  async function request(endpoint, data, upload) {
+    scan.disabled = compareFile.disabled = history.disabled = true;
     display.replaceChildren();
     summary.textContent = 'Обработка…';
     try {
-      const result = await api(endpoint, {id: project.id, url: input.value.trim(), ...data});
+      const params = {id: project.id, url: input.value.trim(), ...data};
+      const result = upload ? await api(endpoint + '?' + new URLSearchParams(params), upload, true) : await api(endpoint, params);
       if (!Array.isArray(result)) report(result);
       else {
         display.replaceChildren(...result.map(item => {
@@ -65,14 +104,18 @@ $('competitors').onclick = action(async () => {
         summary.textContent = result.length ? 'Выберите сохранённый отчёт' : 'Снимков для URL пока нет.';
       }
     } catch (error) { summary.textContent = error.message; }
-    finally { scan.disabled = history.disabled = false; }
+    finally { scan.disabled = compareFile.disabled = history.disabled = false; }
   }
 
   scan.onclick = () => request('competitors/scan', {page: slug});
+  compareFile.onclick = () => {
+    if (!file.files[0]) { summary.textContent = 'Выберите файл HTML.'; return; }
+    request('competitors/file', {page: slug}, file.files[0]);
+  };
   history.onclick = () => request('competitors/history', {});
   dialog('Сравнение страниц и история', [
     element('small', 'Сравнивается статический HTML. Слова для проверки не являются оценкой позиций, спроса или рекомендацией к публикации.'),
-    inputLabel, controls, summary, display
+    inputLabel, fileLabel, controls, summary, display
   ]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => $('dialog').classList.remove('geo-dialog'), { once: true });

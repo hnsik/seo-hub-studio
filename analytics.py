@@ -39,6 +39,9 @@ def create_tables(db):
         PRIMARY KEY(project_id,provider)
     )''')
 
+    db.execute('CREATE TABLE IF NOT EXISTS analytics_query_pages(project_id TEXT PRIMARY KEY, body TEXT NOT NULL)')
+    db.execute("""INSERT OR IGNORE INTO analytics_query_pages SELECT project_id,body FROM analytics_reports
+                  WHERE provider='google' AND json_extract(body,'$.dimension')='query_page'""")
     db.execute('SAVEPOINT daily_migration')
     columns = {row[1] for row in db.execute('PRAGMA table_info(analytics_daily)')}
     legacy_daily = bool(columns and 'provider' not in columns)
@@ -110,8 +113,15 @@ def save_report(db, ident, report):
     db.execute('''INSERT INTO analytics_reports VALUES (?,?,?)
                   ON CONFLICT(project_id,provider) DO UPDATE SET body=excluded.body''',
                (ident, report['provider'], json.dumps(report, ensure_ascii=False)))
+    if report['provider'] == 'google' and report.get('dimension') == 'query_page':
+        save_query_pages(db, ident, report)
     save_daily(db, ident, report)
     return report
+
+
+def save_query_pages(db, ident, report):
+    db.execute('INSERT INTO analytics_query_pages VALUES (?,?) ON CONFLICT(project_id) DO UPDATE SET body=excluded.body',
+               (ident, json.dumps(report, ensure_ascii=False)))
 
 
 def record_connection(db, ident, provider, target, attempted, status):

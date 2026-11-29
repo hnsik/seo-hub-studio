@@ -39,6 +39,7 @@ from provider_errors import QuotaExhausted
 import ai_images
 import design_reconstruction
 import analytics
+import cannibalization
 import traffic_analytics
 import cloudflare_pages
 import cloudflare_production
@@ -514,6 +515,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(games.import_csv(db, raw))
         if path == '/api/games/import-feed':
             return self.json(game_discovery.import_feed(store, query.get('feed', [''])[0], self.read(game_discovery.LIMIT)))
+        if path == '/api/cannibalization/import':
+            project = store.get(query.get('id', [''])[0])
+            report = cannibalization.read_csv(self.read(1024 * 1024))
+            with store.connect() as db:
+                analytics.save_query_pages(db, project['id'], report)
+            return self.json(cannibalization.compare(project, directory, report))
+        if path == '/api/competitors/file':
+            params = {key: values[0] for key, values in query.items()}
+            project = store.get(params.get('id'))
+            address, report = competitors.capture(project, directory, params, self.read(IMPORT_LIMIT))
+            with store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                result = competitors.store_snapshot(db, project['id'], address, report)
+            return self.json(result)
         if path == '/api/backlinks/import':
             params = {key: values[0] for key, values in query.items()}
             project = store.get(params.get('id'))
@@ -708,6 +723,11 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 result = batch_publish.status(db, data.get('batch')) if path.endswith('/status') else batch_publish.history(db)
             return self.json(result)
+        if path == '/api/cannibalization':
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                report = cannibalization.saved(db, project['id'])
+            return self.json(cannibalization.compare(project, directory, report) if report else None)
         if path == '/api/analytics/load':
             ident = store.get(data.get('id'))['id']
             provider = analytics.field(data, 'provider')
@@ -901,7 +921,13 @@ class Handler(BaseHTTPRequestHandler):
             address, report = competitors.capture(project, directory, data)
             with store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
-                return self.json(competitors.store_snapshot(db, project['id'], address, report))
+                result = competitors.store_snapshot(db, project['id'], address, report)
+            return self.json(result)
+        if path == '/api/competitors/plan':
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                result = competitors.export_plan(db, project['id'], data.get('snapshot'))
+            return self.reply(result, 'text/csv; charset=utf-8', download='content-plan.csv')
         if path == '/api/competitors/history':
             project = store.get(data.get('id'))
             with store.connect() as db:
