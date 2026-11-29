@@ -1,6 +1,6 @@
 """Local keyword discovery and competition estimates from attributed CSV rows."""
 import csv
-from io import StringIO
+from io import BytesIO, StringIO
 
 from keywords import MARKERS, intent, tokens
 from research import SERP_FACTORS, spreadsheet_cell
@@ -88,14 +88,39 @@ def competition(rows, options):
     return dict(rows=candidates, total=len(candidates), incomplete=incomplete, ambiguous=ambiguous_count)
 
 
-def export_csv(rows, for_competition=False):
-    output = StringIO(newline='')
-    writer = csv.writer(output)
+def export_table(rows, for_competition):
     columns = ('query', 'normalized', *CONTEXT, 'date', 'volume', 'seed_query', 'relation', 'kind',
                'evidence', 'long_tail', 'question')
     columns += ('organic_score', *SERP_FACTORS) if for_competition else ('ambiguous',)
-    writer.writerow(columns)
+    yield columns
     for row in rows:
         cells = dict(row, evidence=', '.join(row['evidence']))
-        writer.writerow(spreadsheet_cell(cells.get(key)) for key in columns)
+        yield [cells.get(key) for key in columns]
+
+
+def export_csv(rows, for_competition=False):
+    output = StringIO(newline='')
+    writer = csv.writer(output)
+    for line in export_table(rows, for_competition):
+        writer.writerow(spreadsheet_cell(cell) for cell in line)
     return output.getvalue().encode('utf-8-sig')
+
+def export_excel(rows, for_competition=False):
+    try:
+        from xlsxwriter import Workbook
+    except ImportError as exc:
+        raise ValueError('Для экспорта Excel установите зависимости из requirements-code.txt.') from exc
+    output = BytesIO()
+    with Workbook(output, {'in_memory': True, 'strings_to_formulas': False, 'strings_to_urls': False}) as workbook:
+        sheet = workbook.add_worksheet('Конкуренция' if for_competition else 'Запросы')
+        heading = workbook.add_format({'bold': True, 'bg_color': '#E6EBF7'})
+        lines = export_table(rows, for_competition)
+        columns = next(lines)
+        sheet.write_row(0, 0, columns, heading)
+        for index, line in enumerate(lines, 1):
+            sheet.write_row(index, 0, line)
+        sheet.freeze_panes(1, 2)
+        sheet.set_column(0, 1, 38)
+        sheet.set_column(2, len(columns) - 1, 16)
+        sheet.autofilter(0, 0, len(rows), len(columns) - 1)
+    return output.getvalue()

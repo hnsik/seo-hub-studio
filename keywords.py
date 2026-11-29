@@ -12,19 +12,37 @@ MARKERS = {
     'navigational': {'login', 'log-in', 'signin', 'official', 'oficial', 'вход', 'официальный'},
     'commercial': {'price', 'pricing', 'buy', 'purchase', 'comprar', 'preço', 'precio', 'цена', 'купить'},
 }
+PHRASES = {
+    'comparative': ('compared to', 'лучше чем', 'по сравнению'),
+    'informational': ('как пользоваться', 'how to', 'comment faire'),
+    'navigational': ('sign in', 'log in', 'личный кабинет', 'mon compte'),
+    'commercial': ('for sale', 'на заказ', 'à vendre'),
+}
 THRESHOLD = .6
 
 def tokens(text):
     normalized = unicodedata.normalize('NFKC', text).casefold()
     return re.findall(r'[^\W_]+', normalized, re.UNICODE)
 
+def intent_signals(words, question):
+    vocabulary = set(words)
+    sequence = ' ' + ' '.join(words) + ' '
+    signals = {}
+    for kind, markers in MARKERS.items():
+        hits = sorted(vocabulary & markers)
+        hits.extend(phrase for phrase in PHRASES[kind] if ' ' + phrase + ' ' in sequence)
+        if kind == 'informational' and question:
+            hits.append('?')
+        if hits:
+            signals[kind] = hits
+    return signals
+
+
 def intent(words, question):
-    hits = {kind: sorted(set(words) & vocabulary) for kind, vocabulary in MARKERS.items()}
-    if question:
-        hits['informational'].append('?')
-    matched = [kind for kind, evidence in hits.items() if evidence]
-    return ('mixed' if len(matched) > 1 else matched[0] if matched else 'unknown',
-            sorted({word for kind in matched for word in hits[kind]}))
+    signals = intent_signals(words, question)
+    return ('mixed' if len(signals) > 1 else next(iter(signals), 'unknown'),
+            sorted({word for evidence in signals.values() for word in evidence}))
+
 
 def clusters(rows):
     unique = {}

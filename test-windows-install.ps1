@@ -61,6 +61,13 @@ function Test-InstalledEditor {
     $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
     $headers = @{ Origin = $origin; 'X-Studio' = '1' }
     $page = $library.projects[0]
+    $intent = @{id=$page.id; country='GB'; topic='allowed'; revision=0; queries=@('compare price', 'sign in')}
+    $prior = Invoke-RestMethod -Method Post -Uri "$origin/api/research/intent" -Headers $headers `
+        -Body (@{id=$page.id} | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 10
+    if ($prior) { $intent.revision = $prior.revision }
+    $intentReview = Invoke-RestMethod -Method Post -Uri "$origin/api/research/intent/save" -Headers $headers `
+        -Body ($intent | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 10
+    if ($intentReview.rows[0].kind -ne 'mixed' -or $intentReview.rows[1].kind -ne 'navigational') { throw 'Intent review failed.' }
     $auditUrl = [Uri]::EscapeDataString('https://fixture.example/article')
     $content = Invoke-RestMethod -Method Post -Uri "$origin/api/competitors/file?id=$($page.id)&url=$auditUrl" -Headers $headers `
         -Body '<h2>Orbital dust?</h2><p>Reference data.</p>' -ContentType 'text/html' -TimeoutSec 10
@@ -271,6 +278,11 @@ Path(sys.argv[1]).write_bytes(example_font())
         $report.RawContentLength -lt 100) {
         throw 'The installed editor did not save and export the GEO comparison.'
     }
+    $workbookFile = Join-Path $testerRoot 'geo-roundtrip.xlsx'
+    [IO.File]::WriteAllBytes($workbookFile, $report.RawContentStream.ToArray())
+    $fromExcel = Invoke-RestMethod -Method Post -Uri "$origin/api/research/import-xlsx?name=Excel%20roundtrip" -Headers $headers `
+        -InFile $workbookFile -ContentType 'application/octet-stream' -TimeoutSec 20
+    if (!$fromExcel.id) { throw 'Installed Excel reader did not reopen the exported workbook.' }
     $options = Invoke-RestMethod -Uri "$origin/api/research/source-options" -TimeoutSec 10
     $sourceScript = Invoke-WebRequest -Uri "$origin/research-sources.js" -TimeoutSec 10
     if (225 -notin $options.yandex_regions.id -or $sourceScript.Content -notmatch 'research/source') {

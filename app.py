@@ -78,6 +78,8 @@ import image_processing
 import video_processing
 import mcp_proposals
 import keywords
+import search_intent
+import research_xlsx
 import cluster_plans
 import keyword_research
 import publishing
@@ -503,8 +505,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json([{'slug': page['slug'], 'name': page['name']} for page in snapshot.get('pages', [])])
                 return self.json(store.history(ident))
             raise KeyError('Страница не найдена.')
-        if path == '/api/research/import':
-            rows = research.read_csv(self.read(research.LIMIT))
+        if path in {'/api/research/import', '/api/research/import-xlsx'}:
+            payload = self.read(research.LIMIT)
+            rows = research_xlsx.read_excel(payload) if path.endswith('-xlsx') else research.read_csv(payload)
             with store.connect() as db:
                 data = research.save_dataset(db, query.get('name', [''])[0], rows)
             return self.json({'id': data['id'], 'name': data['name']})
@@ -618,13 +621,22 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     result = serp_archive.detail(db, project['id'], data.get('snapshot'))
             return self.json(result)
-        if path in {'/api/research/keywords', '/api/research/keywords/export',
-                    '/api/research/competition', '/api/research/competition/export'}:
+        if path in {'/api/research/intent', '/api/research/intent/save'}:
+            ident = store.get(data.get('id'))['id']
+            with store.connect() as db:
+                result = search_intent.save(db, ident, data) if path.endswith('/save') else search_intent.saved(db, ident)
+            return self.json(result)
+        if path in {'/api/research/keywords', '/api/research/keywords/export', '/api/research/keywords/excel',
+                    '/api/research/competition', '/api/research/competition/export', '/api/research/competition/excel'}:
             with store.connect() as db:
                 dataset = research.get_dataset(db, data.get('id'))
             rows = research.filtered_rows(dataset['rows'], data.get('filters', {}))
             competition = '/competition' in path
             result = (keyword_research.competition if competition else keyword_research.lookup)(rows, data)
+            if path.endswith('/excel'):
+                return self.reply(keyword_research.export_excel(result['rows'], competition),
+                                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                                  download='low-competition.xlsx' if competition else 'keyword-research.xlsx')
             if path.endswith('/export'):
                 filename = 'low-competition.csv' if competition else 'keyword-research.csv'
                 return self.reply(keyword_research.export_csv(result['rows'], competition),
@@ -1344,6 +1356,7 @@ def make_server(root, port=0, open_profile=None):
     with server.store.connect() as db:
         research.create_tables(db)
         import_queue.create_tables(db)
+        search_intent.create_tables(db)
         cluster_plans.create_tables(db)
         publishing.create_tables(db)
         scheduled_publish.create_tables(db)

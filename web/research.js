@@ -17,6 +17,8 @@ const researchCountryCodes = (
   'TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY ' +
   'UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'
 ).split(' ');
+const queryIntentLabels = { comparative: 'Сравнительное', informational: 'Информационное',
+    navigational: 'Навигационное', commercial: 'Коммерческое', mixed: 'Смешанное', unknown: 'Без сигнала' };
 const researchRegions = {
   'Азия': 'IN, PH, ID, VN, TH, MY, SG, BD, PK, JP, KR',
   'Латинская Америка': 'BR, MX, AR, CO, CL, PE, VE',
@@ -36,7 +38,7 @@ $('research').onclick = action(async () => {
   const picker = element('select');
   const file = element('input');
   file.type = 'file';
-  file.accept = '.csv,text/csv';
+  file.accept = '.csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const name = element('input');
   name.maxLength = 140;
   const report = element('p');
@@ -233,14 +235,15 @@ $('research').onclick = action(async () => {
     label('Название объединённого исследования', combineName), combineButton);
   combinePanel.append(element('summary', 'Объединить наборы'), combineFields, combineStatus);
 
-  const csvHint = element('small', 'UTF-8 CSV с колонками country, language, engine, query, source, date. Частотность и оценки добавляются отдельными колонками. Формат описан в README.');
-  const upload = element('button', 'Загрузить CSV');
+  const csvHint = element('small', 'CSV в UTF-8 или книга XLSX с колонками country, language, engine, query, source, date. Частотность и оценки добавляются отдельными колонками. Формат описан в README.');
+  const upload = element('button', 'Загрузить CSV или Excel');
   upload.onclick = async () => {
     upload.disabled = true;
     try {
-      if (!file.files.length) throw Error('Выберите CSV-файл.');
-      const datasetName = name.value.trim() || file.files[0].name.replace(/\.csv$/i, '').slice(0, 140);
-      const data = await api('research/import?name=' + encodeURIComponent(datasetName), file.files[0], true);
+      if (!file.files.length) throw Error('Выберите файл CSV или XLSX.');
+      const datasetName = name.value.trim() || file.files[0].name.replace(/\.(csv|xlsx)$/i, '').slice(0, 140);
+      const endpoint = /\.xlsx$/i.test(file.files[0].name) ? 'research/import-xlsx' : 'research/import';
+      const data = await api(endpoint + '?name=' + encodeURIComponent(datasetName), file.files[0], true);
       await reload(data.id);
     } catch (error) {
       showError(error);
@@ -250,7 +253,7 @@ $('research').onclick = action(async () => {
   };
 
   const uploadFields = element('div', undefined, 'geo-fields');
-  uploadFields.append(label('Название исследования', name), label('CSV-файл', file), upload);
+  uploadFields.append(label('Название исследования', name), label('Файл CSV или Excel', file), upload);
   const filterFields = element('div', undefined, 'geo-fields');
   for (const [key, text, type, placeholder] of [
     ['country', 'GEO', 'text', 'BR, MX, ID'], ['language', 'Язык', 'text', 'pt-BR'],
@@ -345,9 +348,9 @@ $('research').onclick = action(async () => {
   comparisonBox.append(element('summary', 'Сохранённые сравнения'), comparisonFields, comparisonStatus);
   const exportButton = element('button', 'Скачать CSV');
   const excelButton = element('button', 'Скачать Excel');
-  async function downloadResearch(endpoint, filename) {
+  async function downloadResearch(endpoint, filename, options = payload()) {
     try {
-      const blob = await api(endpoint, payload());
+      const blob = await api(endpoint, options);
       const url = URL.createObjectURL(blob);
       const anchor = element('a');
       anchor.href = url;
@@ -362,8 +365,7 @@ $('research').onclick = action(async () => {
   excelButton.onclick = () => downloadResearch('research/export-xlsx', 'geo-research.xlsx');
   const clusterButton = element('button', 'Кластеры запросов');
   let clusterPage = 0;
-  const kinds = { comparative: 'Сравнительное', informational: 'Информационное',
-    navigational: 'Навигационное', commercial: 'Коммерческое', mixed: 'Смешанное', unknown: 'Без сигнала' };
+  const kinds = queryIntentLabels;
   async function showClusters(reset = false) {
     if (reset) clusterPage = 0;
     const request = { ...payload(), offset: clusterPage };
@@ -584,19 +586,12 @@ $('research').onclick = action(async () => {
         }
       }
       if (result.total) {
-        const save = element('button', 'Скачать результаты CSV');
-        save.onclick = async () => {
-          try {
-            const blob = await api(endpoint + '/export', data);
-            const link = element('a');
-            const url = URL.createObjectURL(blob);
-            link.href = url;
-            link.download = forCompetition ? 'low-competition.csv' : 'keyword-research.csv';
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(url), 30000);
-          } catch (error) { showError(error); }
-        };
-        navigation.append(save);
+        const name = forCompetition ? 'low-competition' : 'keyword-research';
+        for (const [title, route, extension] of [['CSV', 'export', 'csv'], ['Excel', 'excel', 'xlsx']]) {
+          const save = element('button', 'Скачать результаты ' + title);
+          save.onclick = () => downloadResearch(endpoint + '/' + route, name + '.' + extension, data);
+          navigation.append(save);
+        }
       }
     }
 
@@ -664,4 +659,67 @@ $('research').onclick = action(async () => {
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => $('dialog').classList.remove('geo-dialog'), { once: true });
   await reload();
+});
+
+$('search-intent').onclick = action(async () => {
+  if (!state.project) return;
+  const id = state.project.id;
+  const country = element('select');
+  country.add(new Option('Выберите страну', ''));
+  const countryNames = new Intl.DisplayNames('ru', {type: 'region'});
+  for (const code of researchCountryCodes) country.add(new Option(countryNames.of(code) + ' · ' + code, code));
+  const topic = element('select');
+  for (const [value, title] of [['unknown', 'Не проверена'], ['allowed', 'Разрешена'], ['restricted', 'Ограничена']]) {
+    topic.add(new Option(title, value));
+  }
+  country.onchange = () => { topic.value = 'unknown'; };
+  const queries = element('textarea');
+  queries.rows = 6;
+  const submit = element('button', 'Проанализировать и сохранить', 'primary');
+  const info = element('p');
+  info.setAttribute('role', 'status');
+  const results = element('div', undefined, 'deployments');
+  let revision = 0;
+  function field(text, input) {
+    const label = element('label', text);
+    label.append(input);
+    return label;
+  }
+  function display(data) {
+    revision = data.revision;
+    country.value = data.country;
+    topic.value = data.topic;
+    queries.value = data.rows.map(row => row.query).join('\n');
+    results.replaceChildren();
+    info.textContent = 'Сохранено запросов: ' + data.rows.length + ' · ' + new Date(data.saved).toLocaleString();
+    for (const row of data.rows) {
+      const panel = element('details');
+      panel.append(element('summary', row.query + ' · ' + queryIntentLabels[row.kind]));
+      for (const [kind, evidence] of Object.entries(row.signals)) {
+        panel.append(element('p', queryIntentLabels[kind] + ' · признаки: ' + evidence.join(', ')));
+      }
+      if (!Object.keys(row.signals).length) panel.append(element('p', 'Словарных признаков в запросе не найдено.'));
+      if (row.commercial_held) panel.append(element('p', 'Для коммерческой классификации требуется разрешённая тематика в выбранной стране.'));
+      results.append(panel);
+    }
+  }
+  function busy(value) {
+    for (const control of [country, topic, queries, submit]) control.disabled = value;
+  }
+  submit.onclick = async () => {
+    busy(true);
+    try {
+      display(await api('research/intent/save', {id, revision, country: country.value, topic: topic.value,
+        queries: queries.value.split(/\r?\n/).map(q => q.trim()).filter(Boolean)}));
+    } catch (error) { info.textContent = error.message; }
+    finally { busy(false); }
+  };
+  dialog('Намерения запросов', [field('Страна исследования', country), field('Допустимость тематики по вашей проверке', topic),
+    field('Запросы по одному на строку', queries), submit, info, results]);
+  busy(true);
+  try {
+    const saved = await api('research/intent', {id});
+    if (saved) display(saved);
+  } catch (error) { info.textContent = error.message; }
+  finally { busy(false); }
 });

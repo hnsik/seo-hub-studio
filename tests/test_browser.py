@@ -2434,10 +2434,10 @@ class BrowserTests(unittest.TestCase):
             page.goto(f'http://127.0.0.1:{server.server_port}')
             page.get_by_role('button', name='GEO Research').click()
             geo = page.get_by_role('dialog', name='GEO Research')
-            geo.get_by_label('CSV-файл', exact=True).set_input_files({
+            geo.get_by_label('Файл CSV или Excel', exact=True).set_input_files({
                 'name': 'keyword-plan.csv', 'mimeType': 'text/csv', 'buffer': SAMPLE,
             })
-            geo.get_by_role('button', name='Загрузить CSV').click()
+            geo.get_by_role('button', name='Загрузить CSV или Excel').click()
             expect(geo.get_by_role('status')).to_have_text('Строки 1–4 из 4')
             geo.get_by_role('button', name='Закрыть', exact=True).click()
 
@@ -2597,13 +2597,13 @@ class BrowserTests(unittest.TestCase):
             page.goto(f'http://127.0.0.1:{server.server_port}')
             page.get_by_role('button', name='GEO Research').click()
             dialog = page.get_by_role('dialog', name='GEO Research')
-            dialog.get_by_label('CSV-файл', exact=True).set_input_files({
+            dialog.get_by_label('Файл CSV или Excel', exact=True).set_input_files({
                 'name': 'demand.csv', 'mimeType': 'text/csv',
                 'buffer': (b'country,language,engine,query,source,date,volume,interest,interest_scale\n'
                            b'BR,en,google,Website,Local CSV,2026-10-07,500,20,Series A\n'
                            b'BR,en,google,Website,Local CSV,2026-10-14,90,70,Series A\n'),
             })
-            dialog.get_by_role('button', name='Загрузить CSV').click()
+            dialog.get_by_role('button', name='Загрузить CSV или Excel').click()
             expect(dialog.get_by_role('status')).to_have_text('Строки 1–2 из 2')
             dialog.get_by_role('button', name='Динамика спроса').click()
             dialog.get_by_label('Период сравнения', exact=True).select_option('7')
@@ -2709,9 +2709,9 @@ class BrowserTests(unittest.TestCase):
             open_research = page.get_by_role('button', name='GEO Research', exact=True)
             open_research.click()
             research = page.get_by_role('dialog', name='GEO Research')
-            research.get_by_label('CSV-файл').set_input_files({'name': 'Markets.csv', 'mimeType': 'text/csv',
+            research.get_by_label('Файл CSV или Excel').set_input_files({'name': 'Markets.csv', 'mimeType': 'text/csv',
                                                               'buffer': payload})
-            research.get_by_role('button', name='Загрузить CSV').click()
+            research.get_by_role('button', name='Загрузить CSV или Excel').click()
             expect(research.get_by_label('Сохранённые исследования')).not_to_have_value('')
             research.get_by_label('Региональный пресет').select_option('Латинская Америка')
             research.get_by_label('Добавить страну').select_option('ID')
@@ -2741,6 +2741,29 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(server.store.get(entry['id'])['lang'], 'es-MX')
             browser.close()
 
+    def test_search_intent_displays_evidence_and_reopens_saved_batch(self):
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Намерения запросов').click()
+            panel = page.get_by_role('dialog')
+            panel.get_by_label('Страна исследования').select_option('UA')
+            panel.get_by_label('Запросы по одному на строку').fill('studio sign in\ncompare price')
+            panel.get_by_role('button', name='Проанализировать и сохранить').click()
+            panel.get_by_text('compare price · Сравнительное', exact=True).click()
+            expect(panel.get_by_text('Коммерческое · признаки: price')).to_be_visible()
+            panel.get_by_label('Допустимость тематики').select_option('allowed')
+            panel.get_by_role('button', name='Проанализировать и сохранить').click()
+            expect(panel.get_by_text('compare price · Смешанное', exact=True)).to_be_visible()
+            page.reload()
+            page.get_by_role('button', name='Намерения запросов').click()
+            expect(panel.get_by_label('Страна исследования')).to_have_value('UA')
+            expect(panel.get_by_text('studio sign in · Навигационное')).to_be_visible()
+            panel.get_by_label('Страна исследования').select_option('GB')
+            expect(panel.get_by_label('Допустимость тематики')).to_have_value('unknown')
+            browser.close()
+
     def test_keyword_research_and_competition_share_imported_evidence(self):
         from test_keyword_research import SAMPLE
 
@@ -2750,10 +2773,10 @@ class BrowserTests(unittest.TestCase):
             page.goto(f'http://127.0.0.1:{server.server_port}')
             page.get_by_role('button', name='GEO Research').click()
             report = page.get_by_role('dialog', name='GEO Research')
-            report.get_by_label('CSV-файл', exact=True).set_input_files({
+            report.get_by_label('Файл CSV или Excel', exact=True).set_input_files({
                 'name': 'keywords.csv', 'mimeType': 'text/csv', 'buffer': SAMPLE,
             })
-            report.get_by_role('button', name='Загрузить CSV').click()
+            report.get_by_role('button', name='Загрузить CSV или Excel').click()
             expect(report.get_by_role('status')).to_have_text('Строки 1–4 из 4')
             report.get_by_role('button', name='Исследование запросов').click()
             report.get_by_label('Тип запроса', exact=True).select_option('question')
@@ -2770,6 +2793,17 @@ class BrowserTests(unittest.TestCase):
             self.assertIn('organic_score,serp_quality', csv)
             self.assertIn('How to create a site?', csv)
             self.assertNotIn('Best site editing tool', csv)
+            with page.expect_download() as excel:
+                report.get_by_role('button', name='Скачать результаты Excel').click()
+            with ZipFile(excel.value.path()) as archive:
+                strings = archive.read('xl/sharedStrings.xml')
+                self.assertIn(b'organic_score', strings)
+                self.assertNotIn(b'Best site editing tool', strings)
+            report.get_by_label('Файл CSV или Excel').set_input_files(dict(
+                name='filtered.xlsx', mimeType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                buffer=excel.value.path().read_bytes()))
+            report.get_by_role('button', name='Загрузить CSV или Excel').click()
+            expect(report.get_by_role('status')).to_have_text('Строки 1–1 из 1')
             browser.close()
 
     def test_excluding_page_from_index_changes_export(self):
