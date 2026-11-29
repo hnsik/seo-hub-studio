@@ -10,9 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '46158711953'
-      SOURCE_REVISION: fb38a3057fd805cc1e5e4c8aac2c93557a42c3b3
-      DRAFT_TAG: windows-validation-46158711953-delivery
+      SOURCE_RUN: '46267514741'
+      SOURCE_REVISION: 49c6af860cf7851f636d4b8f1cccf90529293e53
+      DRAFT_TAG: windows-validation-46267514741-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -20,6 +20,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" |
+            jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
+      - name: Confirm the full Windows test suite for the same revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GH_REPO/actions/runs/46267514751" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Download the tested installer
         uses: actions/download-artifact@v4
@@ -39,8 +45,87 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'Verified Windows x64 installer — fb38a30' \
+              --title 'Verified Windows x64 installer — 49c6af8' \
               --notes "Validated source commit $SOURCE_REVISION. Windows install verification run $SOURCE_RUN. SHA-256 $sha. Preview build."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
           gh release upload "$DRAFT_TAG" SEOHubStudio-Setup-x64.exe SEOHubStudio-Setup-x64.exe.sha256 --clobber
+
+  public-sources:
+    needs: deliver
+    runs-on: windows-2022
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '46267514741'
+          name: SEOHubStudio-Setup-x64
+          path: installer
+      - uses: actions/checkout@v4
+        with:
+          path: validation
+          persist-credentials: false
+          sparse-checkout: .github/validation
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare the local Qt UI test driver
+        run: python -m pip install playwright==1.65.2
+      - name: Open the installed desktop editor with an empty profile
+        shell: pwsh
+        run: |
+          $binary = (Resolve-Path installer/SEOHubStudio-Setup-x64.exe).Path
+          $expected = (Get-Content "$binary.sha256").Split(' ')[0]
+          if ((Get-FileHash $binary -Algorithm SHA256).Hash -ne $expected) { throw 'Installer digest mismatch.' }
+          $folder = Join-Path $env:RUNNER_TEMP 'Studio'
+          $setup = Start-Process $binary -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES',('/DIR="' + $folder + '"')) -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw 'Install failed.' }
+          $profile = Join-Path $env:RUNNER_TEMP 'StudioLiveProfile'
+          $env:QTWEBENGINE_REMOTE_DEBUGGING = '127.0.0.1:49200'
+          $app = Start-Process (Join-Path $folder 'SEOHubStudio.exe') -ArgumentList @('--data', $profile) -PassThru
+          $until = [DateTime]::UtcNow.AddSeconds(45)
+          do {
+            Start-Sleep -Milliseconds 500
+            $app.Refresh()
+            if ($app.HasExited) { throw 'Desktop editor closed.' }
+            $listener = Get-NetTCPConnection -State Listen -OwningProcess $app.Id -ErrorAction SilentlyContinue |
+              Where-Object { $_.LocalAddress -eq '127.0.0.1' -and $_.LocalPort -ne 49200 } | Select-Object -First 1
+          } until (($listener -and $app.MainWindowHandle -ne 0) -or [DateTime]::UtcNow -ge $until)
+          if (!$listener -or !$app.MainWindowHandle) { throw 'Desktop editor failed to open.' }
+          "STUDIO_TEST_ORIGIN=http://127.0.0.1:$($listener.LocalPort)" >> $env:GITHUB_ENV
+      - name: Open all three starter projects in the installed Qt editor
+        run: python validation/.github/validation/qt-starters.py 49200
+      - name: Read the official Endless Sky Atom feed using the installed program
+        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
+        shell: pwsh
+        run: |
+          $origin = $env:STUDIO_TEST_ORIGIN
+          $headers = @{Origin=$origin; 'X-Studio'='1'}
+          $source = 'https://github.com/endless-sky/endless-sky/releases.atom'
+          $feed = Invoke-RestMethod "$origin/api/games/feed" -Method Post -Headers $headers -ContentType 'application/json' -Body (@{url=$source; developer='Endless Sky'} | ConvertTo-Json)
+          $body = @{feed=$feed.id} | ConvertTo-Json
+          $first = Invoke-RestMethod "$origin/api/games/scan" -Method Post -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 35
+          $again = Invoke-RestMethod "$origin/api/games/scan" -Method Post -Headers $headers -ContentType 'application/json' -Body $body -TimeoutSec 35
+          $inbox = Invoke-RestMethod "$origin/api/games/discover?feed=$($feed.id)"
+          if ($first.added -lt 1 -or $inbox.total -lt $first.added -or !$inbox.items[0].name -or $inbox.items[0].source -notlike 'https://github.com/endless-sky/endless-sky/releases/*') { throw 'Feed entries failed validation.' }
+          Write-Output "Native installed feed observed $($first.observed), added $($first.added), new on second read $($again.added), inbox $($inbox.total)."
+      - name: Import and export the first public reference from section 16
+        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
+        shell: pwsh
+        run: |
+          $origin = $env:STUDIO_TEST_ORIGIN
+          $headers = @{Origin=$origin; 'X-Studio'='1'}
+          $source = 'https://aviamastersfaq.co.uk/'
+          $site = Invoke-RestMethod "$origin/api/import-url" -Method Post -Headers $headers -ContentType 'application/json' -Body (@{url=$source} | ConvertTo-Json) -TimeoutSec 40
+          if (!$site.id -or $site.blocks.Count -lt 2 -or !$site.title) { throw 'Reference import did not return an editable project.' }
+          $zip = Join-Path $env:RUNNER_TEMP 'reference-export.zip'
+          Invoke-WebRequest "$origin/api/export" -Method Post -Headers $headers -ContentType 'application/json' -Body ($site | ConvertTo-Json -Depth 70 -Compress) -OutFile $zip
+          $archive = [IO.Compression.ZipFile]::OpenRead($zip)
+          try {
+            if (!$archive.GetEntry('index.html') -or !$archive.GetEntry('site.css')) { throw 'Reference export incomplete.' }
+            Write-Output "Native reference import language $($site.lang), $($site.blocks.Count) editable blocks, $($archive.Entries.Count) exported files."
+          } finally { $archive.Dispose() }
