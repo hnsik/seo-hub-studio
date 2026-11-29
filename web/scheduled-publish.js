@@ -25,7 +25,7 @@ function scheduledPublicationPanel(project, provider, settings, token, inputs) {
   const states = {planned: 'Ожидает подтверждения', waiting: 'Запланировано', checking: 'Проверяется сборка',
     sending: 'Отправляется', sent: 'Принято площадкой', cancelled: 'Отменено', stale: 'Ревизия или сборка изменилась',
     missed: 'Время пропущено', needs_token: 'Требуется новый токен', failed: 'Отправка остановлена',
-    unknown: 'Ответ площадки не подтверждён'};
+    restricted: 'Остановлено из-за ограничения', unknown: 'Ответ площадки не подтверждён'};
   const identity = {id: project.id, provider};
   let plan;
   let busy = false;

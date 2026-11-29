@@ -61,6 +61,23 @@ function Test-InstalledEditor {
     $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
     $headers = @{ Origin = $origin; 'X-Studio' = '1' }
     $page = $library.projects[0]
+    $complianceBody = @{id=$page.id; country='GB'} | ConvertTo-Json -Compress
+    $review = Invoke-RestMethod -Method Post -Uri "$origin/api/compliance" -Headers $headers -Body $complianceBody -ContentType 'application/json'
+    if ($review.categories.Count -ne 9) { throw 'The compliance categories are incomplete.' }
+    $area = $review.categories | Where-Object key -eq 'advertising'
+    $finding = @{id=$page.id; country='GB'; category='advertising'; status='restricted'; material=$true;
+        version=[int]$area.review.version; project_revision=$review.project_revision; checked='2026-01-01';
+        source='https://fixture.example/rules'; note='Native fixture.'}
+    $review = Invoke-RestMethod -Method Post -Uri "$origin/api/compliance/save" -Headers $headers `
+        -Body ($finding | ConvertTo-Json) -ContentType 'application/json'
+    if ($review.holds.Count -ne 1) { throw 'The material restriction was not recorded.' }
+    $finding.version++
+    $finding.status = 'allowed'
+    $finding.material = $false
+    $finding.resolved = $true
+    $review = Invoke-RestMethod -Method Post -Uri "$origin/api/compliance/save" -Headers $headers `
+        -Body ($finding | ConvertTo-Json) -ContentType 'application/json'
+    if ($review.holds.Count -ne 0) { throw 'The reviewed restriction was not resolved.' }
     $intent = @{id=$page.id; country='GB'; topic='allowed'; revision=0; queries=@('compare price', 'sign in')}
     $prior = Invoke-RestMethod -Method Post -Uri "$origin/api/research/intent" -Headers $headers `
         -Body (@{id=$page.id} | ConvertTo-Json) -ContentType 'application/json' -TimeoutSec 10

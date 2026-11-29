@@ -5,6 +5,7 @@ import re
 from uuid import uuid4
 
 from bulk_styles import selected_projects
+import compliance
 import deployment_checks
 import editorial
 import publishing
@@ -98,6 +99,9 @@ def run(store, raw):
     try:
         projects = selected_projects(store, batch['projects'])
         files = {project['id']: build(project, store.assets, batch['mode']) for project in projects.values()}
+        with store.connect() as db:
+            for row in batch['projects']:
+                compliance.allow_automatic(db, row['id'])
         names = {}
         for row in batch['projects']:
             try:
@@ -113,8 +117,15 @@ def run(store, raw):
 
     batch['stage'] = 'running'
     for row in batch['projects']:
-        row['result'] = 'sending'
         with store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            try:
+                compliance.allow_automatic(db, row['id'])
+            except compliance.Restricted as error:
+                row.update(result='restricted', error=str(error))
+                persist(db, batch)
+                continue
+            row['result'] = 'sending'
             persist(db, batch)
         try:
             result = publishing.submit(token, batch['team'], row['target'], names[row['id']],

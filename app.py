@@ -79,6 +79,7 @@ import video_processing
 import mcp_proposals
 import keywords
 import search_intent
+import compliance
 import research_xlsx
 import cluster_plans
 import keyword_research
@@ -439,7 +440,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/desktop-updates.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/api-spend.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/compliance.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/desktop-updates.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/api-spend.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js', '/research-sources.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
@@ -620,6 +621,22 @@ class Handler(BaseHTTPRequestHandler):
                     result = serp_archive.listing(db, project['id'], data.get('query', ''), data.get('offset', 0))
                 else:
                     result = serp_archive.detail(db, project['id'], data.get('snapshot'))
+            return self.json(result)
+        if path in {'/api/compliance', '/api/compliance/index', '/api/compliance/save', '/api/compliance/history', '/api/compliance/source'}:
+            project = store.get(data.get('id'))
+            country = data.get('country')
+            if path.endswith('/source'):
+                return self.json(compliance.check_source(store, project['id'], data))
+            with store.connect() as db:
+                if path.endswith('/index'):
+                    result = compliance.index(db, project['id'])
+                elif path.endswith('/history'):
+                    result = compliance.history(db, project['id'], country, data.get('category'))
+                else:
+                    if path.endswith('/save'):
+                        db.execute('BEGIN IMMEDIATE')
+                        compliance.record(db, project['id'], data)
+                    result = compliance.overview(db, project, country)
             return self.json(result)
         if path in {'/api/research/intent', '/api/research/intent/save'}:
             ident = store.get(data.get('id'))['id']
@@ -1356,6 +1373,7 @@ def make_server(root, port=0, open_profile=None):
     with server.store.connect() as db:
         research.create_tables(db)
         import_queue.create_tables(db)
+        compliance.create_tables(db)
         search_intent.create_tables(db)
         cluster_plans.create_tables(db)
         publishing.create_tables(db)

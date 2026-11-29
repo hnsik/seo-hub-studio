@@ -63,6 +63,25 @@ class ScheduledPublicationTests(TestCase):
         self.assertEqual(self.scheduler.cancel(self.request(plan))['state'], 'cancelled')
         self.assertIsNone(self.advance(plan))
 
+    def test_material_restriction_blocks_confirmation_and_late_network_submission(self):
+        import compliance
+        from test_compliance import finding
+
+        first, later = self.plan(), self.plan(due=self.now + 121)
+        self.confirm(first)
+        job = self.advance(first)
+        def verify(*_args):
+            with self.store.connect() as db:
+                compliance.record(db, self.project['id'], finding(self.project))
+            return 'scheduled'
+        with patch('publishing.verify_target', side_effect=verify), patch('publishing.submit') as submit:
+            self.scheduler.execute(job)
+            submit.assert_not_called()
+        self.assertEqual(self.get(first)['state'], 'restricted')
+        with self.assertRaises(compliance.Restricted):
+            self.confirm(later)
+        self.assertEqual(self.get(later)['state'], 'planned')
+
     def test_ready_deployment_is_recorded_once_and_queued_for_verification(self):
         plan = self.plan()
         self.confirm(plan)

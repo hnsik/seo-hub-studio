@@ -54,6 +54,35 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_compliance_review_reopens_and_requires_sourced_resolution(self):
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.locator('#compliance').click()
+            panel = page.get_by_role('dialog')
+            panel.get_by_label('Целевая страна').select_option('GB')
+            panel.get_by_label('Область проверки').select_option('advertising')
+            panel.get_by_label('Вывод проверки').select_option('restricted')
+            panel.get_by_label('Адрес источника').fill('https://authority.example/rules')
+            panel.get_by_label('Основание вывода').fill('Scope reviewed')
+            panel.get_by_label('Существенное ограничение').check()
+            panel.get_by_role('button', name='Сохранить вывод').click()
+            expect(panel.get_by_role('status')).to_have_text('Вывод сохранён.')
+            expect(panel.get_by_text('массовая отправка заблокированы', exact=False)).to_be_visible()
+            page.reload()
+            page.locator('#compliance').click()
+            panel.get_by_label('Область проверки').select_option('advertising')
+            expect(panel.get_by_label('Основание вывода')).to_have_value('Scope reviewed')
+            panel.get_by_label('Вывод проверки').select_option('allowed')
+            panel.get_by_label('Повторная проверка').check()
+            panel.get_by_label('Основание вывода').fill('Restriction resolved')
+            panel.get_by_role('button', name='Сохранить вывод').click()
+            expect(panel.get_by_text('Существенных ограничений в журнале проекта нет.')).to_be_visible()
+            panel.get_by_role('button', name='История проверок').click()
+            expect(panel.locator('ol li')).to_have_count(2)
+            browser.close()
+
     def test_offline_content_plan_and_competing_pages_reopen(self):
         from test_seo_reviews import BASE, HEADER, QUERY, observation
         with (TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools):

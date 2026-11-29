@@ -49,7 +49,7 @@ function openBatchPublish(projects) {
     running: 'Отправка в Vercel', finished: 'Отправка пакета завершена', blocked: 'Пакет остановлен до отправки'};
   const stageOrder = {planned: 0, checking: 1, running: 2, finished: 3, blocked: 3};
   const rowNames = {waiting: 'Ожидает отправки', sending: 'Отправка начата',
-    submitted: 'Принят Vercel', rejected: 'Отклонён Vercel', unknown: 'Результат отправки неизвестен'};
+    restricted: 'Остановлено из-за ограничения', submitted: 'Принят Vercel', rejected: 'Отклонён Vercel', unknown: 'Результат отправки неизвестен'};
   const finalStates = new Set(['READY', 'ERROR', 'CANCELED', 'DELETED']);
 
   function renderBatch(entry, expanded = true) {

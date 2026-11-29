@@ -281,7 +281,7 @@ function open(project, slug = '', record = false) {
     edits.current = current;
   }
   rememberContext();
-  for (const id of ['duplicate', 'history', 'rank-tracker', 'analytics', 'search-intent', 'cannibalization', 'site-health', 'connection-diagnostics', 'domain-registration', 'dns-manager', 'site-migration', 'preview-edit-mode',
+  for (const id of ['duplicate', 'history', 'rank-tracker', 'analytics', 'search-intent', 'compliance', 'cannibalization', 'site-health', 'connection-diagnostics', 'domain-registration', 'dns-manager', 'site-migration', 'preview-edit-mode',
     'backlinks', 'serp-archive']) $(id).disabled = false;
   status('✓ Открыт');
 }

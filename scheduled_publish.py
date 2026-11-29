@@ -8,6 +8,7 @@ from time import time
 from uuid import uuid4
 
 import cloudflare_pages
+import compliance
 import deployment_checks
 import editorial
 import publishing
@@ -121,6 +122,7 @@ class Scheduler:
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             row = get_job(db, raw.get('id'), raw.get('schedule'))
+            compliance.allow_automatic(db, row['studio_id'])
             if row['state'] == 'waiting':
                 return visible(row)
             if row['state'] != 'planned':
@@ -194,6 +196,7 @@ class Scheduler:
             current = get_job(db, row['studio_id'], row['id'])
             if current['state'] != 'checking' or current['lease'] != row['lease']:
                 raise Abandoned
+            compliance.allow_automatic(db, row['studio_id'])
             if now >= row['due'] + RUN_WINDOW:
                 raise MissedDeadline('Время отправки прошло.')
             if not self.current_revision(db, row):
@@ -242,6 +245,8 @@ class Scheduler:
             project = self.store.get(row['studio_id'])
             if project['revision'] != row['revision']:
                 raise Conflict('Сохранённая ревизия изменилась.')
+            with self.store.connect() as db:
+                compliance.allow_automatic(db, project['id'])
             details = json.loads(row['target'])
             files, fingerprint = prepare_files(row['provider'], project, self.store.assets, details)
             if fingerprint != row['fingerprint']:
@@ -257,6 +262,8 @@ class Scheduler:
                 if branch != details['branch']:
                     raise Conflict('Назначение Preview изменилось. Подготовьте новый план.')
                 result = cloudflare_pages.send_preview(account, target, branch, token, files, before_submit=start_send)
+        except compliance.Restricted as exc:
+            self.finish(row, 'restricted', str(exc))
         except Abandoned:
             return
         except Conflict as exc:

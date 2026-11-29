@@ -56,6 +56,26 @@ class BatchPublishTests(TestCase):
             self.assertEqual(batch_publish.history(db), [result])
             self.assertEqual(publishing.list_deployments(db, self.other['id']), [])
 
+    def test_restriction_recorded_during_preflight_stops_only_the_affected_site(self):
+        import compliance
+        from test_compliance import finding
+
+        batch = batch_publish.prepare(self.store, self.setup)
+        def verify(_token, _team, target, _domain):
+            if target == 'prj_second':
+                with self.store.connect() as db:
+                    compliance.record(db, self.second['id'], finding(self.second))
+            return target
+        reply = dict(id='dpl_first', status='READY', url='https://first.vercel.app', mode='production')
+        with patch('publishing.verify_target', side_effect=verify), patch('publishing.submit', return_value=reply) as submit:
+            result = batch_publish.run(self.store, dict(batch=batch['id'], token='sample-token', confirmed=True))
+            self.assertEqual([row['result'] for row in result['projects']], ['submitted', 'restricted'])
+            submit.assert_called_once()
+        with patch('publishing.verify_target') as network:
+            again = batch_publish.prepare(self.store, self.setup)
+            self.assertEqual(batch_publish.run(self.store, dict(batch=again['id'], token='sample-token', confirmed=True))['stage'], 'blocked')
+            network.assert_not_called()
+
     def test_unverified_domain_prevents_every_deployment(self):
         batch = batch_publish.prepare(self.store, self.setup)
         with patch('publishing.api_request', side_effect=[
