@@ -18,7 +18,7 @@ from importer import fetch_resource
 from render import external
 from storage import Conflict
 
-FEED_TYPES = {'application/rss+xml', 'application/atom+xml', 'application/xml', 'text/xml'}
+FEED_TYPES = {'application/rss+xml', 'application/atom+xml', 'application/xml', 'text/xml', 'application/feed+json', 'application/json'}
 LIMIT = 1_000_000
 PAGE_SIZE = 30
 INTERVALS = (0, 6, 24, 168)
@@ -72,7 +72,7 @@ def add_feed(db, data):
     url = address(data.get('url'), https=True)
     developer = data.get('developer')
     if not url or not isinstance(developer, str) or not 0 < len(developer.strip()) <= games.FIELDS['developer']:
-        raise ValueError('Укажите разработчика и публичный HTTPS-адрес его ленты RSS или Atom.')
+        raise ValueError('Укажите разработчика и публичный HTTPS-адрес его ленты RSS, Atom или JSON Feed.')
     if db.execute('SELECT 1 FROM game_feeds WHERE url=?', (url,)).fetchone():
         raise Conflict('Этот источник уже добавлен.')
     ident = uuid4().hex
@@ -151,9 +151,49 @@ def entry_data(node, base, atom):
                 description=text(description, games.FIELDS['description']), published=publication(date_value, atom))
 
 
+def json_entries(document, source):
+    try:
+        feed = json.loads(document)
+    except (ValueError, RecursionError) as exc:
+        raise ValueError('Сайт вернул некорректный JSON Feed.') from exc
+    if (not isinstance(feed, dict) or feed.get('version') not in
+            ('https://jsonfeed.org/version/1', 'https://jsonfeed.org/version/1.1') or
+            not isinstance(feed.get('items'), list) or len(feed['items']) > 500):
+        raise ValueError('Поддерживается JSON Feed 1 или 1.1 до 500 записей.')
+    results = []
+    for item in feed['items']:
+        if not isinstance(item, dict):
+            continue
+        identifier, title = item.get('id'), item.get('title')
+        official = address(item.get('url'), source) or address(item.get('external_url'), source)
+        if not isinstance(identifier, str) or not 1 <= len(identifier) <= 2000 or not isinstance(title, str) or not title.strip() or not official:
+            continue
+        description = item.get('summary') or item.get('content_text')
+        if not isinstance(description, str):
+            parser = FeedText()
+            parser.feed(item['content_html'] if isinstance(item.get('content_html'), str) else '')
+            parser.close()
+            description = ' '.join(parser.parts)
+        media = address(item.get('image'), source) or address(item.get('banner_image'), source)
+        attachments = item.get('attachments')
+        if not media and isinstance(attachments, list):
+            media = next((url for part in attachments if isinstance(part, dict) and
+                          isinstance(part.get('mime_type'), str) and part['mime_type'].startswith('image/') and
+                          (url := address(part.get('url'), source))), '')
+        tags = item.get('tags')
+        category = next((tag for tag in tags if isinstance(tag, str) and tag.strip()), '') if isinstance(tags, list) else ''
+        results.append(dict(entry_id=identifier, name=title.strip()[:games.FIELDS['name']], source=official,
+                            category=category.strip()[:games.FIELDS['category']], media=media,
+                            description=' '.join(description.split())[:games.FIELDS['description']],
+                            published=publication(item.get('date_published'), True)))
+    return results
+
+
 def entries(payload, source, encoding):
     try:
         xml = payload.decode(encoding if encoding.lower() != 'utf-8' else 'utf-8-sig')
+        if xml.lstrip().startswith('{'):
+            return json_entries(xml, source)
         if re.search(r'<!\s*(DOCTYPE|ENTITY)\b', xml, re.IGNORECASE):
             raise ValueError('Ленты с объявлениями DTD и сущностей не поддерживаются.')
         root = ElementTree.fromstring(xml)
@@ -193,9 +233,14 @@ def record_scan(store, ident, observed):
     with store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
         for entry in observed:
-            key = sha256(f'{ident}\0{entry["source"]}'.encode()).hexdigest()
-            added += db.execute('''INSERT OR IGNORE INTO game_discoveries (id,feed,found,body) VALUES (?,?,?,?)''',
-                                (key, ident, checked, json.dumps(entry, ensure_ascii=False))).rowcount
+            identity = 'json:' + entry['entry_id'] if 'entry_id' in entry else entry['source']
+            key = sha256(f'{ident}\0{identity}'.encode()).hexdigest()
+            body = json.dumps(entry, ensure_ascii=False)
+            inserted = db.execute('INSERT OR IGNORE INTO game_discoveries (id,feed,found,body) VALUES (?,?,?,?)',
+                                  (key, ident, checked, body)).rowcount
+            added += inserted
+            if not inserted and 'entry_id' in entry:
+                db.execute('UPDATE game_discoveries SET body=? WHERE id=? AND body<>?', (body, key, body))
         db.execute('UPDATE game_feeds SET checked=? WHERE id=?', (checked, ident))
         db.execute("UPDATE game_feed_schedule SET error='' WHERE feed=?", (ident,))
     return dict(added=added, observed=len(observed))

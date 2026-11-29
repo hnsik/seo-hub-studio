@@ -1,10 +1,12 @@
 from tempfile import TemporaryDirectory
 import unittest
+import json
 from unittest.mock import patch
 
 from app import make_server
 import game_discovery
 import game_monitor
+import game_trend_updates
 import games
 import research
 
@@ -129,3 +131,68 @@ class GameDiscoveryTests(unittest.TestCase):
                              [('GB', 'curve-a', 4, 18)])
             self.assertEqual(report['related'][0]['query'], 'Orbit Guide')
             self.assertEqual(games.listing(db, scope='favorite')['items'][0]['id'], game['id'])
+
+    def test_json_feed_identity_updates_without_duplicate_or_false_release_date(self):
+        entry = dict(id='orbit-1', url='/orbit', title='Orbit', content_html='<p>Useful description.</p>',
+                     tags=['Arcade'], attachments=[dict(url='/cover.png', mime_type='image/png')],
+                     date_modified='2026-10-10T10:00:00Z')
+        def payload(*items, version='1.1'):
+            return json.dumps(dict(version='https://jsonfeed.org/version/' + version, items=items)).encode()
+        with self.store.connect() as db:
+            feed = game_discovery.add_feed(db, dict(developer='Studio', url=URL))
+        with patch('game_discovery.fetch_resource', return_value=(payload(entry), URL, 'utf-8')) as request:
+            self.assertEqual(game_discovery.scan(self.store, feed['id'])['added'], 1)
+            self.assertIn('application/feed+json', request.call_args.args[1])
+        with self.store.connect() as db:
+            saved, = game_discovery.inbox(db, 'new', feed['id'], 0)['items']
+            self.assertEqual((saved['category'], saved['description'], saved['published']), ('Arcade', 'Useful description.', ''))
+            self.assertTrue(saved['media'].endswith('/cover.png'))
+            game_discovery.review(db, saved['id'])
+        new = payload(dict(entry, url='/new', date_published='2026-10-09T05:00:00Z'), dict(entry, id='bad', url='http://localhost/'), version='1')
+        self.assertEqual(game_discovery.import_feed(self.store, feed['id'], new)['added'], 0)
+        with self.store.connect() as db:
+            report = game_discovery.inbox(db, 'all', feed['id'], 0)
+            self.assertEqual(report['new'], 0)
+            self.assertEqual(report['items'][0]['published'], '2026-10-09')
+            self.assertTrue(report['items'][0]['source'].endswith('/new'))
+        with self.assertRaises(ValueError):
+            game_discovery.entries(payload(entry, version='2'), URL, 'utf-8')
+
+    def test_follow_new_imports_scopes_conflicts_replays_and_unwatch(self):
+        header = 'country,language,engine,source,date,query,volume,interest,interest_scale,period_start'
+        def rows(date, volume=10, source='Desk', country='GB', start=''):
+            return research.read_csv((header + f'\n{country},en,google,{source},{date},Orbit,{volume},42,scale,{start}').encode())
+        with self.store.connect() as db:
+            base = research.save_dataset(db, 'Daily', rows('2026-10-01'))
+            game = games.save(db, dict(name='Orbit', watched=True))
+            options = dict(dataset=base['id'], query='orbit', metric='volume', period=7, follow_imports=True)
+            game_monitor.save(db, game['id'], options)
+            self.assertEqual(game_trend_updates.unread_count(db), 0)
+            for data in (dict(base, name='Other'), dict(base, source={'provider':'google'}),
+                         dict(base, rows=rows('2026-10-08', country='CA')),
+                         dict(base, rows=rows('2026-10-08', source='Another')),
+                         dict(base, rows=rows('2026-10-08', start='2026-10-02'))):
+                game_trend_updates.observe(db, data)
+            self.assertEqual(game_trend_updates.unread_count(db), 0)
+            new_rows = rows('2026-10-08', 25)
+            related = dict(new_rows[0], relation='related', seed_query='Orbit', query='Orbit review')
+            changed = dict(base, rows=[*new_rows, related])
+            game_trend_updates.observe(db, changed)
+            alert, = game_trend_updates.alerts(db)['items']
+            self.assertEqual((alert['before'], alert['after'], alert['dimensions']['country']), (10, 25, 'GB'))
+            game_trend_updates.acknowledge(db, alert)
+            game_trend_updates.observe(db, changed)
+            self.assertEqual(game_trend_updates.unread_count(db), 0)
+        with make_server(self.root) as server, server.store.connect() as db:
+            result = game_monitor.report(db, game['id'])['report']
+            self.assertEqual((result['history_total'], result['changes'][0]['delta']), (2, 15))
+            self.assertEqual(result['related'][0]['query'], 'Orbit review')
+            game_trend_updates.observe(db, dict(base, rows=rows('2026-10-09', 12)))
+            game_trend_updates.acknowledge(db, alert)
+            self.assertEqual(game_trend_updates.unread_count(db), 1)
+            game_trend_updates.observe(db, dict(base, rows=rows('2026-10-09', 77)))
+            self.assertEqual(game_trend_updates.unread_count(db), 0)
+            self.assertEqual(game_monitor.report(db, game['id'])['report']['ambiguous'], 1)
+            games.save(db, dict(game, watched=False))
+            game_trend_updates.observe(db, dict(base, rows=rows('2026-10-15', 132)))
+            self.assertEqual(game_trend_updates.unread_count(db), 0)

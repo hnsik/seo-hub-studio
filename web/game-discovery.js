@@ -31,7 +31,7 @@ async function gameDiscoveryView(view, label, run, showCount, draft) {
   interval.disabled = schedule.disabled = true;
   const file = element('input');
   file.type = 'file';
-  file.accept = '.rss,.atom,.xml,application/rss+xml,application/atom+xml,application/xml';
+  file.accept = '.rss,.atom,.xml,.json,application/rss+xml,application/atom+xml,application/xml,application/feed+json,application/json';
   const upload = element('button', 'Импортировать ленту');
   file.disabled = upload.disabled = true;
   const info = element('p');
@@ -40,7 +40,7 @@ async function gameDiscoveryView(view, label, run, showCount, draft) {
   const list = element('div', undefined, 'deployments');
   const navigation = element('div', undefined, 'segments');
   const controls = element('div', undefined, 'geo-fields');
-  controls.append(label('Разработчик ленты', developer), label('Публичная лента RSS или Atom', url), add,
+  controls.append(label('Разработчик ленты', developer), label('Публичная лента RSS, Atom или JSON Feed', url), add,
     label('Источник релизов', feed), label('Записи лент', scope), scan,
     label('Проверять ленту при запущенной Studio', interval), schedule, label('Файл ленты UTF-8', file), upload);
   view.append(element('h3', 'Новые релизы'),
@@ -136,7 +136,7 @@ async function gameDiscoveryView(view, label, run, showCount, draft) {
     status.textContent = 'Расписание сохранено.';
   });
   upload.onclick = () => runWrite(async () => {
-    if (!file.files.length) throw Error('Выберите файл ленты RSS или Atom в UTF-8.');
+    if (!file.files.length) throw Error('Выберите файл ленты RSS, Atom или JSON Feed в UTF-8.');
     const params = new URLSearchParams({ feed: feed.value });
     const report = await api('games/import-feed?' + params, file.files[0], true);
     file.value = '';
@@ -156,15 +156,18 @@ async function gameMonitorView(view, game, label, run) {
   metric.add(new Option('Относительный индекс интереса', 'interest'));
   const period = element('select');
   for (const days of [7, 30, 90, 180, 365]) period.add(new Option(`${days} дней`, days));
+  const follow = element('input');
+  follow.type = 'checkbox';
   const apply = element('button', 'Сохранить и сравнить', 'primary');
   const controls = element('div', undefined, 'geo-fields');
   controls.append(label('Исследование GEO', dataset), label('Поисковый запрос игры', query),
-    label('Показатель интереса', metric), label('Период', period), apply);
+    label('Показатель интереса', metric), label('Период', period),
+    label('Отслеживать следующие импорты', follow), apply);
   const status = element('p');
   status.setAttribute('role', 'status');
   const output = element('div', undefined, 'deployments');
   const navigation = element('div', undefined, 'segments');
-  view.append(element('h3', `История интереса · ${game.name}`), controls, status, output, navigation);
+  view.append(element('h3', `История интереса · ${game.name}`), controls, element('small', 'Наблюдение учитывает новые импорты с тем же названием и источником. Сравниваются дневные значения отдельно по стране, региону, языку, поисковику, устройству и шкале.'), status, output, navigation);
   const endpoint = 'games/trends';
   const dimensions = (row) => [row.country, row.region, row.city, row.language, row.engine,
     row.device, row.source, row.scale || row.interest_scale].filter(Boolean).join(' · ');
@@ -181,6 +184,7 @@ async function gameMonitorView(view, game, label, run) {
     }
     status.textContent = report.history_total ? `Наблюдений: ${report.history_total} · сопоставимых рядов: ${report.series_total}`
       : 'Для выбранного запроса и показателя наблюдений нет.';
+    if (report.ambiguous) output.append(element('p', 'Дат с противоречивыми значениями: ' + report.ambiguous));
     if (report.changes.length) {
       const changes = element('details');
       changes.open = true;
@@ -225,6 +229,7 @@ async function gameMonitorView(view, game, label, run) {
   for (const option of current.datasets) dataset.add(new Option(option.name, option.id));
   const saved = current.settings;
   dataset.value = saved?.dataset || '';
+  follow.checked = Boolean(saved?.follow_imports);
   query.value = saved?.query || game.name;
   metric.value = saved?.metric || 'volume';
   period.value = saved?.period || 30;
@@ -234,7 +239,7 @@ async function gameMonitorView(view, game, label, run) {
     apply.disabled = pending = true;
     try {
       const data = await api(endpoint, { game: game.id, dataset: dataset.value, query: query.value,
-        metric: metric.value, period: Number(period.value) });
+        metric: metric.value, period: Number(period.value), follow_imports: follow.checked });
       show(data);
     } finally {
       pending = false;

@@ -65,6 +65,7 @@ import dns_manager
 import internal_links
 import link_checks
 import game_discovery
+import game_trend_updates
 import game_monitor
 import games
 import profile_archive
@@ -376,7 +377,10 @@ class Handler(BaseHTTPRequestHandler):
                                                           query.get('feed', [''])[0], int(query.get('offset', ['0'])[0])))
             if path == '/api/games/unread':
                 with store.connect() as db:
-                    return self.json({'new': game_discovery.unread_count(db)})
+                    return self.json({'new': game_discovery.unread_count(db), 'trends': game_trend_updates.unread_count(db)})
+            if path == '/api/games/trend-alerts':
+                with store.connect() as db:
+                    return self.json(game_trend_updates.alerts(db))
             if path == '/api/games/trends':
                 with store.connect() as db:
                     return self.json(game_monitor.report(db, query.get('game', [''])[0],
@@ -511,6 +515,7 @@ class Handler(BaseHTTPRequestHandler):
             rows = research_xlsx.read_excel(payload) if path.endswith('-xlsx') else research.read_csv(payload)
             with store.connect() as db:
                 data = research.save_dataset(db, query.get('name', [''])[0], rows)
+                game_trend_updates.observe(db, data)
             return self.json({'id': data['id'], 'name': data['name']})
         if path == '/api/games/import':
             raw = self.read(games.LIMIT)
@@ -667,10 +672,12 @@ class Handler(BaseHTTPRequestHandler):
             name, rows, source = research_providers.load(data)
             with store.connect() as db:
                 dataset = research.save_dataset(db, name, rows, source)
+                game_trend_updates.observe(db, dataset)
             return self.json({'id': dataset['id'], 'name': name, 'source': source}, 201)
         if path == '/api/research/combine':
             with store.connect() as db:
                 dataset = research.combine_datasets(db, data.get('name'), data.get('datasets'))
+                game_trend_updates.observe(db, dataset)
             return self.json({'id': dataset['id'], 'name': dataset['name']}, 201)
         if path in {'/api/research/comparisons', '/api/research/comparisons/save'}:
             with store.connect() as db:
@@ -934,6 +941,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/games/review':
             with store.connect() as db:
                 game_discovery.review(db, data.get('discovery'))
+            return self.json({'reviewed': True})
+        if path == '/api/games/trend-alerts/review':
+            with store.connect() as db:
+                game_trend_updates.acknowledge(db, data)
             return self.json({'reviewed': True})
         if path == '/api/games/trends':
             with store.connect() as db:

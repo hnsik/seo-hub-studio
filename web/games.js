@@ -6,14 +6,16 @@ gameBadge.setAttribute('aria-live', 'polite');
 gameCatalogButton.setAttribute('aria-label', 'Каталог игр');
 gameCatalogButton.append(gameBadge);
 
-function showGameBadge(count) {
-  const text = count ? ` · Новых записей: ${count}` : '';
+let unreadTrends = 0;
+function showGameBadge(count, trends = unreadTrends) {
+  unreadTrends = trends;
+  const text = (count ? ` · Новых записей: ${count}` : '') + (trends ? ` · Изменения интереса: ${trends}` : '');
   if (gameBadge.textContent !== text) gameBadge.textContent = text;
 }
 
 async function readGameBadge() {
   if (!document.hidden) {
-    try { showGameBadge((await api('games/unread')).new); }
+    try { const badge = await api('games/unread'); showGameBadge(badge.new, badge.trends); }
     catch { /* The next refresh can run after a local server restart. */ }
   }
 }
@@ -49,6 +51,7 @@ $('game-database').onclick = action(async () => {
   const newGame = element('button', 'Новая карточка');
   const find = element('button', 'Найти');
   const discovery = element('button', 'Новые релизы');
+  const alerts = element('button', 'Изменения интереса');
   const file = element('input');
   file.type = 'file';
   file.accept = '.csv,text/csv';
@@ -57,7 +60,7 @@ $('game-database').onclick = action(async () => {
   exportButton.href = '/api/games/export';
   const buttons = element('div', undefined, 'geo-fields');
   buttons.append(labelled('Поиск', search), labelled('Фильтр по разработчику', developer),
-    labelled('Фильтр по жанру', category), labelled('Список', scope), find, newGame, discovery,
+    labelled('Фильтр по жанру', category), labelled('Список', scope), find, newGame, discovery, alerts,
     labelled('CSV UTF-8', file), importButton, exportButton);
   const catalogView = element('div');
   catalogView.append(buttons, list, navigation, editor);
@@ -171,8 +174,34 @@ $('game-database').onclick = action(async () => {
   }
   async function refreshNewCount() {
     const data = await api('games/unread');
+    unreadTrends = data.trends;
+    alerts.textContent = data.trends ? `Изменения интереса (${data.trends})` : 'Изменения интереса';
     showNewCount(data.new);
   }
+  alerts.onclick = () => openDetail(async (body) => {
+    async function showAlerts() {
+      const report = await api('games/trend-alerts');
+      body.replaceChildren(element('h3', 'Изменения интереса'));
+      if (!report.total) body.append(element('p', 'Новых изменений пока нет.'));
+      for (const row of report.items) {
+        const entry = element('article');
+        const details = Object.values(row.dimensions).filter(Boolean).join(' · ');
+        entry.append(element('h4', row.name + ' · ' + row.query), element('p', details),
+          element('p', (row.metric === 'volume' ? 'Частотность' : 'Индекс интереса') +
+            ` · ${row.previous}: ${row.before} → ${row.latest}: ${row.after}`));
+        const review = element('button', 'Отметить прочитанным');
+        review.onclick = () => run(async () => {
+          await api('games/trend-alerts/review', {watch: row.watch, scope: row.scope,
+            previous: row.previous, latest: row.latest, before: row.before, after: row.after});
+          await showAlerts();
+          await refreshNewCount();
+        });
+        entry.append(review);
+        body.append(entry);
+      }
+    }
+    await showAlerts();
+  });
   discovery.onclick = () => openDetail((body) => gameDiscoveryView(body, labelled, run, showNewCount, (entry) => {
     openCatalog();
     showForm({name: entry.name, developer: entry.developer, category: entry.category, description: entry.description,

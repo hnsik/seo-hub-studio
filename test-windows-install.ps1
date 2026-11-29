@@ -331,13 +331,24 @@ Path(sys.argv[1]).write_bytes(example_font())
         discovery = $inbox.items[0].id } | ConvertTo-Json -Compress
     $game = Invoke-RestMethod -Method Post -Uri "$origin/api/games/save" -Headers $headers `
         -Body $body -ContentType 'application/json' -TimeoutSec 10
-    $body = @{ game = $game.id; dataset = $merged.id; query = 'example search'; metric = 'volume'; period = 30 } |
+    $body = @{ game = $game.id; dataset = $merged.id; query = 'example search'; metric = 'volume'; period = 30; follow_imports = $true } |
         ConvertTo-Json -Compress
     $monitor = Invoke-RestMethod -Method Post -Uri "$origin/api/games/trends" -Headers $headers `
         -Body $body -ContentType 'application/json' -TimeoutSec 10
     if ($gameScript.Content -notmatch 'gameDiscoveryView' -or $feed.id -notin $inbox.feeds.id -or $feedImport.added -ne 1 -or
         !$game.watched -or $monitor.report.history[0].value -ne 42) {
         throw 'The installed editor did not register a release feed and save a game trend report.'
+    }
+    $jsonFeed = '{"version":"https://jsonfeed.org/version/1.1","items":[{"id":"local-release","title":"JSON fixture","url":"https://studio.example/json-release"}]}'
+    $jsonResult = Invoke-RestMethod -Method Post -Uri "$origin/api/games/import-feed?feed=$($feed.id)" -Headers $headers `
+        -Body $jsonFeed -ContentType 'application/feed+json' -TimeoutSec 10
+    if ($jsonResult.added -ne 1) { throw 'JSON Feed did not add the release.' }
+    $newObservations = "country,language,engine,query,source,date,volume`nBR,pt-BR,google,example search,Local fixture,2026-11-26,56"
+    $null = Invoke-RestMethod -Method Post -Uri "$origin/api/research/import?name=Combined%20fixture" -Headers $headers `
+        -Body $newObservations -ContentType 'text/csv' -TimeoutSec 10
+    $trendAlerts = Invoke-RestMethod -Uri "$origin/api/games/trend-alerts" -TimeoutSec 10
+    if ($trendAlerts.total -ne 1 -or $trendAlerts.items[0].before -ne 42 -or $trendAlerts.items[0].after -ne 56) {
+        throw 'Installed game monitoring did not detect the new comparable observation.'
     }
     $scheduleSettings = Invoke-RestMethod -Uri "$origin/api/profile/schedule" -TimeoutSec 10
     $body = @{ revision = $scheduleSettings.settings.revision; interval_days = 7; keep = 3 } | ConvertTo-Json -Compress
@@ -384,7 +395,7 @@ Path(sys.argv[1]).write_bytes(example_font())
         if (!$connection) { throw 'The restored Studio profile did not start listening on loopback.' }
         $restoredOrigin = 'http://127.0.0.1:' + $connection.LocalPort
         $copyMonitor = Invoke-RestMethod -Uri "$restoredOrigin/api/games/trends?game=$($game.id)" -TimeoutSec 10
-        if ($copyMonitor.report.history[0].value -ne 42) { throw 'The restored profile lost its saved game research.' }
+        if ($copyMonitor.report.history[0].value -ne 56) { throw 'The restored profile lost its saved game research.' }
     } finally {
         if ($copyProgram -and !$copyProgram.HasExited) {
             if ($copyProgram.CloseMainWindow()) { $null = $copyProgram.WaitForExit(4000) }
