@@ -169,6 +169,7 @@ jobs:
           $editorProject = Invoke-RestMethod "$origin/api/project/$($job.project)"
           Write-Output "Installed queue measured $($job.report.captured_profiles) widths, $([int]$job.report.captured_stylesheets) sheets, applied $([int]$job.report.dynamic_scripts) scripts, produced $($editorProject.blocks.Count) editable blocks and $($job.report.warnings.Count) warnings."
       - name: Load reference URLs from the exact tested specification
+        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         uses: actions/checkout@v4
         with:
           ref: 46d380117906ef5e7df780288b92f0e6eeb4ba9d
@@ -177,6 +178,7 @@ jobs:
           sparse-checkout: SPECIFICATION.md
           sparse-checkout-cone-mode: false
       - name: Reopen and export every approved public reference in the installed app
+        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         env:
           STUDIO_SPECIFICATION: requirements/SPECIFICATION.md
           PYTHONIOENCODING: utf-8
