@@ -10,6 +10,28 @@ from storage import Store
 
 
 class CaptureTests(TestCase):
+    def test_many_small_same_origin_stylesheets_keep_order_and_share_download_budget(self):
+        from import_capture import snapshot
+        urls = [f'{index}.css' for index in range(8)] + ['3.css']
+        markup = ''.join(f'<link rel="stylesheet" href="{url}">' for url in urls)
+        from base64 import b64encode
+        from urllib.parse import urlsplit
+        limits = []
+        def fetch(url, types, limit, **options):
+            self.assertTrue(options['same_origin'])
+            limits.append(limit)
+            index = urlsplit(url).path[1]
+            payload = f'.x{{opacity:.{index}}}'.encode()
+            if len(payload) > limit:
+                raise ValueError('Response too large')
+            return payload, url, 'utf-8'
+        with patch('importer.fetch_resource', side_effect=fetch), patch('import_capture.CSS_DOWNLOAD_BUDGET', 100):
+            document, _, loaded, skipped = snapshot(markup, 'https://example.org/')
+        self.assertEqual((loaded, skipped), (8, 1))
+        self.assertEqual(limits, [100, 86, 72, 58, 44, 30, 16, 2])
+        links = [fragment.split(b'"')[0] for fragment in document.split(b'data:text/css;base64,')[1:]]
+        self.assertEqual(links, [b64encode(f'.x{{opacity:.{index};}}'.encode()) for index in [0, 1, 2, 3, 4, 5, 6, 3]])
+
     def test_component_preparation_uses_only_the_selected_closed_source_section(self):
         from import_styles import probe_key
 

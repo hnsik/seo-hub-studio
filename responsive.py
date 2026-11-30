@@ -73,9 +73,19 @@ def clean_colors(raw, keys):
 
 
 def clean_theme_style(raw):
-    if not isinstance(raw, dict) or set(raw) - {*THEME_COLORS, 'font'}:
+    if not isinstance(raw, dict) or set(raw) - {*THEME_COLORS, 'font', 'device_colors'}:
         raise ValueError('Некорректные глобальные стили сайта.')
     settings = clean_colors(raw, THEME_COLORS)
+    profiles = raw.get('device_colors', {})
+    if not isinstance(profiles, dict) or set(profiles) - {'mobile', 'tablet'}:
+        raise ValueError('Выберите профиль смартфона или планшета для цветов сайта.')
+    keys = ('background_color', 'text_color', 'paragraph_color')
+    for device, palette in profiles.items():
+        if not isinstance(palette, dict) or set(palette) - set(keys):
+            raise ValueError('Некорректные цвета профиля.')
+        colors = clean_colors(palette, keys)
+        if colors:
+            settings.setdefault('device_colors', {})[device] = colors
     font = raw.get('font', '')
     if font not in ('', *FONTS):
         raise ValueError('Некорректное семейство шрифтов.')
@@ -278,6 +288,10 @@ def theme_styles(settings):
     if 'paragraph_color' in settings:
         variables.append(f'--site-paragraph:{settings["paragraph_color"]}')
     root = f':root{{{";".join(variables)}}}' if variables else ''
+    color_variables = {'background_color': '--bg', 'text_color': '--site-text', 'paragraph_color': '--site-paragraph'}
+    for device, palette in settings.get('device_colors', {}).items():
+        declarations = ';'.join(f'{color_variables[key]}:{value}' for key, value in palette.items())
+        root += f'@media {QUERIES[device]}{{:root{{{declarations}}}}}'
     return root + ''.join(link_states('.site', settings))
 
 

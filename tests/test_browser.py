@@ -4258,6 +4258,37 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(requests, [])
             browser.close()
 
+    def test_import_root_and_translucent_body_colors_survive_export(self):
+        markup = b"""<html lang="en"><head><style>
+            html{background:#e0e0e0} body{color:#202020}
+            @media(max-width:599px){html{background:#000}body{background:rgba(255,255,255,.5);color:#000}}
+            @media(min-width:600px) and (max-width:1023px){html{background:#123456}body{color:#fff}}
+            </style></head><body><h1>Palette test</h1><p>Same project, three palettes.</p></body></html>"""
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Импорт HTML').click()
+            page.get_by_label('Локальный HTML-файл').set_input_files(
+                {'name': 'palette.html', 'mimeType': 'text/html', 'buffer': markup})
+            page.get_by_label('Измерить оформление в браузере').check()
+            page.get_by_role('button', name='Импортировать файл').click()
+            result = page.get_by_role('dialog', name='Результат импорта')
+            result.get_by_role('button', name='Закрыть', exact=True).click()
+            page.reload()
+            page.locator('#projects').get_by_role('button', name='Palette test', exact=True).click()
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            exported = open_exported_page(browser, download.value.path(), 390)
+            for width, background, foreground in [
+                (390, 'rgb(128, 128, 128)', 'rgb(0, 0, 0)'), (599, 'rgb(128, 128, 128)', 'rgb(0, 0, 0)'),
+                (600, 'rgb(18, 52, 86)', 'rgb(255, 255, 255)'), (1023, 'rgb(18, 52, 86)', 'rgb(255, 255, 255)'),
+                (1024, 'rgb(224, 224, 224)', 'rgb(32, 32, 32)')]:
+                exported.set_viewport_size({'width': width, 'height': 900})
+                expect(exported.locator('body')).to_have_css('background-color', background)
+                expect(exported.locator('body')).to_have_css('color', foreground)
+            browser.close()
+
     def test_imported_html_pngs_feed_overlay_difference_and_download_on_three_profiles(self):
         from PIL import Image
 

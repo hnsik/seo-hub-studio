@@ -20,7 +20,8 @@ from responsive import DEVICES, QUERIES
 
 SNAPSHOT_TTL = 600
 CSS_LIMIT = 128 * 1024
-CSS_COUNT = 4
+CSS_COUNT = 16
+CSS_DOWNLOAD_BUDGET = 512 * 1024
 NODE_LIMIT = 240
 IMAGE_BUDGET = 2 * 1024 * 1024
 IMAGE_MIME = {'.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.avif': 'image/avif'}
@@ -277,6 +278,8 @@ def snapshot(html, source, approved=None, *, sections=None):
     output = []
     fetched = 0
     loaded = 0
+    remaining_bytes = CSS_DOWNLOAD_BUDGET
+    sheets = {}
     deadline = monotonic() + 12
     for fragment in parser.fragments:
         if isinstance(fragment, str):
@@ -287,15 +290,31 @@ def snapshot(html, source, approved=None, *, sections=None):
             remaining = deadline - monotonic()
             try:
                 url = urljoin(source, fragment.url)
-                if not source or importer.origin(url) != importer.origin(source) or fetched >= CSS_COUNT or remaining <= 0:
-                    raise ValueError('Stylesheet outside the snapshot budget.')
-                fetched += 1
-                payload, _, encoding = importer.fetch_resource(url, {'text/css'}, CSS_LIMIT,
-                                                               time_limit=min(4, remaining), same_origin=True)
-                try:
-                    css = payload.decode(encoding, errors='replace').encode()
-                except LookupError:
-                    css = payload.decode('utf-8', errors='replace').encode()
+                if not source or importer.origin(url) != importer.origin(source):
+                    raise ValueError('Stylesheet outside the source origin.')
+                if loaded >= CSS_COUNT:
+                    raise ValueError('Too many stylesheet references.')
+                if url not in sheets:
+                    if fetched >= CSS_COUNT or remaining <= 0 or remaining_bytes <= 0:
+                        raise ValueError('Stylesheet outside the snapshot budget.')
+                    fetched += 1
+                    limit = min(CSS_LIMIT, remaining_bytes)
+                    try:
+                        payload, _, encoding = importer.fetch_resource(url, {'text/css'}, limit,
+                                                                       time_limit=min(4, remaining), same_origin=True)
+                    except ValueError:
+                        # A rejected response may already have consumed its entire allowance.
+                        remaining_bytes -= limit
+                        sheets[url] = None
+                        raise
+                    remaining_bytes -= len(payload)
+                    try:
+                        sheets[url] = payload.decode(encoding, errors='replace').encode()
+                    except LookupError:
+                        sheets[url] = payload.decode('utf-8', errors='replace').encode()
+                css = sheets[url]
+                if css is None:
+                    raise ValueError('Stylesheet unavailable.')
                 loaded += 1
             except ValueError:
                 parser.missing_css += 1

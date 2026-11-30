@@ -5,13 +5,33 @@ const captureText = ['color', 'font-family', 'font-size', 'font-weight', 'letter
 const captureBlock = ['background-color', 'background-image', 'border-radius', 'padding-block', 'padding-inline',
   'max-width', 'display', 'gap', 'align-items', 'flex-direction'];
 
+function canvasBackground(doc, bodyStyle) {
+  const view = doc.defaultView;
+  const sample = doc.createElement('span');
+  sample.style.setProperty('color', 'Canvas', 'important');
+  sample.style.setProperty('display', 'none', 'important');
+  doc.body.appendChild(sample);
+  const systemCanvas = view.getComputedStyle(sample).color;
+  sample.remove();
+  const canvas = doc.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext('2d');
+  for (const color of [systemCanvas, view.getComputedStyle(doc.documentElement).backgroundColor, bodyStyle.backgroundColor]) {
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+  }
+  const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+  return `rgb(${red}, ${green}, ${blue})`;
+}
+
 function sourceMeasurements(doc) {
   const view = doc.defaultView;
   return Object.fromEntries([...doc.querySelectorAll('[data-studio-probe]')].map(node => {
     const computed = view.getComputedStyle(node);
     const properties = node.matches('body') ? ['background-color', 'color', 'font-family']
       : node.matches('section,article,aside,header,footer,nav,div,figure') ? [...captureText, ...captureBlock] : captureText;
-    const declarations = properties.map(name => [name, computed.getPropertyValue(name)]);
+    const declarations = properties.map(name => [name, node === doc.body && name === 'background-color'
+      ? canvasBackground(doc, computed) : computed.getPropertyValue(name)]);
     const fontSize = parseFloat(computed.fontSize);
     if (!node.matches('body') && computed.lineHeight.endsWith('px') && fontSize > 0) {
       declarations.push(['line-height', Math.round(parseFloat(computed.lineHeight) / fontSize * 100) + '%']);

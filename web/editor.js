@@ -667,6 +667,37 @@ function globalStyles(project) {
   ]) {
     box.append(colorOverride(label, styles[key], fallback, (value) => update(key, value)));
   }
+  const details = element('details');
+  details.append(element('summary', 'Цвета для смартфона и планшета'));
+  const device = element('select');
+  device.setAttribute('aria-label', 'Профиль цветов сайта');
+  device.add(new Option('Смартфон', 'mobile'));
+  device.add(new Option('Планшет', 'tablet'));
+  const controls = element('div');
+  function showPalette() {
+    const palettes = project.theme_style?.device_colors ?? {};
+    const palette = palettes[device.value] ?? {};
+    controls.replaceChildren();
+    for (const [key, title, fallback] of [
+      ['background_color', 'Фон страницы', project.background],
+      ['text_color', 'Основной текст страницы', project.theme_style?.text_color || '#faf8ff'],
+      ['paragraph_color', 'Абзацы страницы', project.theme_style?.paragraph_color || '#dedaf0']
+    ]) {
+      controls.append(colorOverride(title, palette[key], fallback, value => {
+        const profiles = structuredClone(project.theme_style?.device_colors ?? {});
+        const colors = profiles[device.value] ?? {};
+        if (value) colors[key] = value;
+        else delete colors[key];
+        if (Object.keys(colors).length) profiles[device.value] = colors;
+        else delete profiles[device.value];
+        update('device_colors', Object.keys(profiles).length ? profiles : null);
+      }));
+    }
+  }
+  device.onchange = showPalette;
+  details.append(device, controls);
+  showPalette();
+  box.append(details);
   return box;
 }
 
