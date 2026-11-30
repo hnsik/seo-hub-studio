@@ -10,9 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '46310436483'
-      SOURCE_REVISION: 46d380117906ef5e7df780288b92f0e6eeb4ba9d
-      DRAFT_TAG: windows-validation-46310436483-delivery
+      SOURCE_RUN: '46422847622'
+      SOURCE_REVISION: 8528939903bdf53d07a3ccffa45871f10d17686a
+      DRAFT_TAG: windows-validation-46422847622-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -25,7 +25,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GH_REPO/actions/runs/46310436439" |
+          gh api "repos/$GH_REPO/actions/runs/46422847644" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Download the tested installer
         uses: actions/download-artifact@v4
@@ -45,7 +45,7 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'Verified Windows x64 installer — 46d3801' \
+              --title 'Verified Windows x64 installer — 8528939' \
               --notes "Validated source commit $SOURCE_REVISION. Windows install verification run $SOURCE_RUN. SHA-256 $sha. Preview build."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '46310436483'
+          run-id: '46422847622'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -168,11 +168,14 @@ jobs:
           }
           $editorProject = Invoke-RestMethod "$origin/api/project/$($job.project)"
           Write-Output "Installed queue measured $($job.report.captured_profiles) widths, $([int]$job.report.captured_stylesheets) sheets, applied $([int]$job.report.dynamic_scripts) scripts, produced $($editorProject.blocks.Count) editable blocks and $($job.report.warnings.Count) warnings."
+          foreach ($warning in $job.report.warnings) {
+            Write-Output ("Reference import diagnostic: " + ([string]$warning -replace '[\r\n]', ' '))
+          }
       - name: Load reference URLs from the exact tested specification
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         uses: actions/checkout@v4
         with:
-          ref: 46d380117906ef5e7df780288b92f0e6eeb4ba9d
+          ref: 8528939903bdf53d07a3ccffa45871f10d17686a
           path: requirements
           persist-credentials: false
           sparse-checkout: SPECIFICATION.md
@@ -183,3 +186,8 @@ jobs:
           STUDIO_SPECIFICATION: requirements/SPECIFICATION.md
           PYTHONIOENCODING: utf-8
         run: python validation/.github/validation/reference-matrix.py
+      - name: Compare captured and reconstructed reference PNGs on all three devices
+        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python validation/.github/validation/import-visual.py 49200 https://aviamastersfaq.co.uk/
