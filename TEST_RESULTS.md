@@ -1,5 +1,37 @@
 # Результаты проверок при передаче
 
+## Установщик от 30 ноября 2026 года
+
+Исходный коммит `46d380117906ef5e7df780288b92f0e6eeb4ba9d`. На Linux прошёл 371 тест в основной группе и 91 в браузерных группах (31 + 30 + 30). На Windows успешно завершились [тесты](https://github.com/hnsik/seo-hub-studio/actions/runs/46310436439) и [сборка с чистой установкой и обновлением](https://github.com/hnsik/seo-hub-studio/actions/runs/46310436483).
+
+Скачанный из [черновика выпуска](https://github.com/hnsik/seo-hub-studio/releases/tag/untagged-a890fe19c036723d5142) файл `SEOHubStudio-Setup-x64.exe` занимает 216439727 байт. Вычисленный SHA-256 совпал с контрольной суммой сборки: `9cc61626d73f3a298215891ce4c83639e58ad6819efa758e68276fe622f4e884`.
+
+На Windows Server 2022 установленный Qt-редактор открыл три стартовых проекта. Из официальной ленты Endless Sky добавлены 10 записей, при повторном чтении — 0. Установленная программа прочитала официальные ограничения GitHub Pages. Первый референс дал 57 редактируемых блоков и 4 файла в ZIP. В динамической очереди получены три ширины, четыре таблицы стилей и восемь скриптов. Отчёт содержит десять предупреждений, визуальное совпадение требует отдельной оценки. [Протокол](https://github.com/hnsik/seo-hub-studio/actions/runs/46416674684)
+
+## Проверка всех референсов в установленной программе
+
+В Windows Server 2022 установленная сборка `46d3801` загрузила все 17 адресов §15 через API редактора. Каждый сохранённый проект повторно открыт и экспортирован в ZIP. Проверены целостность ZIP, непустые HTML и CSS. Для каждого получены четыре файла. Изображения и визуальное соответствие не входили в эту проверку. В предыдущем запуске первый сайт временно не загрузился. [Успешный прогон](https://github.com/hnsik/seo-hub-studio/actions/runs/46417291389) · [Предыдущая попытка](https://github.com/hnsik/seo-hub-studio/actions/runs/46416951192)
+
+| Источник по ТЗ | Редактируемые блоки |
+| --- | ---: |
+| https://aviamastersfaq.co.uk/ | 57 |
+| https://avia-masters2.uk/ | 43 |
+| https://towerrushonlinegame.org/ | 24 |
+| https://tower-rush-play.ca/ | 54 |
+| https://fallingpickaxe.cc/ | 42 |
+| https://lightningstormgame.ru/ | 19 |
+| https://mainkr.vercel.app/ | 16 |
+| https://falling-pickaxe.vip/en | 41 |
+| https://towerush.mobi/ | 65 |
+| https://viper-royale.live/ru/ | 25 |
+| https://viperroyale.io/ | 30 |
+| https://wheel-out.ru/ | 22 |
+| https://wheelout.best/ | 31 |
+| https://wheelout.org/ | 30 |
+| https://tappybird.ing/ | 48 |
+| https://tappybirds.com/ | 7 |
+| https://tappy-bird-game.ru/ | 17 |
+
 [Карта приёмки §76](docs/RELEASE_VALIDATION.md) связывает сценарии выпуска с автоматизированными проверками и оставшейся работой.
 
 - Локальный прогон на 25 ноября 2026 года: 87 тестов Python прошли. Браузерный тест исключён из локального прогона и выполнен отдельно в CI. Синтаксис всех файлов `web/*.js` проверен через Node.js.
