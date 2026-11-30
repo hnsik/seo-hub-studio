@@ -400,6 +400,23 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b'2026-10-14,24,8', csv)
 
+    def test_structure_plan_is_bound_to_dataset_and_preserved_as_advice(self):
+        _, library = self.request('/api/library')
+        project = library['projects'][0]
+        _, dataset = self.request('/api/research/import?name=SEO', (
+            b'country,language,engine,query,source,date,volume\nGB,en,google,test query,report,2026-11-25,10'))
+        data = dict(id=project['id'], revision=project['revision'], provider='openai', model='test',
+                    key='sample-key', confirmed=True, operation='structure', dataset=dataset['id'])
+        with patch('ai_content.generate', return_value='Site structure') as provider:
+            self.assertEqual(self.request('/api/ai/generate', dict(data, dataset='missing'))[0], 400)
+            provider.assert_not_called()
+            status, draft = self.request('/api/ai/generate', data)
+        self.assertEqual(status, 200)
+        self.assertEqual((draft['dataset'], draft['plan_revision'], draft['included']), (dataset['id'], 0, 1))
+        self.assertNotIn('sample-key', str(draft))
+        self.assertEqual(self.request('/api/ai/apply', dict(data, draft=draft['id']))[0], 400)
+        self.assertEqual(self.request('/api/project/' + project['id'])[1]['revision'], project['revision'])
+
     def test_ai_draft_review_and_application(self):
         _, catalog = self.request('/api/library')
         project = catalog['projects'][0]

@@ -9,8 +9,12 @@ $('ai-content').onclick = action(async () => {
   const chosen = currentPage.blocks.find((item) => item.id === state.selected);
   const visual = chosen?.image && Object.hasOwn(catalog.imageProcessing.formats, chosen.image.split('.').at(-1));
   const provider = selectFrom({openai: 'OpenAI', gemini: 'Google Gemini', anthropic: 'Anthropic Claude'});
+  const datasets = await api('research');
+  const dataset = selectFrom(Object.fromEntries(datasets.map((entry) => [entry.id, entry.name])));
+  const datasetField = label('Семантическое ядро', dataset);
+  dataset.onchange = () => { consent.checked = false; };
   const operation = selectFrom({rewrite: 'Переписать', translate: 'Перевести', summarize: 'Сократить', expand: 'Расширить',
-    generate: 'Написать новый текст', ...(visual ? {describe_image: 'Описать изображение для ALT'} : {})});
+    generate: 'Написать новый текст', ...(datasets.length ? {structure: 'Предложить структуру сайта по запросам'} : {}), ...(visual ? {describe_image: 'Описать изображение для ALT'} : {})});
   const field = selectFrom({
     ...(chosen ? {body: 'Текст выбранного блока', block_title: 'Заголовок выбранного блока',
       ...(chosen.image ? {alt: 'Alt изображения'} : {})} : {}),
@@ -71,12 +75,14 @@ $('ai-content').onclick = action(async () => {
   operation.onchange = () => {
     cost.reset();
     const describe = operation.value === 'describe_image';
+    const structure = operation.value === 'structure';
+    datasetField.hidden = !structure;
     if (describe) {
       field.value = 'alt';
       if (!picture.hasAttribute('src')) loadThumbnail(picture, chosen.image);
     }
     picture.hidden = !describe;
-    game.disabled = gameField.hidden = field.disabled = describe;
+    game.disabled = gameField.hidden = field.disabled = describe || structure;
     consent.checked = false;
     consentText.data = describe
       ? 'Разрешаю отправку копии изображения, контекста и возможную оплату одного запроса провайдеру'
@@ -84,19 +90,27 @@ $('ai-content').onclick = action(async () => {
     help.textContent = describe
       ? 'Провайдер получит уменьшенную копию выбранного изображения. Перед применением проверьте описание.'
       : 'Передаётся текст выбранного поля и дополнительное задание. Перед применением проверьте черновик и факты.';
+    if (structure) {
+      help.textContent = 'Провайдер получит до 50 кластеров выбранного набора, до восьми запросов на кластер и ваше задание. План сохранится в истории.';
+      consentText.data = 'Разрешаю отправку выбранного семантического ядра и возможную оплату запроса';
+    }
     goal.placeholder = describe ? 'Необязательный контекст изображения на странице' : 'Тон, GEO, ключевые слова, подтверждённые факты и источники';
   };
 
   function renderDraft() {
     active = entries.find((draft) => draft.id === history.value) ?? null;
     compare.replaceChildren();
-    apply.disabled = !active;
+    apply.disabled = !active || active.field === 'structure';
     if (!active) return;
     for (const [name, value] of [['Исходный текст', active.original], ['Черновик', active.candidate]]) {
       const view = element('textarea');
       view.readOnly = true;
       view.value = value;
       compare.append(label(name, view));
+    }
+    if (active.field === 'structure') {
+      information.textContent = `Структура сайта · кластеров ${active.included} из ${active.total} · ${active.model}`;
+      return;
     }
     const current = (project.pages?.find((item) => item.slug === active.page) ?? project).blocks.find((item) => item.id === active.block);
     const caption = active.block ? (current?.title || 'Блок') : 'SEO';
@@ -118,7 +132,7 @@ $('ai-content').onclick = action(async () => {
     information.textContent = 'Генерируем черновик…';
     try {
       const draft = await api('ai/generate', { id: project.id, revision: project.revision, block: chosen?.id, page: slug,
-        provider: provider.value, operation: operation.value, field: field.value,
+        provider: provider.value, operation: operation.value, dataset: dataset.value, field: field.value,
         key: key.value, model: model.value, language: language.value, goal: goal.value,
         game: game.disabled ? '' : game.value, max_tokens: Number(tokens.value), confirmed: consent.checked,
         budget_quote: cost.confirmation() });
@@ -130,7 +144,7 @@ $('ai-content').onclick = action(async () => {
       consent.checked = false;
       key.value = '';
       submit.disabled = false;
-      apply.disabled = !active;
+      apply.disabled = !active || active.field === 'structure';
     }
   };
 
@@ -151,7 +165,7 @@ $('ai-content').onclick = action(async () => {
   settings.append(label('Провайдер', provider), label('Модель', model), label('Ключ API', key),
     label('Действие', operation), label('Поле', field), label('Язык', language), label('Макс. токенов ответа', tokens));
   operation.onchange();
-  dialog('AI-редактор', [help, settings, picture, gameField, label('Дополнительное задание и материалы', goal), cost.panel, consentLabel,
+  dialog('AI-редактор', [help, settings, picture, gameField, datasetField, label('Дополнительное задание и материалы', goal), cost.panel, consentLabel,
     submit, label('История черновиков', history), information, compare, apply]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => { key.value = ''; $('dialog').classList.remove('geo-dialog'); }, { once: true });

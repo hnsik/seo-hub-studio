@@ -799,7 +799,12 @@ class Handler(BaseHTTPRequestHandler):
                     context = games.ai_context(games.lookup(db, data['game']))
             operation = 'alt' if data.get('operation') == 'describe_image' else 'text'
             with api_spend.bind(store, project['id'], operation, data):
-                draft = ai_content.make_draft(project, data, context, directory=directory)
+                if data.get('operation') == 'structure':
+                    with store.connect() as db:
+                        revision, groups = cluster_plans.read_plan(db, data.get('dataset'))
+                    draft = ai_content.structure_draft(project, data, revision, groups)
+                else:
+                    draft = ai_content.make_draft(project, data, context, directory=directory)
             with store.connect() as db:
                 ai_content.save_draft(db, draft)
             return self.json(draft)

@@ -54,6 +54,40 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_keyword_structure_draft_reopens_without_modifying_page(self):
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            origin = f'http://127.0.0.1:{server.server_port}'
+            headers = {'Origin': origin, 'X-Studio': '1'}
+            response = page.request.post(origin + '/api/research/import?name=Keywords', headers=headers,
+                data=b'country,language,engine,query,source,date,volume\nGB,en,google,garden guide,report,2026-11-25,10')
+            self.assertTrue(response.ok, response.text())
+            page.goto(origin)
+            page.locator('#ai-content').click()
+            panel = page.get_by_role('dialog')
+            panel.get_by_label('Действие', exact=True).select_option('structure')
+            panel.get_by_label('Модель', exact=True).fill('test-model')
+            panel.get_by_label('Ключ API', exact=True).fill('sample-key')
+            submit = panel.get_by_role('button', name='Сгенерировать черновик')
+            with patch('ai_content.generate', return_value='Garden guide — /guide') as generate:
+                submit.click()
+                expect(panel.get_by_role('status').last).to_contain_text('Подтвердите')
+                generate.assert_not_called()
+                panel.get_by_label('Разрешаю отправку выбранного семантического ядра', exact=False).check()
+                panel.get_by_label('Ключ API', exact=True).fill('sample-key')
+                submit.click()
+                expect(panel.get_by_label('Черновик', exact=True)).to_have_value('Garden guide — /guide')
+                self.assertIn('garden guide', generate.call_args.args[-1])
+            expect(panel.get_by_role('button', name='Применить выбранный черновик')).to_be_disabled()
+            page.reload()
+            page.locator('#ai-content').click()
+            panel.get_by_label('История черновиков').select_option(index=1)
+            self.assertIn('garden guide', panel.get_by_label('Исходный текст').input_value())
+            expect(panel.get_by_label('Черновик', exact=True)).to_have_value('Garden guide — /guide')
+            expect(panel.get_by_role('button', name='Применить выбранный черновик')).to_be_disabled()
+            browser.close()
+
     def test_device_preview_dimensions_and_orientation(self):
         profiles = [(320, 568), (360, 800), (375, 812), (390, 844), (414, 896),
                     (430, 932), (599, 900), (768, 1024), (1024, 768), (1366, 768),
