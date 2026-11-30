@@ -73,3 +73,32 @@ with sync_playwright() as playwright:
     panel.get_by_role('button', name='Сгенерировать черновик').click()
     expect(panel.get_by_role('status').last).to_contain_text('Подтвердите')
     print('Installed Qt loaded the semantic dataset and required consent before any provider call.')
+    panel.get_by_role('button', name='Закрыть', exact=True).click()
+    page.get_by_role('button', name='Импорт HTML').click()
+    markup = b"""<html lang="en"><head><style>
+      html{background:#eee}body{color:#111}
+      @media(max-width:599px){html{background:#000}body{background:rgba(255,255,255,.5)}}
+      @media(min-width:600px) and (max-width:1023px){html{background:#abcdef}}
+      </style></head><body><h1>Responsive palette QA</h1><p>Editable palette.</p></body></html>"""
+    page.get_by_label('Локальный HTML-файл').set_input_files(
+        {'name': 'palette.html', 'mimeType': 'text/html', 'buffer': markup})
+    page.get_by_label('Измерить оформление в браузере').check()
+    page.get_by_role('button', name='Импортировать файл').click()
+    page.get_by_role('dialog', name='Результат импорта').get_by_role('button', name='Закрыть', exact=True).click()
+    picker.select_option('390')
+    expect(body).to_have_css('background-color', 'rgb(128, 128, 128)')
+    picker.select_option('768')
+    expect(body).to_have_css('background-color', 'rgb(171, 205, 239)')
+    page.get_by_role('button', name='Дизайн', exact=True).click()
+    page.get_by_text('Цвета для смартфона и планшета', exact=True).click()
+    page.get_by_label('Профиль цветов сайта').select_option('tablet')
+    page.get_by_label('Фон страницы', exact=True).fill('#abc123')
+    page.locator('#save').click()
+    expect(body).to_have_css('background-color', 'rgb(171, 193, 35)')
+    page.reload()
+    page.locator('#projects').get_by_role('button', name='Responsive palette QA', exact=True).click()
+    picker.select_option('768')
+    expect(body).to_have_css('background-color', 'rgb(171, 193, 35)')
+    picker.select_option('1366')
+    expect(body).to_have_css('background-color', 'rgb(238, 238, 238)')
+    print('Installed Qt imported a translucent mobile canvas, edited the tablet palette and reopened the saved project.')

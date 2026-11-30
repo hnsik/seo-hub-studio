@@ -10,9 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '46422847622'
-      SOURCE_REVISION: 8528939903bdf53d07a3ccffa45871f10d17686a
-      DRAFT_TAG: windows-validation-46422847622-delivery
+      SOURCE_RUN: '46479382768'
+      SOURCE_REVISION: fa42e852a3758cd2f47655d40a920f6921e96d76
+      DRAFT_TAG: windows-validation-46479382768-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -25,7 +25,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GH_REPO/actions/runs/46422847644" |
+          gh api "repos/$GH_REPO/actions/runs/46479382871" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Download the tested installer
         uses: actions/download-artifact@v4
@@ -45,7 +45,7 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'Verified Windows x64 installer — 8528939' \
+              --title 'Verified Windows x64 installer — fa42e85' \
               --notes "Validated source commit $SOURCE_REVISION. Windows install verification run $SOURCE_RUN. SHA-256 $sha. Preview build."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
@@ -54,7 +54,7 @@ jobs:
   public-sources:
     needs: deliver
     runs-on: windows-2022
-    timeout-minutes: 10
+    timeout-minutes: 35
     permissions:
       actions: read
       contents: read
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '46422847622'
+          run-id: '46479382768'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -175,7 +175,7 @@ jobs:
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         uses: actions/checkout@v4
         with:
-          ref: 8528939903bdf53d07a3ccffa45871f10d17686a
+          ref: fa42e852a3758cd2f47655d40a920f6921e96d76
           path: requirements
           persist-credentials: false
           sparse-checkout: SPECIFICATION.md
@@ -190,4 +190,17 @@ jobs:
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         env:
           PYTHONIOENCODING: utf-8
-        run: python validation/.github/validation/import-visual.py 49200 https://aviamastersfaq.co.uk/
+        shell: pwsh
+        run: |
+          $references = @(Select-String -Path requirements/SPECIFICATION.md -Pattern '^\d+\. (https://\S+)\s*$' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value })
+          if ($references.Count -ne 17) { throw 'Expected the 17 approved public URLs.' }
+          $failed = @()
+          $PSNativeCommandUseErrorActionPreference = $false
+          foreach ($source in $references) {
+            Write-Output "Comparing reference $source"
+            python validation/.github/validation/import-visual.py 49200 $source
+            if ($LASTEXITCODE -ne 0) { $failed += $source }
+          }
+          Write-Output "$($references.Count - $failed.Count)/17 references compared at three sizes."
+          if ($failed.Count) { throw "Unmeasured references: $($failed -join ', ')" }
