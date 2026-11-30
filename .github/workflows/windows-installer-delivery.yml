@@ -10,9 +10,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '46267514741'
-      SOURCE_REVISION: 49c6af860cf7851f636d4b8f1cccf90529293e53
-      DRAFT_TAG: windows-validation-46267514741-delivery
+      SOURCE_RUN: '46310436483'
+      SOURCE_REVISION: 46d380117906ef5e7df780288b92f0e6eeb4ba9d
+      DRAFT_TAG: windows-validation-46310436483-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -25,7 +25,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GH_REPO/actions/runs/46267514751" |
+          gh api "repos/$GH_REPO/actions/runs/46310436439" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Download the tested installer
         uses: actions/download-artifact@v4
@@ -45,7 +45,7 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'Verified Windows x64 installer — 49c6af8' \
+              --title 'Verified Windows x64 installer — 46d3801' \
               --notes "Validated source commit $SOURCE_REVISION. Windows install verification run $SOURCE_RUN. SHA-256 $sha. Preview build."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '46267514741'
+          run-id: '46310436483'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -85,6 +85,8 @@ jobs:
           $setup = Start-Process $binary -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES',('/DIR="' + $folder + '"')) -Wait -PassThru
           if ($setup.ExitCode -ne 0) { throw 'Install failed.' }
           $profile = Join-Path $env:RUNNER_TEMP 'StudioLiveProfile'
+          $chrome = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
+          if (Test-Path $chrome) { $env:STUDIO_CAPTURE_CHROMIUM = $chrome }
           $env:QTWEBENGINE_REMOTE_DEBUGGING = '127.0.0.1:49200'
           $app = Start-Process (Join-Path $folder 'SEOHubStudio.exe') -ArgumentList @('--data', $profile) -PassThru
           $until = [DateTime]::UtcNow.AddSeconds(45)
@@ -129,3 +131,40 @@ jobs:
             if (!$archive.GetEntry('index.html') -or !$archive.GetEntry('site.css')) { throw 'Reference export incomplete.' }
             Write-Output "Native reference import language $($site.lang), $($site.blocks.Count) editable blocks, $($archive.Entries.Count) exported files."
           } finally { $archive.Dispose() }
+      - name: Check the official hosting policy text from the installed compliance panel
+        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
+        shell: pwsh
+        run: |
+          $origin = $env:STUDIO_TEST_ORIGIN
+          $headers = @{Origin=$origin; 'X-Studio'='1'}
+          $library = Invoke-RestMethod "$origin/api/library"
+          $project = $library.projects[0]
+          $source = 'https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits'
+          $review = @{id=$project.id; project_revision=$project.revision; country='GB'; category='hosting';
+            status='review'; checked=(Get-Date -Format 'yyyy-MM-dd'); source=$source; note='Read public hosting policy for review.'; version=0}
+          $null = Invoke-RestMethod "$origin/api/compliance/save" -Method Post -Headers $headers -ContentType 'application/json' -Body ($review | ConvertTo-Json)
+          $review.version = 1
+          $check = Invoke-RestMethod "$origin/api/compliance/source" -Method Post -Headers $headers -ContentType 'application/json' -Body ($review | ConvertTo-Json) -TimeoutSec 40
+          if (!$check.observed -or $check.changed -or ([uri]$check.final_url).Host -ne 'docs.github.com') { throw 'Official source baseline was not established.' }
+          Write-Output "Installed compliance check read the official GitHub Pages policy on $($check.observed)."
+      - name: Measure a real reference at three widths using the installed import queue
+        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
+        shell: pwsh
+        run: |
+          $origin = $env:STUDIO_TEST_ORIGIN
+          $headers = @{Origin=$origin; 'X-Studio'='1'}
+          $payload = @{urls=@('https://aviamastersfaq.co.uk/'); capture_styles=$true; render_dynamic=$true} | ConvertTo-Json
+          $queued = Invoke-RestMethod "$origin/api/import-queue/urls" -Method Post -Headers $headers -ContentType 'application/json' -Body $payload
+          $id = $queued[0].id
+          if (!$id) { throw 'No import job was created.' }
+          $until = [DateTime]::UtcNow.AddMinutes(3)
+          do {
+            Start-Sleep -Seconds 2
+            $jobs = Invoke-RestMethod "$origin/api/import-queue" -TimeoutSec 15
+            $job = $jobs | Where-Object id -eq $id | Select-Object -First 1
+          } until ($job.state -in @('completed','failed','paused') -or [DateTime]::UtcNow -ge $until)
+          if ($job.state -ne 'completed' -or $job.report.captured_profiles -ne 3 -or !$job.project) {
+            throw "Public reference queue result: $($job.state) $($job.message)"
+          }
+          $editorProject = Invoke-RestMethod "$origin/api/project/$($job.project)"
+          Write-Output "Installed queue measured $($job.report.captured_profiles) widths, $([int]$job.report.captured_stylesheets) sheets, applied $([int]$job.report.dynamic_scripts) scripts, produced $($editorProject.blocks.Count) editable blocks and $($job.report.warnings.Count) warnings."
