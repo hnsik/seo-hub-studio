@@ -2625,7 +2625,7 @@ $('close').onclick = () => $('dialog').close();
 document.querySelectorAll('[data-tab]').forEach((button) => { button.onclick = () => setTab(button.dataset.tab); });
 const widthPicker = $('viewport');
 const deviceHeights = new Map([[320, 568], [360, 800], [375, 812], [390, 844], [414, 896], [430, 932],
-  [768, 1024], [1024, 768], [1366, 768], [1440, 900], [1920, 1080]]);
+  [599, 900], [1600, 900], [768, 1024], [1024, 768], [1366, 768], [1440, 900], [1920, 1080]]);
 const deviceLabels = {320: 'Смартфон', 360: 'Android', 375: 'iPhone', 390: 'iPhone', 414: 'iPhone', 430: 'iPhone',
   768: 'Планшет', 1024: 'Планшет', 1366: 'Ноутбук', 1440: 'Десктоп', 1920: 'Десктоп'};
 [320, 360, 375, 390, 414, 430, 599, 768, 1024, 1366, 1440, 1600, 1920]
@@ -2642,11 +2642,11 @@ widthPicker.title = 'Эмуляция размеров в браузере. Дл
 const rotatePreview = $('rotate-preview');
 const previewStage = $('preview-stage');
 let landscape = false;
+let customHeight = 600;
 
 function viewportHeight() {
   if (customViewport.hidden) return deviceHeights.get(targetWidth);
-  if (customViewportHeight.validity.valid && customViewportHeight.value) return customViewportHeight.valueAsNumber;
-  return undefined;
+  return customHeight;
 }
 
 function fitViewport() {
@@ -2656,6 +2656,7 @@ function fitViewport() {
   const width = landscape && portraitHeight ? portraitHeight : targetWidth;
   const height = landscape && portraitHeight ? targetWidth : portraitHeight || 600;
   const scale = Math.min(1, area / width);
+  $('viewport-size').textContent = `${width} × ${height} px`;
   preview.style.width = width + 'px';
   preview.style.height = height + 'px';
   preview.style.transform = `scale(${scale})`;
@@ -2663,15 +2664,15 @@ function fitViewport() {
   previewStage.style.height = height * scale + 'px';
 }
 
-function setViewport(width, custom = false) {
+function setViewport(width, custom = false, rotated = false) {
   targetWidth = width;
-  landscape = false;
+  landscape = rotated;
   widthPicker.value = custom ? 'custom' : String(width);
   customViewport.hidden = customViewportHeight.hidden = !custom;
   rotatePreview.disabled = !viewportHeight();
-  rotatePreview.setAttribute('aria-pressed', 'false');
+  rotatePreview.setAttribute('aria-pressed', String(landscape));
   document.querySelectorAll('[data-size]').forEach((button) => {
-    button.setAttribute('aria-pressed', String(Number(button.dataset.size) === width));
+    button.setAttribute('aria-pressed', String(!custom && Number(button.dataset.size) === width));
   });
   fitViewport();
 }
@@ -2684,17 +2685,20 @@ rotatePreview.onclick = () => {
 
 widthPicker.onchange = () => {
   if (widthPicker.value === 'custom') {
+    customHeight = viewportHeight();
+    customViewportHeight.value = customHeight;
     customViewport.value = targetWidth;
-    setViewport(targetWidth, true);
+    setViewport(targetWidth, true, landscape);
     customViewport.focus();
   } else setViewport(Number(widthPicker.value));
 };
-customViewport.oninput = () => {
-  if (customViewport.validity.valid) setViewport(customViewport.valueAsNumber, true);
-};
-customViewportHeight.oninput = () => {
-  if (customViewportHeight.validity.valid && customViewport.validity.valid) setViewport(customViewport.valueAsNumber, true);
-};
+function applyCustomViewport() {
+  if (!customViewport.validity.valid || !customViewportHeight.validity.valid) return;
+  customHeight = customViewportHeight.value ? customViewportHeight.valueAsNumber : 600;
+  setViewport(customViewport.valueAsNumber, true, landscape);
+}
+customViewport.oninput = applyCustomViewport;
+customViewportHeight.oninput = applyCustomViewport;
 document.querySelectorAll('[data-size]').forEach((button) => {
   button.onclick = () => setViewport(Number(button.dataset.size));
 });

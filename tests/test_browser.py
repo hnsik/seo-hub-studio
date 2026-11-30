@@ -54,6 +54,43 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_device_preview_dimensions_and_orientation(self):
+        profiles = [(320, 568), (360, 800), (375, 812), (390, 844), (414, 896),
+                    (430, 932), (599, 900), (768, 1024), (1024, 768), (1366, 768),
+                    (1440, 900), (1600, 900), (1920, 1080)]
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            picker = page.locator('#viewport')
+            rotate = page.locator('#rotate-preview')
+            frame = page.frame_locator('#preview').locator('body')
+
+            def check(width, height):
+                expect(page.locator('#viewport-size')).to_have_text(f'{width} × {height} px')
+                self.assertEqual(frame.evaluate('() => [innerWidth, innerHeight]'), [width, height])
+                self.assertEqual(frame.evaluate('() => matchMedia("(orientation: landscape)").matches'), width > height)
+
+            for width, height in profiles:
+                picker.select_option(str(width))
+                check(width, height)
+                rotate.click()
+                check(height, width)
+            picker.select_option('custom')
+            check(1080, 1920)
+            page.locator('#custom-viewport').fill('412')
+            page.locator('#custom-viewport-height').fill('915')
+            check(915, 412)
+            page.locator('#custom-viewport-height').fill('99')
+            check(915, 412)
+            rotate.click()
+            check(412, 915)
+            page.locator('#custom-viewport-height').fill('')
+            check(412, 600)
+            page.locator('[data-size="390"]').click()
+            check(390, 844)
+            browser.close()
+
     def test_compliance_review_reopens_and_requires_sourced_resolution(self):
         with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
