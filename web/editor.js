@@ -2642,7 +2642,7 @@ widthPicker.title = 'Эмуляция размеров в браузере. Дл
 const rotatePreview = $('rotate-preview');
 const previewStage = $('preview-stage');
 let landscape = false;
-let customHeight = 600;
+let customHeight;
 
 function viewportHeight() {
   if (customViewport.hidden) return deviceHeights.get(targetWidth);
@@ -2685,17 +2685,16 @@ rotatePreview.onclick = () => {
 
 widthPicker.onchange = () => {
   if (widthPicker.value === 'custom') {
-    customHeight = viewportHeight();
-    customViewportHeight.value = customHeight;
+    customHeight = customViewportHeight.value && customViewportHeight.validity.valid ? customViewportHeight.valueAsNumber : undefined;
     customViewport.value = targetWidth;
-    setViewport(targetWidth, true, landscape);
+    setViewport(targetWidth, true);
     customViewport.focus();
   } else setViewport(Number(widthPicker.value));
 };
 function applyCustomViewport() {
   if (!customViewport.validity.valid || !customViewportHeight.validity.valid) return;
-  customHeight = customViewportHeight.value ? customViewportHeight.valueAsNumber : 600;
-  setViewport(customViewport.valueAsNumber, true, landscape);
+  customHeight = customViewportHeight.value ? customViewportHeight.valueAsNumber : undefined;
+  setViewport(customViewport.valueAsNumber, true, Boolean(customHeight) && landscape);
 }
 customViewport.oninput = applyCustomViewport;
 customViewportHeight.oninput = applyCustomViewport;
