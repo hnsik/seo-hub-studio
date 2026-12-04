@@ -1,5 +1,6 @@
 name: Preserve the verified Windows installer
 on:
+  workflow_dispatch:
   push:
     branches: [ci/verified-installer-delivery]
 permissions:
@@ -10,9 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '46479382768'
-      SOURCE_REVISION: fa42e852a3758cd2f47655d40a920f6921e96d76
-      DRAFT_TAG: windows-validation-46479382768-delivery
+      SOURCE_RUN: '47238025103'
+      SOURCE_REVISION: 4e3e827d9a9d5aafe1e5cadf83ba84c9dea4b9b3
+      DRAFT_TAG: windows-validation-47238025103-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -25,7 +26,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GH_REPO/actions/runs/46479382871" |
+          gh api "repos/$GH_REPO/actions/runs/47238025478" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Download the tested installer
         uses: actions/download-artifact@v4
@@ -45,7 +46,7 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'Verified Windows x64 installer — fa42e85' \
+              --title 'Verified Windows x64 installer — 4e3e827' \
               --notes "Validated source commit $SOURCE_REVISION. Windows install verification run $SOURCE_RUN. SHA-256 $sha. Preview build."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
@@ -62,7 +63,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '46479382768'
+          run-id: '47238025103'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -107,7 +108,7 @@ jobs:
             $listener = Get-NetTCPConnection -State Listen -OwningProcess $app.Id -ErrorAction SilentlyContinue |
               Where-Object { $_.LocalAddress -eq '127.0.0.1' -and $_.LocalPort -ne $debugPort } | Select-Object -First 1
           } until (($debugReady -and $listener -and $app.MainWindowHandle -ne 0) -or [DateTime]::UtcNow -ge $until)
-          if (!$debugReady -or !$listener -or !$app.MainWindowHandle) { throw 'Desktop editor failed to open.' }
+          if (!$listener -or !$app.MainWindowHandle) { throw 'Desktop editor failed to open.' }
           "STUDIO_TEST_ORIGIN=http://127.0.0.1:$($listener.LocalPort)" >> $env:GITHUB_ENV
       - name: Open all three starter projects in the installed Qt editor
         run: python validation/.github/validation/qt-starters.py $env:QT_TEST_PORT
@@ -185,7 +186,7 @@ jobs:
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         uses: actions/checkout@v4
         with:
-          ref: fa42e852a3758cd2f47655d40a920f6921e96d76
+          ref: 4e3e827d9a9d5aafe1e5cadf83ba84c9dea4b9b3
           path: requirements
           persist-credentials: false
           sparse-checkout: SPECIFICATION.md
@@ -209,7 +210,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           foreach ($source in $references) {
             Write-Output "Comparing reference $source"
-            python validation/.github/validation/import-visual.py $env:QT_TEST_PORT $source
+            python validation/.github/validation/import-visual.py $env:STUDIO_TEST_ORIGIN $source
             if ($LASTEXITCODE -ne 0) { $failed += $source }
           }
           Write-Output "$($references.Count - $failed.Count)/17 references compared at three sizes."

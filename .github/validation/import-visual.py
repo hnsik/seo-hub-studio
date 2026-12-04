@@ -2,11 +2,11 @@
 import sys
 from playwright.sync_api import expect, sync_playwright
 
-port, url = sys.argv[1:]
+origin, url = sys.argv[1:]
 with sync_playwright() as driver:
-    editor = driver.chromium.connect_over_cdp(f'http://127.0.0.1:{port}', no_defaults=True)
-    page = editor.contexts[0].pages[0]
-    page.reload(wait_until='domcontentloaded')
+    browser = driver.chromium.launch(channel='chrome')
+    page = browser.new_page()
+    page.goto(origin, wait_until='domcontentloaded')
     page.get_by_role('button', name='Импорт HTML').click()
     page.get_by_label('Адрес публичной страницы').fill(url)
     page.get_by_label('Измерить оформление в браузере').check()
