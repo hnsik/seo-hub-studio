@@ -118,7 +118,7 @@ class SnapshotHTML(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.fragments = ['<!doctype html>']
         self.skip = []
-        self.probes = set()
+        self.probes = {'document-body'}
         self.sheet = None
         self.inline = []
         self.missing_css = 0
@@ -206,6 +206,8 @@ class SnapshotHTML(HTMLParser):
         key = probe_key(self.getpos()) if tag in PROBES and len(self.probes) < NODE_LIMIT else ''
         if key:
             allowed['data-studio-probe'] = key
+            if tag == 'body':
+                self.probes.discard('document-body')
             self.probes.add(key)
         if self.html is not None and tag in SECTION_TAGS:
             self.track_section(tag, key)

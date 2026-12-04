@@ -4258,6 +4258,23 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(requests, [])
             browser.close()
 
+    def test_import_fragment_with_implicit_body_restores_browser_canvas(self):
+        from import_capture import prepare_capture
+        from import_measurements import collect
+        from storage import Store
+
+        with TemporaryDirectory() as directory:
+            store = Store(directory)
+            html = ('<style>body{color:color(srgb 0.12549 0.188235 0.25098)}@media(max-width:599px){html{background:#ededed}}'
+                    '</style><h1>Implicit body</h1><p>Text on the browser canvas.</p>')
+            capture = prepare_capture({}, store.assets, html, '', {})
+            project, _ = capture.prepare_project(store.assets, collect(capture))
+            saved = store.create(project)
+            reopened = store.get(saved['id'])
+            self.assertEqual(reopened['background'], '#ffffff')
+            self.assertEqual(reopened['theme_style']['text_color'], '#203040')
+            self.assertEqual(reopened['theme_style']['device_colors'], {'mobile': {'background_color': '#ededed'}})
+
     def test_import_root_and_translucent_body_colors_survive_export(self):
         markup = b"""<html lang="en"><head><style>
             html{background:#e0e0e0} body{color:#202020}

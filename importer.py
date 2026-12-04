@@ -226,6 +226,23 @@ class Document(HTMLParser):
                 self.placements[len(self.rows)] = section.path, child
         self.rows.append((tag, value))
 
+    def apply_page_appearance(self, key, style):
+        self.background, self.theme = page_appearance(self.computed.get('desktop', {}).get(key, style), self.background)
+        profiles = {}
+        for device in ('mobile', 'tablet'):
+            measurement = self.computed.get(device, {}).get(key)
+            if measurement is None:
+                continue
+            background, theme = page_appearance(measurement, self.background)
+            palette = {key: theme[key] for key in ('text_color', 'paragraph_color')
+                       if key in theme and theme[key] != self.theme.get(key)}
+            if background != self.background:
+                palette['background_color'] = background
+            if palette:
+                profiles[device] = palette
+        if profiles:
+            self.theme['device_colors'] = profiles
+
     def measured(self, device, default):
         return self.computed.get(device, {}).get(probe_key(self.getpos()), default)
 
@@ -314,21 +331,7 @@ class Document(HTMLParser):
             self.in_body = True
             self.hidden.clear()
             self.in_title = False
-            self.background, self.theme = page_appearance(self.measured('desktop', style), self.background)
-            profiles = {}
-            for device in ('mobile', 'tablet'):
-                measurement = self.measured(device, None)
-                if measurement is None:
-                    continue
-                background, theme = page_appearance(measurement, self.background)
-                palette = {key: theme[key] for key in ('text_color', 'paragraph_color')
-                           if key in theme and theme[key] != self.theme.get(key)}
-                if background != self.background:
-                    palette['background_color'] = background
-                if palette:
-                    profiles[device] = palette
-            if profiles:
-                self.theme['device_colors'] = profiles
+            self.apply_page_appearance(probe_key(self.getpos()), style)
         if tag == 'meta':
             name, content = (attrs.get('name') or '').lower(), attrs.get('content') or ''
             property_name = (attrs.get('property') or '').lower()
@@ -537,6 +540,8 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
     doc = Document(computed)
     doc.feed(html)
     doc.close()
+    if 'document-body' in doc.computed.get('desktop', {}):
+        doc.apply_page_appearance('document-body', '')
     doc.finish()
     if doc.table_depth:
         doc.finish_table()

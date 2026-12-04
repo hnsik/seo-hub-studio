@@ -5,7 +5,7 @@ const captureText = ['color', 'font-family', 'font-size', 'font-weight', 'letter
 const captureBlock = ['background-color', 'background-image', 'border-radius', 'padding-block', 'padding-inline',
   'max-width', 'display', 'gap', 'align-items', 'flex-direction'];
 
-function canvasBackground(doc, bodyStyle) {
+function canvasBackground(doc, bodyStyle, context) {
   const view = doc.defaultView;
   const sample = doc.createElement('span');
   sample.style.setProperty('color', 'Canvas', 'important');
@@ -13,9 +13,7 @@ function canvasBackground(doc, bodyStyle) {
   doc.body.appendChild(sample);
   const systemCanvas = view.getComputedStyle(sample).color;
   sample.remove();
-  const canvas = doc.createElement('canvas');
-  canvas.width = canvas.height = 1;
-  const context = canvas.getContext('2d');
+  context.clearRect(0, 0, 1, 1);
   for (const color of [systemCanvas, view.getComputedStyle(doc.documentElement).backgroundColor, bodyStyle.backgroundColor]) {
     context.fillStyle = color;
     context.fillRect(0, 0, 1, 1);
@@ -26,12 +24,26 @@ function canvasBackground(doc, bodyStyle) {
 
 function sourceMeasurements(doc) {
   const view = doc.defaultView;
-  return Object.fromEntries([...doc.querySelectorAll('[data-studio-probe]')].map(node => {
+  const canvas = doc.createElement('canvas');
+  canvas.width = canvas.height = 1;
+  const context = canvas.getContext('2d');
+  function measuredColor(value) {
+    if (!value || value.startsWith('rgb(') || value.startsWith('rgba(')) return value;
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = value;
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+    return a === 255 ? `rgb(${r}, ${g}, ${b})` : value;
+  }
+  return Object.fromEntries([...doc.querySelectorAll('body, [data-studio-probe]')].map(node => {
     const computed = view.getComputedStyle(node);
     const properties = node.matches('body') ? ['background-color', 'color', 'font-family']
       : node.matches('section,article,aside,header,footer,nav,div,figure') ? [...captureText, ...captureBlock] : captureText;
-    const declarations = properties.map(name => [name, node === doc.body && name === 'background-color'
-      ? canvasBackground(doc, computed) : computed.getPropertyValue(name)]);
+    const declarations = properties.map(name => {
+      if (node === doc.body && name === 'background-color') return [name, canvasBackground(doc, computed, context)];
+      const value = computed.getPropertyValue(name);
+      return [name, name === 'color' || name === 'background-color' ? measuredColor(value) : value];
+    });
     const fontSize = parseFloat(computed.fontSize);
     if (!node.matches('body') && computed.lineHeight.endsWith('px') && fontSize > 0) {
       declarations.push(['line-height', Math.round(parseFloat(computed.lineHeight) / fontSize * 100) + '%']);
@@ -46,7 +58,7 @@ function sourceMeasurements(doc) {
         declarations.push(['grid-template-columns', 'unsupported']);
       }
     }
-    return [node.dataset.studioProbe, declarations.filter(([, value]) =>
+    return [node.dataset.studioProbe || 'document-body', declarations.filter(([, value]) =>
       value && value.length <= 200 && !/[;{}]/.test(value)).map(([name, value]) => name + ':' + value).join(';')];
   }));
 }
