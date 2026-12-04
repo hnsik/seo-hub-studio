@@ -1,6 +1,9 @@
 """Qt desktop shell for the local editor."""
+from argparse import ArgumentParser
 import os
 from pathlib import Path
+from subprocess import Popen
+import sys
 from threading import Thread
 
 from PySide6.QtCore import QUrl
@@ -10,6 +13,15 @@ from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from app import make_server
+from release_manifest import APP_VERSION
+
+
+def open_profile(path):
+    command = [sys.executable]
+    if not getattr(sys, 'frozen', False):
+        command.append(str(Path(__file__).resolve()))
+    command.extend(['--data', str(path)])
+    Popen(command, env={**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'})
 
 class LocalPage(QWebEnginePage):
     def __init__(self, profile, view, origin):
@@ -34,12 +46,16 @@ class LocalPage(QWebEnginePage):
         page.urlChanged.connect(open_in_browser)
         return page
 
-def run():
+def run(argv=None):
+    default = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'SEOHubStudio'
+    parser = ArgumentParser(description='SEO Hub Studio')
+    parser.add_argument('--data', type=Path, default=default)
+    options = parser.parse_args(argv)
     app = QApplication([])
     app.setApplicationName('SEO Hub Studio')
-    root = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'SEOHubStudio'
+    app.setApplicationVersion(APP_VERSION)
     try:
-        server = make_server(root)
+        server = make_server(options.data, open_profile=open_profile)
     except (OSError, RuntimeError) as exc:
         QMessageBox.critical(None, 'SEO Hub Studio', str(exc))
         return 1
@@ -53,7 +69,7 @@ def run():
     view.setPage(page)
 
     def download(request):
-        filename, _ = QFileDialog.getSaveFileName(view, 'Сохранить ZIP', request.suggestedFileName(), 'ZIP (*.zip)')
+        filename, _ = QFileDialog.getSaveFileName(view, 'Сохранить файл', request.suggestedFileName())
         if not filename:
             request.cancel()
             return

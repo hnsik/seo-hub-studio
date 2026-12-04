@@ -3,18 +3,38 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  pull_request:
 permissions:
   contents: read
 jobs:
   test:
     runs-on: windows-2022
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           architecture: x64
-      - run: python -m pip install playwright -r requirements-mcp.txt
+      - run: python -m pip install playwright -r requirements-mcp.txt -r requirements-cloudflare.txt -r requirements-fonts.txt -r requirements-media.txt -r requirements-code.txt
       - run: python -m playwright install chromium
+      - name: Prepare FFmpeg and FFprobe for the mobile video test
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'studio-ffmpeg.zip'
+          $folder = Join-Path $env:RUNNER_TEMP 'studio-video-tools'
+          gh release download 8.0.1 --repo GyanD/codexffmpeg --pattern ffmpeg-8.0.1-essentials_build.zip --output $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'e2aaeaa0fdbc397d4794828086424d4aaa2102cef1fb6874f6ffd29c0b88b673') {
+            throw 'FFmpeg package checksum mismatch.'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $folder
+          $bin = (Get-ChildItem $folder -Recurse -Filter ffmpeg.exe -File).Directory.FullName
+          if (!(Test-Path (Join-Path $bin 'ffprobe.exe'))) { throw 'Missing FFprobe.' }
+          $bin >> $env:GITHUB_PATH
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: python -c "import video_processing as v; assert all(v.commands()), 'Required FFmpeg tools unavailable'"
       - run: python -m unittest discover -s tests -v
