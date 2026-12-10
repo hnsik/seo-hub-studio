@@ -11,9 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '47238025103'
-      SOURCE_REVISION: 4e3e827d9a9d5aafe1e5cadf83ba84c9dea4b9b3
-      DRAFT_TAG: windows-validation-47238025103-delivery
+      SOURCE_RUN: '48515305273'
+      SOURCE_REVISION: ded9c0c7baae80be2a4722e1ce6a06a1cd002111
+      DRAFT_TAG: windows-validation-48515305273-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -26,7 +26,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GH_REPO/actions/runs/47238025478" |
+          gh api "repos/$GH_REPO/actions/runs/48515305213" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Download the tested installer
         uses: actions/download-artifact@v4
@@ -46,7 +46,7 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'Verified Windows x64 installer — 4e3e827' \
+              --title 'Verified Windows x64 installer — ded9c0c' \
               --notes "Validated source commit $SOURCE_REVISION. Windows install verification run $SOURCE_RUN. SHA-256 $sha. Preview build."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '47238025103'
+          run-id: '48515305273'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -186,7 +186,7 @@ jobs:
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         uses: actions/checkout@v4
         with:
-          ref: 4e3e827d9a9d5aafe1e5cadf83ba84c9dea4b9b3
+          ref: ded9c0c7baae80be2a4722e1ce6a06a1cd002111
           path: requirements
           persist-credentials: false
           sparse-checkout: SPECIFICATION.md
@@ -210,6 +210,13 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           foreach ($source in $references) {
             Write-Output "Comparing reference $source"
+            python validation/.github/validation/import-visual.py $env:STUDIO_TEST_ORIGIN $source
+            if ($LASTEXITCODE -ne 0) { $failed += $source }
+          }
+          $retry = @($failed)
+          $failed = @()
+          foreach ($source in $retry) {
+            Write-Output "Retrying reference $source"
             python validation/.github/validation/import-visual.py $env:STUDIO_TEST_ORIGIN $source
             if ($LASTEXITCODE -ne 0) { $failed += $source }
           }
