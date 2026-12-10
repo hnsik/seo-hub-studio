@@ -4388,13 +4388,16 @@ class BrowserTests(unittest.TestCase):
             assets = Path(directory)
             (assets / name).write_bytes(raw)
             site = project('Embedded preview', '', '#151515', '#aaff77', [block('hero', 'Fixture', image=name)])
-            source = b'<!doctype html><style>body{background:#aaccee}</style><h1>Source fixture</h1>'
+            source = ('<!doctype html><!--' + 'Текст ' * 24000 +
+                      '--><style>body{background:#aaccee}</style><h1>Source fixture</h1>').encode()
             with (patch.dict(os.environ, STUDIO_CAPTURE_CHROMIUM=worker),
                   patch('site_screenshots.embedded_capture', return_value=True),
                   patch('site_screenshots.snapshot_origin', side_effect=AssertionError('Unexpected local navigation'))):
                 shots = take_pair(source, CAPTURE_POLICY, site, assets, 390)
             with Image.open(BytesIO(b64decode(shots['original']))) as original:
                 self.assertEqual(original.convert('RGB').getpixel((1, 1)), (170, 204, 238))
+            with Image.open(BytesIO(b64decode(shots['original']))) as original:
+                self.assertEqual(original.convert('RGB').getpixel((380, 800)), (170, 204, 238))
             with Image.open(BytesIO(b64decode(shots['reconstructed']))) as output:
                 colors = {value: count for count, value in output.convert('RGB').getcolors(390 * 844)}
                 self.assertGreater(colors.get(color, 0), 1000)

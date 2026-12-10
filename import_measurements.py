@@ -22,7 +22,7 @@ def collect(capture):
             browser.call('Network.emulateNetworkConditions', offline=True, latency=0,
                          downloadThroughput=0, uploadThroughput=0)
             frame = browser.call('Page.getFrameTree')['frameTree']['frame']['id']
-            browser.call('Page.setDocumentContent', frameId=frame, html=document)
+            browser.set_document_content(frame, document)
             evaluate = f'(() => {{ {script}\n return captureProfiles; }})()'
             sizes = browser.call('Runtime.evaluate', expression=evaluate, returnByValue=True)['result']['value']
             expression = f'''(async () => {{ {script}

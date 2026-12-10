@@ -302,9 +302,31 @@ class BrowserSession:
         else:
             html = '<!doctype html>' + head + html
         frame = self.call('Page.getFrameTree')['frameTree']['frame']['id']
-        self.call('Page.setDocumentContent', frameId=frame, html=html)
+        self.set_document_content(frame, html)
         return self.capture_when_ready(f'[document.querySelector(\'meta[name="{marker}"]\')?.content, document.readyState]',
                                        [token, 'complete'], width, height)
+
+    def set_document_content(self, frame, html):
+        if len(html.encode('utf-8')) <= 64 * 1024:
+            self.call('Page.setDocumentContent', frameId=frame, html=html)
+            return
+        # Keep document data out of single large DevTools messages. Parse once so
+        # chunk boundaries cannot split HTML tokens or change stylesheet order.
+        context = self.call('Page.createIsolatedWorld', frameId=frame, worldName='studio-capture')['executionContextId']
+        parts = self.call('Runtime.evaluate', expression='[]', contextId=context)['result']['objectId']
+        self.phase = 'передача частей встроенного документа'
+        for start in range(0, len(html), 64 * 1024):
+            result = self.call('Runtime.callFunctionOn', objectId=parts,
+                               functionDeclaration='function(part) { this.push(part); }',
+                               arguments=[{'value': html[start:start + 64 * 1024]}])
+            if 'exceptionDetails' in result:
+                raise ValueError('Не удалось передать часть документа для снимка.')
+        self.phase = 'подготовка встроенной страницы'
+        install = ("function() { const html = this.join(''); this.length = 0; "
+                   "document.open(); document.write(html); document.close(); }")
+        result = self.call('Runtime.callFunctionOn', objectId=parts, functionDeclaration=install)
+        if 'exceptionDetails' in result:
+            raise ValueError('Не удалось подготовить встроенную страницу для снимка.')
 
     def capture_when_ready(self, expression, expected, width, height):
         self.phase = 'ожидание документа'
