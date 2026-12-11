@@ -47,6 +47,17 @@ class ImportTests(unittest.TestCase):
         ]), self.assertRaises(ValueError):
             resolve_public('example.org', 443)
 
+    def test_public_fetch_reports_connection_failures_without_private_details(self):
+        import socket
+        import ssl
+        for failure, message in [(socket.gaierror('private'), 'DNS'), (TimeoutError('private'), 'ожидания'),
+                                 (ssl.SSLCertVerificationError('private'), 'сертификат')]:
+            with self.subTest(failure=failure), patch('importer.resolve_public', side_effect=failure):
+                with self.assertRaisesRegex(ValueError, message) as caught:
+                    fetch_html('https://example.org/')
+                self.assertIs(caught.exception.__cause__, failure)
+                self.assertNotIn('private', str(caught.exception))
+
     def test_url_redirect_is_revalidated_before_a_new_connection(self):
         connection = Mock()
         connection.getresponse.return_value = Mock(status=302, getheader=Mock(return_value='https://127.0.0.1/page'))

@@ -1,4 +1,5 @@
 from base64 import b64encode
+from contextlib import nullcontext
 from http.client import HTTPConnection
 from io import BytesIO
 import os
@@ -13,6 +14,28 @@ from site_screenshots import BrowserSession, Resource, external_environment, pix
 
 
 class ScreenshotTests(TestCase):
+    def test_embedded_capture_retries_only_missing_images_after_disconnect(self):
+        from site_screenshots import CaptureDisconnected, embedded_pair
+
+        first, fresh = Mock(), Mock()
+        first.photograph_embedded.side_effect = ['original PNG', CaptureDisconnected('connection lost')]
+        fresh.photograph_embedded.return_value = 'rebuilt PNG'
+        with patch('site_screenshots.snapshot_session', side_effect=[nullcontext(first), nullcontext(fresh)]) as sessions:
+            result = embedded_pair('chrome', ['original', 'rebuilt'], 390, 844)
+        self.assertEqual(result, ['original PNG', 'rebuilt PNG'])
+        self.assertEqual([call.kwargs['software'] for call in sessions.call_args_list], [False, True])
+        fresh.photograph_embedded.assert_called_once_with('rebuilt', 390, 844)
+
+    def test_repeated_disconnect_reports_document_and_limits_retries(self):
+        from site_screenshots import CaptureDisconnected, embedded_pair
+
+        browser = Mock()
+        browser.photograph_embedded.side_effect = CaptureDisconnected('code 1006')
+        with patch('site_screenshots.snapshot_session', return_value=nullcontext(browser)) as sessions:
+            with self.assertRaisesRegex(ValueError, 'исходной.*1006'):
+                embedded_pair('chrome', ['original', 'rebuilt'], 768, 1024)
+        self.assertEqual(sessions.call_count, 2)
+
     def test_external_browser_receives_a_path_without_packaged_libraries(self):
         bundle = str(Path.cwd() / 'Studio' / '_internal')
         browser = str(Path.cwd() / 'Browser')

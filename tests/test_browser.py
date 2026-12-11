@@ -98,12 +98,12 @@ class BrowserTests(unittest.TestCase):
             page.goto(f'http://127.0.0.1:{server.server_port}')
             picker = page.locator('#viewport')
             rotate = page.locator('#rotate-preview')
-            frame = page.frame_locator('#preview').locator('body')
+            frame = page.locator('#preview').element_handle().content_frame()
 
             def check(width, height):
                 expect(page.locator('#viewport-size')).to_have_text(f'{width} × {height} px')
-                self.assertEqual(frame.evaluate('() => [innerWidth, innerHeight]'), [width, height])
-                self.assertEqual(frame.evaluate('() => matchMedia("(orientation: landscape)").matches'), width > height)
+                frame.wait_for_function('''([w, h]) => innerWidth === w && innerHeight === h &&
+                    matchMedia("(orientation: landscape)").matches === (w > h)''', arg=[width, height], timeout=5000)
 
             for width, height in profiles:
                 picker.select_option(str(width))

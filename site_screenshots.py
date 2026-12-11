@@ -113,11 +113,15 @@ def launch_browser(args):
         set_directory(bundle)
 
 
+class CaptureDisconnected(ValueError):
+    """Chromium closed the DevTools connection during capture."""
+
+
 @contextmanager
 def isolated_chromium(program, *, extra_flags=()):
     try:
         from websockets.sync.client import connect
-        from websockets.exceptions import WebSocketException
+        from websockets.exceptions import ConnectionClosed, WebSocketException
     except ImportError as exc:
         raise ValueError('Для захвата снимков установите зависимости из requirements-code.txt.') from exc
     phase = 'запуск браузера'
@@ -152,6 +156,10 @@ def isolated_chromium(program, *, extra_flags=()):
                     process.wait(timeout=4)
     except (OSError, WebSocketException, subprocess.TimeoutExpired) as exc:
         stage = session.phase if session is not None else phase
+        if isinstance(exc, ConnectionClosed):
+            close = exc.rcvd or exc.sent
+            code = close.code if close else 1006
+            raise CaptureDisconnected(f'Chromium закрыл соединение на этапе «{stage}» (код {code}).') from exc
         raise ValueError(f'Не удалось получить снимки Chromium. Этап «{stage}», {type(exc).__name__}.') from exc
 
 
@@ -372,6 +380,33 @@ def pixel_difference(original, reconstructed, width, height):
     return {'different': int(count), 'total': width * height}
 
 
+@contextmanager
+def snapshot_session(program, width, height, *, software=False):
+    flags = ('--disable-gpu',) if software else ()
+    with isolated_chromium(program, extra_flags=flags) as browser:
+        browser.call('Page.enable')
+        browser.call('Emulation.setScriptExecutionDisabled', value=True)
+        browser.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-reduced-motion', 'value': 'reduce'}])
+        browser.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=False)
+        yield browser
+
+
+def embedded_pair(program, documents, width, height):
+    images = []
+    for software in (False, True):
+        try:
+            with snapshot_session(program, width, height, software=software) as browser:
+                for document in documents[len(images):]:
+                    images.append(browser.photograph_embedded(document, width, height))
+            return images
+        except CaptureDisconnected as exc:
+            if len(images) == len(documents):
+                return images
+            if software:
+                label = 'исходной' if not images else 'реконструированной'
+                raise ValueError(f'Повторный захват {label} страницы прерван. {exc}') from exc
+
+
 def take_pair(source, source_policy, project, directory, width):
     if type(width) is not int or width not in PROFILES:
         raise ValueError('Выберите поддерживаемый профиль снимков.')
@@ -391,19 +426,13 @@ def take_pair(source, source_policy, project, directory, width):
             mime = {'.avif': 'image/avif'}.get(asset.suffix) or FONT_MIME.get(asset.suffix) or mimetypes.guess_type(asset.name)[0]
             if mime and (mime.startswith('image/') or mime.startswith('font/')):
                 resources[prefix + 'assets/' + asset.name] = Resource(asset, mime)
-        with isolated_chromium(program) as browser:
-            browser.call('Page.enable')
-            browser.call('Emulation.setScriptExecutionDisabled', value=True)
-            browser.call('Emulation.setEmulatedMedia', features=[{'name': 'prefers-reduced-motion', 'value': 'reduce'}])
-            browser.call('Emulation.setDeviceMetricsOverride', width=width, height=height, deviceScaleFactor=1, mobile=False)
-            if embedded_capture():
-                original = browser.photograph_embedded(source.decode(), width, height)
-                document = embedded_document(resources[prefix + 'project'], prefix, resources)
-                reconstructed = browser.photograph_embedded(document, width, height)
-            else:
-                with snapshot_origin(resources) as origin:
-                    original = browser.photograph(origin + prefix + 'source', width, height)
-                    reconstructed = browser.photograph(origin + prefix + 'project', width, height)
+        if embedded_capture():
+            documents = (source.decode(), embedded_document(resources[prefix + 'project'], prefix, resources))
+            original, reconstructed = embedded_pair(program, documents, width, height)
+        else:
+            with snapshot_session(program, width, height) as browser, snapshot_origin(resources) as origin:
+                original = browser.photograph(origin + prefix + 'source', width, height)
+                reconstructed = browser.photograph(origin + prefix + 'project', width, height)
         return dict(original=original, reconstructed=reconstructed, width=width, height=height,
                     difference=pixel_difference(original, reconstructed, width, height))
     finally:

@@ -139,6 +139,12 @@ def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None, *
                 return bytes(payload), url, response.headers.get_content_charset() or 'utf-8'
             finally:
                 connection.close()
+        except socket.gaierror as exc:
+            raise ValueError('DNS не смог определить адрес сайта.') from exc
+        except TimeoutError as exc:
+            raise ValueError('Истекло время ожидания ответа сайта.') from exc
+        except ssl.SSLCertVerificationError as exc:
+            raise ValueError('Не удалось подтвердить сертификат HTTPS сайта.') from exc
         except (OSError, HTTPException, UnicodeError) as exc:
             raise ValueError('Не удалось загрузить страницу. Проверьте адрес и подключение.') from exc
     raise ValueError('Слишком много перенаправлений.')
