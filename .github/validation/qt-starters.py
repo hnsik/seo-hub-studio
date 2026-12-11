@@ -31,8 +31,9 @@ with sync_playwright() as playwright:
         size = image.evaluate('async image => { await image.decode(); return image.naturalWidth; }')
         assert size > 0
         section = preview.locator('details').first
+        was_open = section.evaluate('node => node.open')
         section.locator('summary').click()
-        assert section.evaluate('node => node.open')
+        expect(section).to_have_js_property('open', not was_open)
         print(f'Installed Qt opened {name}: matching H1, decoded hero image {size}px, interactive FAQ.')
         picker = page.locator('#viewport')
         rotate = page.locator('#rotate-preview')
@@ -102,3 +103,20 @@ with sync_playwright() as playwright:
     picker.select_option('1366')
     expect(body).to_have_css('background-color', 'rgb(238, 238, 238)')
     print('Installed Qt imported a translucent mobile canvas, edited the tablet palette and reopened the saved project.')
+    for name in ('Crash Miner', 'Aviamasters', 'Falling Pickaxe'):
+        projects = page.locator('#projects')
+        projects.get_by_role('button', name=name, exact=True).click()
+        expect(page.locator('#name')).to_have_text(name)
+        page.get_by_role('button', name='Дублировать', exact=True).click()
+        copy_name = name + ' — копия'
+        expect(page.locator('#name')).to_have_text(copy_name)
+        heading = 'QA ' + name
+        page.get_by_label('Заголовок блока').fill(heading)
+        page.locator('#save').click()
+        expect(body.locator('h1')).to_have_text(heading)
+        page.reload()
+        projects.get_by_role('button', name=copy_name, exact=True).click()
+        expect(body.locator('h1')).to_have_text(heading)
+        projects.get_by_role('button', name=name, exact=True).click()
+        expect(body.locator('h1')).to_have_text(name)
+        print(f'Installed Qt reopened the edited {name} duplicate and verified the original heading.')

@@ -11,9 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '48515305273'
-      SOURCE_REVISION: ded9c0c7baae80be2a4722e1ce6a06a1cd002111
-      DRAFT_TAG: windows-validation-48515305273-delivery
+      SOURCE_RUN: '48835556464'
+      SOURCE_REVISION: 5c27957e40cb09542117f42c73fa245cccfcc7eb
+      DRAFT_TAG: windows-validation-48835556464-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -26,7 +26,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GH_REPO/actions/runs/48515305213" |
+          gh api "repos/$GH_REPO/actions/runs/48835556714" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Download the tested installer
         uses: actions/download-artifact@v4
@@ -46,7 +46,7 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'Verified Windows x64 installer — ded9c0c' \
+              --title 'Verified Windows x64 installer — 5c27957' \
               --notes "Validated source commit $SOURCE_REVISION. Windows install verification run $SOURCE_RUN. SHA-256 $sha. Preview build."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '48515305273'
+          run-id: '48835556464'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -112,6 +112,9 @@ jobs:
           "STUDIO_TEST_ORIGIN=http://127.0.0.1:$($listener.LocalPort)" >> $env:GITHUB_ENV
       - name: Open all three starter projects in the installed Qt editor
         run: python validation/.github/validation/qt-starters.py $env:QT_TEST_PORT
+      - name: Compare a live reference to a starter project and reopen the saved Qt report
+        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
+        run: python validation/.github/validation/qt-competitor.py $env:QT_TEST_PORT
       - name: Read the official Endless Sky Atom feed using the installed program
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         shell: pwsh
@@ -186,7 +189,7 @@ jobs:
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         uses: actions/checkout@v4
         with:
-          ref: ded9c0c7baae80be2a4722e1ce6a06a1cd002111
+          ref: 5c27957e40cb09542117f42c73fa245cccfcc7eb
           path: requirements
           persist-credentials: false
           sparse-checkout: SPECIFICATION.md
@@ -206,8 +209,12 @@ jobs:
           $references = @(Select-String -Path requirements/SPECIFICATION.md -Pattern '^\d+\. (https://\S+)\s*$' |
             ForEach-Object { $_.Matches[0].Groups[1].Value })
           if ($references.Count -ne 17) { throw 'Expected the 17 approved public URLs.' }
+          $evidence = Join-Path $env:RUNNER_TEMP 'reference-comparison'
+          New-Item -ItemType Directory -Force $evidence | Out-Null
+          $env:STUDIO_VISUAL_RESULTS = Join-Path $evidence 'measurements.jsonl'
           $failed = @()
           $PSNativeCommandUseErrorActionPreference = $false
+          $env:STUDIO_VISUAL_ATTEMPT = '1'
           foreach ($source in $references) {
             Write-Output "Comparing reference $source"
             python validation/.github/validation/import-visual.py $env:STUDIO_TEST_ORIGIN $source
@@ -215,10 +222,25 @@ jobs:
           }
           $retry = @($failed)
           $failed = @()
+          $env:STUDIO_VISUAL_ATTEMPT = '2'
           foreach ($source in $retry) {
             Write-Output "Retrying reference $source"
             python validation/.github/validation/import-visual.py $env:STUDIO_TEST_ORIGIN $source
             if ($LASTEXITCODE -ne 0) { $failed += $source }
           }
           Write-Output "$($references.Count - $failed.Count)/17 references compared at three sizes."
+          [PSCustomObject]@{
+            tested_commit = '5c27957e40cb09542117f42c73fa245cccfcc7eb'
+            references = $references
+            failed_after_retry = $failed
+          } | ConvertTo-Json -Depth 3 | Set-Content (Join-Path $evidence 'summary.json') -Encoding utf8
+          python validation/.github/validation/visual-report.py $evidence
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to summarize reference measurements.' }
           if ($failed.Count) { throw "Unmeasured references: $($failed -join ', ')" }
+      - name: Save per-width pixel counts and unresolved references
+        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: reference-comparison
+          path: ${{ runner.temp }}/reference-comparison
+          if-no-files-found: warn
