@@ -44,7 +44,8 @@ class CoreTests(unittest.TestCase):
             self.assertTrue(all(ok for _, ok in audit(project, self.store.assets)))
             with ZipFile(BytesIO(export(project, self.store.assets))) as zip_file:
                 self.assertIsNone(zip_file.testzip())
-                self.assertEqual(len(zip_file.namelist()), 5)
+                self.assertEqual(len(zip_file.namelist()), 6)
+                self.assertIn('404.html', zip_file.namelist())
                 self.assertIn(b'https://example.org/', zip_file.read('sitemap.xml'))
 
     def test_malicious_values_are_escaped(self):

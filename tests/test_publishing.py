@@ -45,6 +45,34 @@ class PublishingTests(unittest.TestCase):
                 publish(self.project, self.directory, self.credentials)
         self.assertEqual(api.call_count, 1)
 
+    def test_production_requires_typed_domain_and_verified_attachment(self):
+        raw = dict(self.credentials, mode='production', confirmation='example.org')
+        with patch('publishing.api_request') as api:
+            with self.assertRaises(ValueError):
+                publish(self.project, self.directory, dict(raw, confirmation='other.example'))
+            api.assert_not_called()
+        with patch('publishing.api_request', side_effect=[
+            {'id': 'prj_example', 'name': 'preview-project'},
+            {'name': 'example.org', 'verified': False},
+        ]) as api:
+            with self.assertRaises(ValueError):
+                publish(self.project, self.directory, raw)
+            self.assertEqual(api.call_count, 2)
+        with patch('publishing.api_request', side_effect=[
+            {'id': 'prj_example', 'name': 'preview-project'},
+            {'name': 'example.org', 'verified': True},
+            {'id': 'dpl_prod', 'readyState': 'QUEUED', 'url': 'preview-project.vercel.app'},
+        ]) as api:
+            result, _, _ = publish(self.project, self.directory, raw)
+        self.assertEqual(result['domain'], 'example.org')
+        self.assertIn('/domains/example.org', api.call_args_list[1].args[1])
+        body = api.call_args_list[2].args[-1]
+        self.assertEqual(body['target'], 'production')
+        files = {item['file']: b64decode(item['data']) for item in body['files']}
+        self.assertIn('sitemap.xml', files)
+        self.assertNotIn(b'noindex', files['index.html'])
+        self.assertNotIn('vercel.json', files)
+
     def test_untrusted_status_url_is_ignored(self):
         response = {'id': 'dpl_good', 'readyState': 'READY', 'url': 'vercel.app.attacker.net'}
         self.assertEqual(summarize(response, 'dpl_good')['url'], '')

@@ -2,11 +2,15 @@
 from argparse import ArgumentParser
 from pathlib import Path
 import re
+from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from analytics import create_tables as create_analytics, saved_reports
+import cloudflare_pages
+import github_pages
+import sftp_publish
 from mcp_proposals import create_tables, list_proposals, propose
 from presets import presets
 from publishing import create_tables as create_publications, list_deployments
@@ -73,10 +77,19 @@ def make_mcp(store, allowed=(), allow_proposals=False):
         return store.history(project_id)
 
     @server.tool(annotations=READ)
-    def get_deployment_status(project_id: str) -> list[dict]:
-        """Read saved Vercel Preview statuses. This tool makes no network calls."""
+    def get_deployment_status(project_id: str, provider: Literal['vercel', 'cloudflare', 'github', 'sftp'] = 'vercel') -> list[dict]:
+        """Read saved hosting statuses for one selected provider without network calls."""
         selected(project_id)
         with store.connect() as db:
+            if provider == 'github':
+                return [dict(commit=row['commit'], status=row['build'], url=row['target']['url'], revision=row['revision'])
+                        for row in github_pages.history(db, project_id) if row['commit']]
+            if provider == 'cloudflare':
+                return [{key: row[key] for key in ('id', 'revision', 'status', 'url')}
+                        for row in cloudflare_pages.history(db, project_id)]
+            if provider == 'sftp':
+                return [dict(id=row['id'], revision=row['revision'], status=row['stage'], url=row['target']['url'])
+                        for row in sftp_publish.history(db, project_id) if row['stage'] != 'prepared']
             return list_deployments(db, project_id)
 
     @server.tool(annotations=READ)
@@ -123,6 +136,9 @@ def main():
         create_tables(db)
         create_analytics(db)
         create_publications(db)
+        cloudflare_pages.create_tables(db)
+        github_pages.create_tables(db)
+        sftp_publish.create_tables(db)
     make_mcp(store, frozenset(options.project), options.allow_proposals).run(transport='stdio')
 
 if __name__ == '__main__':

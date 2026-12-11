@@ -1,12 +1,17 @@
 from copy import deepcopy
 from uuid import uuid4
 
+from block_catalog import VARIANTS
+
 TYPES = {
     'header': 'Шапка', 'hero': 'Главный баннер', 'features': 'Карточки особенностей',
     'text': 'Текст', 'image': 'Изображение', 'video': 'Видео',
     'steps': 'Как играть', 'facts': 'Характеристики', 'faq': 'FAQ',
     'links': 'Источники и ссылки', 'notice': 'Правовая информация',
     'footer': 'Подвал', 'divider': 'Разделитель',
+    'quote': 'Цитата', 'glossary': 'Глоссарий', 'checklist': 'Чек-лист',
+    'timeline': 'Хронология', 'comparison': 'Сравнение', 'contact': 'Контакты', 'mobile_cta': 'Закреплённая мобильная кнопка',
+    **{kind: spec.label for kind, spec in VARIANTS.items()},
 }
 
 def block(kind, title='', body='', image='', button='', url=''):
@@ -26,7 +31,7 @@ GENERIC = [
     ('SEO Landing', '#141c24', '#58c4f5', ['header', 'hero', 'features', 'text', 'facts', 'faq', 'links', 'footer']),
     ('Game Cinematic', '#211321', '#f866b1', ['header', 'hero', 'image', 'features', 'footer']),
     ('Game Guide', '#161c15', '#b2df72', ['header', 'hero', 'steps', 'facts', 'faq', 'footer']),
-    ('Demo Website', '#13192b', '#68a9ff', ['header', 'hero', 'video', 'faq', 'footer']),
+    ('Demo Website', '#13192b', '#68a9ff', ['header', 'hero', 'demo', 'faq', 'footer']),
     ('Mobile First', '#201629', '#e086fd', ['hero', 'features', 'faq', 'footer']),
     ('Editorial', '#192125', '#ffc678', ['header', 'hero', 'text', 'image', 'links', 'footer']),
     ('International', '#142222', '#66dfcb', ['header', 'hero', 'text', 'faq', 'links', 'footer']),
@@ -68,6 +73,7 @@ def default_body(kind):
         'facts': 'Параметр|Значение', 'faq': 'Вопрос|Ответ',
         'steps': 'Описание первого шага.\nОписание второго шага.',
         'notice': 'Добавьте необходимую правовую информацию.',
+        'demo': 'Демонстрационный блок. Добавьте разрешённый материал и ссылку на его источник.',
     }.get(kind, '')
 
 def project(name, description, background, accent, blocks):
