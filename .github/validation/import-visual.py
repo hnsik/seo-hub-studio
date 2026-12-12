@@ -46,6 +46,7 @@ with sync_playwright() as driver:
             counts = captured.value.json()['difference']
             record = dict(url=url, width=width, height=height,
                           attempt=int(os.environ['STUDIO_VISUAL_ATTEMPT']),
-                          different=counts['different'], total=counts['total'])
+                          different=counts['different'], total=counts['total'],
+                          above16=counts['above16'], mean=counts['mean'])
             with open(output, 'a', encoding='utf-8') as stream:
                 stream.write(json.dumps(record, ensure_ascii=False) + '\n')

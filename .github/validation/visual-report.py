@@ -16,7 +16,10 @@ if measurements.exists():
         if key not in by_url or row['attempt'] >= by_url[key]['attempt']:
             by_url[key] = row
 widths = (390, 768, 1366)
-header = ['URL', '390 px', '768 px', '1366 px', 'Все ширины за одну попытку']
+header = ['URL']
+for width in widths:
+    header.extend([f'{width} px', f'{width} px Δ > 16', f'{width} px среднее Δ'])
+header.append('Все ширины за одну попытку')
 rows = []
 for url in summary['references']:
     values = []
@@ -24,9 +27,10 @@ for url in summary['references']:
         measurement = by_url.get((url, width))
         if measurement:
             percentage = 100 * measurement['different'] / measurement['total']
-            values.append(f'{percentage:.2f}%')
+            significant = 100 * measurement['above16'] / measurement['total']
+            values.extend([f'{percentage:.2f}%', f'{significant:.2f}%', str(measurement['mean'])])
         else:
-            values.append('—')
+            values.extend(['—'] * 3)
     completed = url not in summary['failed_after_retry']
     rows.append([url, *values, 'Да' if completed else 'Нет'])
 with (directory / 'comparison.csv').open('w', encoding='utf-8-sig', newline='') as stream:
