@@ -298,7 +298,7 @@ class BrowserSession:
             raise ValueError('Chromium не начал загрузку документа для захвата.')
         return self.capture_when_ready('[location.href, document.readyState]', [url, 'complete'], width, height)
 
-    def photograph_embedded(self, html, width, height):
+    def photograph_embedded(self, html, width, height, *, direct=False):
         self.phase = 'загрузка встроенного документа'
         token = token_hex(16)
         marker = 'seo-studio-capture'
@@ -310,7 +310,12 @@ class BrowserSession:
         else:
             html = '<!doctype html>' + head + html
         frame = self.call('Page.getFrameTree')['frameTree']['frame']['id']
-        self.set_document_content(frame, html)
+        if direct:
+            # Avoid repeating document.write in the isolated world after a renderer disconnect.
+            self.phase = 'прямая загрузка встроенной страницы'
+            self.call('Page.setDocumentContent', frameId=frame, html=html)
+        else:
+            self.set_document_content(frame, html)
         return self.capture_when_ready(f'[document.querySelector(\'meta[name="{marker}"]\')?.content, document.readyState]',
                                        [token, 'complete'], width, height)
 
@@ -397,7 +402,7 @@ def embedded_pair(program, documents, width, height):
         try:
             with snapshot_session(program, width, height, software=software) as browser:
                 for document in documents[len(images):]:
-                    images.append(browser.photograph_embedded(document, width, height))
+                    images.append(browser.photograph_embedded(document, width, height, direct=software))
             return images
         except CaptureDisconnected as exc:
             if len(images) == len(documents):

@@ -1,5 +1,17 @@
 # Результаты проверок при передаче
 
+## 12 декабря 2026 — повторная загрузка HTML
+
+После обрыва Chromium повторная попытка использует Page.setDocumentContent с прежней политикой изоляции. Прошли 7 тестов захвата. В Chromium Linux при искусственном обрыве первой попытки получены все девять пар снимков сохранённых страниц towerrushonlinegame.org, falling-pickaxe.vip/en и wheelout.org при ширинах 390, 768 и 1366 px. Различия пикселей составили от 65,8% до почти 100%. Нужна проверка в Windows и дальнейшая работа над визуальной точностью. В EXE 5c27957 этой доработки ещё нет.
+
+## Сборка 5c27957
+
+Успешны [тесты Windows](https://github.com/hnsik/seo-hub-studio/actions/runs/48835556714) и [установка с обновлением](https://github.com/hnsik/seo-hub-studio/actions/runs/48835556464). Скачанный [проверочный EXE](https://github.com/hnsik/seo-hub-studio/releases/tag/untagged-f6d9f4a4cded4b9f630b) имеет размер 216435827 байт и SHA-256 `d82c8cd6ee77584e7fd07307b0906e88afa25ca4022170a5bc0af5898d1a49e1`.
+
+[Дополнительная проверка](https://github.com/hnsik/seo-hub-studio/actions/runs/48838317727) завершилась с ошибками. В установленном Qt прошли дублирование и редактирование копий трёх лендингов, повторное открытие отчёта сравнения с fallingpickaxe.cc. Импорт и экспорт прошли для 15/17 страниц. У aviamastersfaq.co.uk и lightningstormgame.ru истёк срок ожидания. Снимки на трёх ширинах получены для 13/17 страниц. При повторной подготовке реконструкции towerrushonlinegame.org, falling-pickaxe.vip/en и wheelout.org соединение Chromium закрылось с кодом 1006.
+
+На Linux прошёл 471 тест в четырёх группах: 376 основных и 95 браузерных (32 + 32 + 31). Дополнительно проверено сохранение и открытие отчёта сравнения стартового проекта Falling Pickaxe с сохранённым HTML его публичного референса. Это отдельный сценарий поверх основного набора. Структура страниц, доступность и границы исследования описаны в [отчёте по 17 референсам](docs/design/reference-comparison.md).
+
 ## Проверочный установщик ded9c0c
 
 Полный набор Windows и чистая установка с обновлением прошли. SHA-256 скачанного EXE размером 216443344 байта равен `5549da5ab04a7dd665c5a1c2776a9aefb66b88bfb514de5140a4e20e0d0c0f58`. [Сборка](https://github.com/hnsik/seo-hub-studio/actions/runs/48515305273) · [Тесты](https://github.com/hnsik/seo-hub-studio/actions/runs/48515305213) · [EXE](https://github.com/hnsik/seo-hub-studio/releases/tag/untagged-47dedaa5f22b5d6a1a2c)

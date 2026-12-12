@@ -24,7 +24,22 @@ class ScreenshotTests(TestCase):
             result = embedded_pair('chrome', ['original', 'rebuilt'], 390, 844)
         self.assertEqual(result, ['original PNG', 'rebuilt PNG'])
         self.assertEqual([call.kwargs['software'] for call in sessions.call_args_list], [False, True])
-        fresh.photograph_embedded.assert_called_once_with('rebuilt', 390, 844)
+        fresh.photograph_embedded.assert_called_once_with('rebuilt', 390, 844, direct=True)
+
+    def test_direct_retry_retains_offline_policy_and_complete_large_document(self):
+        from site_screenshots import EMBEDDED_POLICY
+        from html import escape
+
+        session = BrowserSession(Mock())
+        session.call = Mock(side_effect=[{'frameTree': {'frame': {'id': 'main'}}}, {}])
+        session.capture_when_ready = Mock(return_value='PNG')
+        content = '<p>' + 'Я' * 70000 + '</p>'
+        self.assertEqual(session.photograph_embedded(content, 390, 844, direct=True), 'PNG')
+        request = session.call.call_args
+        self.assertEqual(request.args, ('Page.setDocumentContent',))
+        self.assertEqual(request.kwargs['frameId'], 'main')
+        self.assertIn(escape(EMBEDDED_POLICY, quote=True), request.kwargs['html'])
+        self.assertTrue(request.kwargs['html'].endswith(content))
 
     def test_repeated_disconnect_reports_document_and_limits_retries(self):
         from site_screenshots import CaptureDisconnected, embedded_pair
