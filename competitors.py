@@ -117,7 +117,7 @@ def search(db, project_id, address):
         raise ValueError('Некорректный URL для поиска снимков.')
     return [dict(json.loads(row['payload']), created=row['created'], snapshot=row['id']) for row in db.execute(
         '''SELECT id,payload,created FROM competitor_snapshots WHERE project_id=? AND requested=?
-           ORDER BY created DESC, id DESC LIMIT 5''', (project_id, address))]
+           ORDER BY created DESC, rowid DESC LIMIT 5''', (project_id, address))]
 
 def export_plan(db, project, snapshot):
     if not isinstance(snapshot, str):
@@ -177,13 +177,13 @@ def store_snapshot(db, project_id, address, report):
                (snapshot, project_id, address, created, json.dumps(result, ensure_ascii=False)))
     db.execute('''DELETE FROM competitor_snapshots WHERE project_id=? AND id NOT IN (
                   SELECT id FROM competitor_snapshots WHERE project_id=?
-                  ORDER BY created DESC, id DESC LIMIT 100)''', (project_id, project_id))
+                  ORDER BY created DESC, rowid DESC LIMIT 100)''', (project_id, project_id))
     return dict(result, created=created, snapshot=snapshot)
 
 
 def reference_summary(db, project_id):
     snapshots = db.execute('''SELECT requested, created, payload FROM competitor_snapshots
-                              WHERE project_id=? ORDER BY created DESC, id DESC LIMIT 100''', (project_id,))
+                              WHERE project_id=? ORDER BY created DESC, rowid DESC LIMIT 100''', (project_id,))
     seen = set()
     rows = []
     for snapshot in snapshots:

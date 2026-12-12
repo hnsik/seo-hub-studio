@@ -43,13 +43,18 @@ class SeoReviewTests(unittest.TestCase):
             <details><summary>Question</summary></details><img src="/_next/test.png"></body></html>"""
         address, report = competitors.capture(self.project, self.store.assets, {'url': BASE}, html)
         ident = self.project['id']
-        with self.store.connect() as db:
-            for kind in ('url', 'html', 'html'):
-                competitors.store_snapshot(db, ident, address, dict(report, input=kind))
+        with self.store.connect() as db, patch('competitors.datetime') as clock:
+            clock.now.return_value.isoformat.return_value = '2026-12-12T12:00:00+00:00'
+            for index, kind in enumerate(('url', 'html', 'html')):
+                public = dict(report['public'], title=f'Review {index}')
+                competitors.store_snapshot(db, ident, address, dict(report, input=kind, public=public))
             self.assertEqual(competitors.reference_summary(db, 'other'), [])
+            history = competitors.search(db, ident, address)
+            self.assertEqual([item['public']['title'] for item in history], ['Review 2', 'Review 1', 'Review 0'])
         with self.store.connect() as db:
             rows = competitors.reference_summary(db, ident)
         self.assertEqual([row['source'] for row in rows], ['html', 'url'])
+        self.assertEqual([row['title'] for row in rows], ['Review 2', 'Review 0'])
         for row in rows:
             self.assertEqual([row[k] for k in ('paths', 'fragments', 'nav', 'details', 'h1')], [1] * 5)
             self.assertEqual(row['alternates'], 'en-gb')
