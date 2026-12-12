@@ -31,3 +31,9 @@ with sync_playwright() as driver:
     panel.locator('.geo-table button').first.click()
     expect(panel.locator('tbody tr').first.locator('td').last).to_have_text(title)
     print(f"Installed Qt compared {source} and reopened snapshot {report['snapshot']}.")
+    panel.get_by_role('button', name='Сводка референсов').click()
+    row = panel.locator('tbody tr').first
+    expect(row.locator('td').first).to_have_text(source)
+    expect(row.locator('td').nth(4)).to_have_text(title)
+    expect(panel.get_by_role('button', name='Скачать сводку CSV')).to_be_visible()
+    print('Installed Qt verified the saved URL and title in the project reference summary.')

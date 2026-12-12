@@ -11,9 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '48835556464'
-      SOURCE_REVISION: 5c27957e40cb09542117f42c73fa245cccfcc7eb
-      DRAFT_TAG: windows-validation-48835556464-delivery
+      SOURCE_RUN: '48996329029'
+      SOURCE_REVISION: 9b3fdf5ef867827e942fc2c9ccde9fd1f39f9316
+      DRAFT_TAG: windows-validation-48996329029-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -26,7 +26,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GH_REPO/actions/runs/48835556714" |
+          gh api "repos/$GH_REPO/actions/runs/48996329001" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Download the tested installer
         uses: actions/download-artifact@v4
@@ -46,7 +46,7 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'Verified Windows x64 installer — 5c27957' \
+              --title 'Verified Windows x64 installer — 9b3fdf5' \
               --notes "Validated source commit $SOURCE_REVISION. Windows install verification run $SOURCE_RUN. SHA-256 $sha. Preview build."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '48835556464'
+          run-id: '48996329029'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -189,7 +189,7 @@ jobs:
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         uses: actions/checkout@v4
         with:
-          ref: 5c27957e40cb09542117f42c73fa245cccfcc7eb
+          ref: 9b3fdf5ef867827e942fc2c9ccde9fd1f39f9316
           path: requirements
           persist-credentials: false
           sparse-checkout: SPECIFICATION.md
@@ -230,7 +230,7 @@ jobs:
           }
           Write-Output "$($references.Count - $failed.Count)/17 references compared at three sizes."
           [PSCustomObject]@{
-            tested_commit = '5c27957e40cb09542117f42c73fa245cccfcc7eb'
+            tested_commit = '9b3fdf5ef867827e942fc2c9ccde9fd1f39f9316'
             references = $references
             failed_after_retry = $failed
           } | ConvertTo-Json -Depth 3 | Set-Content (Join-Path $evidence 'summary.json') -Encoding utf8
