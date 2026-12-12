@@ -302,8 +302,8 @@ class BrowserSession:
         self.phase = 'загрузка встроенного документа'
         token = token_hex(16)
         marker = 'seo-studio-capture'
-        head = (f'<meta http-equiv="Content-Security-Policy" content="{escape(EMBEDDED_POLICY, quote=True)}">'
-                f'<meta name="{marker}" content="{token}">')
+        policy = f'<meta http-equiv="Content-Security-Policy" content="{escape(EMBEDDED_POLICY, quote=True)}">'
+        head = policy + f'<meta name="{marker}" content="{token}">'
         position = re.match(r'(?is)\s*<!doctype\s+html\s*>', html)
         if position:
             html = html[:position.end()] + head + html[position.end():]
@@ -311,9 +311,21 @@ class BrowserSession:
             html = '<!doctype html>' + head + html
         frame = self.call('Page.getFrameTree')['frameTree']['frame']['id']
         if direct:
-            # Avoid repeating document.write in the isolated world after a renderer disconnect.
-            self.phase = 'прямая загрузка встроенной страницы'
-            self.call('Page.setDocumentContent', frameId=frame, html=html)
+            # Install the offline policy before parsing any page content. Use
+            # the fragment parser on retry to avoid a second document.write.
+            self.phase = 'подготовка изолированного макета'
+            self.call('Page.setDocumentContent', frameId=frame, html='<!doctype html>' + policy)
+            context = self.call('Page.createIsolatedWorld', frameId=frame,
+                                worldName='studio-recovery')['executionContextId']
+            self.phase = 'восстановление содержимого макета'
+            result = self.call('Runtime.callFunctionOn', executionContextId=context,
+                               functionDeclaration="""function(html) {
+                                   const parsed = new DOMParser().parseFromString(html, 'text/html');
+                                   document.replaceChild(document.adoptNode(parsed.documentElement),
+                                                         document.documentElement);
+                               }""", arguments=[{'value': html}])
+            if 'exceptionDetails' in result:
+                raise ValueError('Chromium не восстановил автономную копию для повторного захвата.')
         else:
             self.set_document_content(frame, html)
         return self.capture_when_ready(f'[document.querySelector(\'meta[name="{marker}"]\')?.content, document.readyState]',
@@ -381,8 +393,9 @@ def pixel_difference(original, reconstructed, width, height):
     if any(image is None or image.shape != (height, width, 3) for image in pictures):
         raise ValueError('Полученный PNG не соответствует выбранному профилю.')
     pixels = cv2.absdiff(*pictures)
-    count = np.count_nonzero(np.any(pixels, axis=2))
-    return {'different': int(count), 'total': width * height}
+    maximum = pixels.max(axis=2)
+    return {'different': int(np.count_nonzero(maximum)), 'total': width * height,
+            'above16': int(np.count_nonzero(maximum > 16)), 'mean': round(float(pixels.mean()), 3)}
 
 
 @contextmanager

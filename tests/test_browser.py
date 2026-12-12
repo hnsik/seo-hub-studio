@@ -4255,6 +4255,9 @@ class BrowserTests(unittest.TestCase):
             pixels = '(el) => Array.from(el.getContext("2d").getImageData(0, 0, 1, 1).data)'
             expect(difference).to_be_visible()
             self.assertEqual(difference.evaluate(pixels), [0, 255, 0, 255])
+            with page.expect_download() as report:
+                comparison.get_by_role('button', name='Скачать сравнение CSV').click()
+            self.assertIn('8,8,64,64,100.000,64,85', report.value.path().read_text('utf-8-sig'))
             mode.select_option('overlay')
             comparison.get_by_label('Прозрачность верхнего снимка').fill('100')
             overlay = comparison.get_by_role('img', name='Наложение снимков')
@@ -4365,6 +4368,12 @@ class BrowserTests(unittest.TestCase):
                 mode.select_option('difference')
                 expect(images.get_by_role('img', name='Различия снимков')).to_be_visible()
                 expect(images.get_by_role('status')).to_contain_text('пикселей.')
+                images.get_by_role('button', name='Снять все профили').click()
+                expect(images.get_by_role('status')).to_contain_text('Готово профилей: 3', timeout=90000)
+                with page.expect_download() as report:
+                    images.get_by_role('button', name='Скачать сравнение CSV').click()
+                lines = report.value.path().read_text('utf-8-sig').splitlines()
+                self.assertEqual([line.split(',')[1] for line in lines[1:]], ['1366', '768', '390'])
                 mode.select_option('side')
                 with page.expect_download() as download:
                     images.get_by_role('button', name='Скачать снимок · Реконструированный сайт').click()

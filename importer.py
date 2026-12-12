@@ -99,7 +99,16 @@ def fetch_resource(url, allowed_types, limit, time_limit=20, observation=None, *
                                                          'User-Agent': 'SEOHubStudio/1'})
                 if not track_certificates and observation is not None and isinstance(connection.sock, ssl.SSLSocket):
                     certificate = connection.sock.getpeercert()
+                # Slow HTML responses can spend the remainder of the request
+                # budget waiting for headers, independently of the connect timeout.
+                if allowed_types == HTML_TYPES and connection.sock is not None:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError
+                    connection.sock.settimeout(min(remaining, 15))
                 response = connection.getresponse()
+                if allowed_types == HTML_TYPES and connection.sock is not None:
+                    connection.sock.settimeout(timeout)
                 if status_chain is not None:
                     status_chain.append(response.status)
                 if observation is not None:

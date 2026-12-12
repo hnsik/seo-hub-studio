@@ -90,7 +90,10 @@ function compareImages(token, initialWidth = '1366') {
   const controls = element('div', undefined, 'comparison-controls');
   controls.append(device.field, mode.field, opacity);
   const capture = token ? element('button', 'Снять PNG выбранного профиля') : null;
-  if (capture) controls.append(capture);
+  const batch = element('button', 'Снять все профили');
+  const exportReport = element('button', 'Скачать сравнение CSV');
+  if (capture) controls.append(capture, batch);
+  controls.append(exportReport);
   const notice = element('p');
   notice.setAttribute('role', 'status');
   const grid = element('div', undefined, 'comparison-grid');
@@ -101,6 +104,28 @@ function compareImages(token, initialWidth = '1366') {
   const names = ['Исходный сайт', 'Реконструированный сайт'];
   let closed = false;
   let capturing = false;
+  let loading = 0;
+
+  function syncButtons() {
+    if (capture) capture.disabled = batch.disabled = capturing || loading > 0;
+    exportReport.disabled = capturing || loading > 0 || !measuredDifferences.size;
+  }
+
+  exportReport.onclick = () => {
+    const lines = ['profile,width,height,different,total,percent,above16,mean_channel_error'];
+    for (const [label, width] of comparisonDevices) {
+      const stats = measuredDifferences.get(width);
+      if (!stats) continue;
+      const {bitmap} = profiles.get(width)[0];
+      lines.push([label, bitmap.width, bitmap.height, stats.different, stats.total,
+        (100 * stats.different / stats.total).toFixed(3), stats.above16, stats.mean].join(','));
+    }
+    const link = element('a');
+    link.href = URL.createObjectURL(new Blob(['\uFEFF', lines.join('\r\n')], {type: 'text/csv;charset=utf-8'}));
+    link.download = 'visual-comparison.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  };
 
   function replace(items, index, entry) {
     items[index]?.bitmap.close();
@@ -138,6 +163,8 @@ function compareImages(token, initialWidth = '1366') {
       if (!file) return;
       const activeDevice = device.input.value;
       const selected = profiles.get(activeDevice);
+      loading++;
+      syncButtons();
       input.disabled = true;
       let bitmap;
       try {
@@ -157,7 +184,9 @@ function compareImages(token, initialWidth = '1366') {
         if (!closed) notice.textContent = error.message;
       } finally {
         bitmap?.close();
+        loading--;
         input.disabled = capturing;
+        syncButtons();
       }
     };
     return {canvas, info, input, download};
@@ -208,30 +237,35 @@ function compareImages(token, initialWidth = '1366') {
         if (!measurement) {
           const pixels = context.getImageData(0, 0, stacked.width, stacked.height).data;
           let different = 0;
+          let above16 = 0;
+          let sum = 0;
           for (let offset = 0; offset < pixels.length; offset += 4) {
-            if (pixels[offset] || pixels[offset + 1] || pixels[offset + 2]) different++;
+            const max = Math.max(pixels[offset], pixels[offset + 1], pixels[offset + 2]);
+            if (max) different++;
+            if (max > 16) above16++;
+            sum += pixels[offset] + pixels[offset + 1] + pixels[offset + 2];
           }
-          measurement = {different, total: pixels.length / 4};
+          const total = pixels.length / 4;
+          measurement = {different, total, above16, mean: Number((sum / (3 * total)).toFixed(3))};
+          measuredDifferences.set(device.input.value, measurement);
         }
         difference = `Различаются ${measurement.different.toLocaleString('ru')} из ${measurement.total.toLocaleString('ru')} пикселей.`;
+        difference += ` Разница больше 16 из 255 хотя бы в одном канале у ${measurement.above16.toLocaleString('ru')} пикселей.`;
+        difference += ` Среднее отклонение канала RGB — ${measurement.mean.toLocaleString('ru')} из 255.`;
       }
     } else if (stacked.width) {
       stacked.width = 0;
     }
+    syncButtons();
     notice.textContent = capturing ? 'Создаём два PNG в Chromium…'
       : !original || !reconstructed ? 'Добавьте два снимка для выбранного профиля.'
       : !sameSize && stackedMode ? 'Для наложения и различий нужны снимки одинакового размера.'
       : difference ? 'Чёрные пиксели совпадают. ' + difference : '';
   }
 
-  async function takeScreenshots() {
-    const width = device.input.value;
+  async function captureProfile(width) {
     const target = profiles.get(width);
-    capturing = capture.disabled = true;
-    slots.forEach(({input}) => { input.disabled = true; });
-    update();
     const prepared = [];
-    let failure;
     try {
       const pair = await api('import-capture/screenshots', {token, width: Number(width)});
       if (closed) return;
@@ -245,27 +279,48 @@ function compareImages(token, initialWidth = '1366') {
         prepared.splice(0).forEach((entry, index) => replace(target, index, entry));
         measuredDifferences.set(width, pair.difference);
       }
-    } catch (error) {
-      failure = error.message;
     } finally {
       for (const entry of prepared) entry.bitmap.close();
-      capturing = capture.disabled = false;
+    }
+  }
+
+  async function takeScreenshots(widths) {
+    if (capturing || loading) return;
+    capturing = device.input.disabled = true;
+    slots.forEach(({input}) => { input.disabled = true; });
+    update();
+    const failures = [];
+    try {
+      for (const width of widths) {
+        if (closed) break;
+        notice.textContent = 'Создаём снимки для ширины ' + width + ' px…';
+        try {
+          await captureProfile(width);
+        } catch (error) {
+          const retained = measuredDifferences.has(width) ? ' Сохранён предыдущий результат.' : '';
+          failures.push(width + ' px — ' + error.message + retained);
+        }
+      }
+    } finally {
+      capturing = device.input.disabled = false;
       slots.forEach(({input}) => { input.disabled = false; });
       if (!closed) {
         update();
-        if (failure) notice.textContent = failure;
+        if (failures.length) notice.textContent = failures.join(' ');
+        else if (widths.length > 1) notice.textContent += ' Готово профилей: ' + widths.length + '.';
       }
     }
   }
 
-  if (capture) capture.onclick = takeScreenshots;
+  if (capture) capture.onclick = () => takeScreenshots([device.input.value]);
+  batch.onclick = () => takeScreenshots([...profiles.keys()]);
   device.input.onchange = mode.input.onchange = slider.oninput = update;
   openComparison(token ? 'PNG-снимки после импорта' : 'Визуальное сравнение сайтов', [controls, notice, grid, stacked], () => {
     closed = true;
     for (const items of profiles.values()) for (const item of items) item?.bitmap.close();
   });
   update();
-  if (capture) takeScreenshots();
+  if (capture) takeScreenshots([device.input.value]);
 }
 
 $('visual-comparison').onclick = () => compareImages();

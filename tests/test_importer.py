@@ -67,6 +67,7 @@ class ImportTests(unittest.TestCase):
               ]), self.assertRaisesRegex(ValueError, 'публичные IP')):
             fetch_html('https://example.org/')
         open_https.assert_called_once()
+        self.assertEqual([call.args[0] for call in connection.sock.settimeout.call_args_list], [15, 5])
         connection.close.assert_called_once()
 
     def test_url_rejects_wrong_content_type_and_oversized_html(self):

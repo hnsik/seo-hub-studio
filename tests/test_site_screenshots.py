@@ -31,15 +31,18 @@ class ScreenshotTests(TestCase):
         from html import escape
 
         session = BrowserSession(Mock())
-        session.call = Mock(side_effect=[{'frameTree': {'frame': {'id': 'main'}}}, {}])
+        session.call = Mock(side_effect=[{'frameTree': {'frame': {'id': 'main'}}}, {},
+                                         {'executionContextId': 3}, {}])
         session.capture_when_ready = Mock(return_value='PNG')
         content = '<p>' + 'Я' * 70000 + '</p>'
         self.assertEqual(session.photograph_embedded(content, 390, 844, direct=True), 'PNG')
         request = session.call.call_args
-        self.assertEqual(request.args, ('Page.setDocumentContent',))
-        self.assertEqual(request.kwargs['frameId'], 'main')
-        self.assertIn(escape(EMBEDDED_POLICY, quote=True), request.kwargs['html'])
-        self.assertTrue(request.kwargs['html'].endswith(content))
+        self.assertEqual(request.args, ('Runtime.callFunctionOn',))
+        self.assertEqual(request.kwargs['executionContextId'], 3)
+        document = request.kwargs['arguments'][0]['value']
+        self.assertIn(escape(EMBEDDED_POLICY, quote=True), session.call.call_args_list[1].kwargs['html'])
+        self.assertIn(escape(EMBEDDED_POLICY, quote=True), document)
+        self.assertTrue(document.endswith(content))
 
     def test_repeated_disconnect_reports_document_and_limits_retries(self):
         from site_screenshots import CaptureDisconnected, embedded_pair
@@ -86,7 +89,7 @@ class ScreenshotTests(TestCase):
         modified = original.copy()
         modified.putpixel((0, 0), (0, 0, 1))
         modified.putpixel((1, 1), (1, 2, 3))
-        self.assertEqual(pixel_difference(png(original), png(modified), 2, 2), {'different': 2, 'total': 4})
+        self.assertEqual(pixel_difference(png(original), png(modified), 2, 2), {'different': 2, 'total': 4, 'above16': 0, 'mean': 0.583})
         with self.assertRaisesRegex(ValueError, 'не соответствует'):
             pixel_difference(png(original), png(modified), 2, 3)
 
