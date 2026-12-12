@@ -3,7 +3,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from hashlib import sha256
 import json
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 from uuid import uuid4
 
 import content_gap
@@ -12,7 +12,7 @@ from keywords import STOP, tokens
 from render import canonical, external, page_data, render
 
 class Scan(Document):
-    def __init__(self):
+    def __init__(self, address=""):
         super().__init__()
         self.canonical = ''
         self.viewport = False
@@ -20,10 +20,43 @@ class Scan(Document):
         self.link_count = 0
         self.image_count = 0
         self.no_alt = 0
+        self.address = address
+        self.origin = urlsplit(address)
+        self.paths = set()
+        self.fragments = set()
+        self.languages = set()
+        self.technology = set()
+        self.structure = Counter()
+        self.structured = False
+
+    def destination(self, href):
+        try:
+            target = urlsplit(urljoin(self.address, href))
+        except ValueError:
+            return
+        if target.scheme not in ('http', 'https') or target.hostname != self.origin.hostname:
+            return
+        if target.path == self.origin.path and target.query == self.origin.query:
+            if target.fragment:
+                self.fragments.add(target.fragment)
+        elif target.path != self.origin.path:
+            self.paths.add(target.path)
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
         data = dict(attrs)
+        if tag == 'script' and (data.get('type') or '').strip().lower() == 'application/ld+json':
+            self.structured = True
+        if tag == 'link' and data.get('href') and 'alternate' in (data.get('rel') or '').lower().split():
+            language = (data.get('hreflang') or '').strip().lower()
+            if language and len(language) <= 35 and language.replace('-', '').isalnum():
+                self.languages.add(language)
+        if tag in ('link', 'script', 'img'):
+            path = data.get('src') or data.get('href') or ''
+            if '/wp-content/' in path:
+                self.technology.add('WordPress')
+            if '/_next/' in path:
+                self.technology.add('Next.js')
         if tag == 'link' and 'canonical' in (data.get('rel') or '').lower().split() and not self.canonical:
             self.canonical = (data.get('href') or '')[:2000]
         if tag == 'meta':
@@ -33,14 +66,17 @@ class Scan(Document):
             elif name == 'robots':
                 self.robots = (data.get('content') or '')[:200]
         if not self.hidden:
+            if tag in ('h1', 'h2', 'nav', 'details', 'table'):
+                self.structure[tag] += 1
             if tag == 'a' and data.get('href'):
                 self.link_count += 1
+                self.destination(data['href'])
             elif tag == 'img':
                 self.image_count += 1
                 self.no_alt += int('alt' not in data)
 
 def parse_html(html, address):
-    scan = Scan()
+    scan = Scan(address)
     scan.feed(html)
     scan.close()
     scan.finish()
@@ -58,6 +94,10 @@ def parse_html(html, address):
         'links': scan.link_count, 'images': scan.image_count, 'missing_alt': scan.no_alt,
         'fingerprint': sha256(' '.join(words).encode()).hexdigest(),
         'terms': dict(candidates.most_common(200)),
+        'language': scan.lang, 'alternates': ', '.join(sorted(scan.languages)),
+        'technology': ', '.join(sorted(scan.technology)), 'structured': scan.structured,
+        'paths': len(scan.paths), 'fragments': len(scan.fragments),
+        **{tag: scan.structure[tag] for tag in ('h1', 'h2', 'nav', 'details', 'table')},
     }
 
 def summarize(html, address):
@@ -139,3 +179,24 @@ def store_snapshot(db, project_id, address, report):
                   SELECT id FROM competitor_snapshots WHERE project_id=?
                   ORDER BY created DESC, id DESC LIMIT 100)''', (project_id, project_id))
     return dict(result, created=created, snapshot=snapshot)
+
+
+def reference_summary(db, project_id):
+    snapshots = db.execute('''SELECT requested, created, payload FROM competitor_snapshots
+                              WHERE project_id=? ORDER BY created DESC, id DESC LIMIT 100''', (project_id,))
+    seen = set()
+    rows = []
+    for snapshot in snapshots:
+        report = json.loads(snapshot['payload'])
+        key = snapshot['requested'], report.get('input', 'url')
+        if key in seen:
+            continue
+        seen.add(key)
+        public = report['public']
+        fields = ('address', 'title', 'language', 'alternates', 'h1', 'h2', 'nav', 'details', 'table',
+                  'paths', 'fragments', 'words', 'images', 'missing_alt', 'viewport', 'structured', 'technology')
+        row = {field: public.get(field) for field in fields}
+        for field in ('canonical', 'description'):
+            row[field] = bool(public[field]) if field in public else None
+        rows.append(dict(row, requested=key[0], source=key[1], created=snapshot['created']))
+    return rows

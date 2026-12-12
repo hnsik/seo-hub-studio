@@ -19,7 +19,8 @@ $('competitors').onclick = action(async () => {
   fileLabel.append(file);
   const compareFile = element('button', 'Сравнить файл');
   const controls = element('div', undefined, 'segments');
-  controls.append(scan, compareFile, history);
+  const references = element('button', 'Сводка референсов');
+  controls.append(scan, compareFile, history, references);
   const summary = element('p');
   summary.setAttribute('role', 'status');
   const display = element('div', undefined, 'geo-table');
@@ -87,14 +88,58 @@ $('competitors').onclick = action(async () => {
     summary.textContent = `${data.public.address} · ${new Date(data.created).toLocaleString()} · ${change}`;
   }
 
+  function compareReferences(rows) {
+    if (!rows.length) {
+      summary.textContent = 'Сначала сравните публичную страницу или HTML-файл.';
+      return;
+    }
+    const columns = [
+      ['requested', 'Исходный URL'], ['source', 'Источник'], ['created', 'Дата UTC'], ['address', 'Конечный URL'],
+      ['title', 'Title'], ['language', 'Язык'], ['alternates', 'Hreflang'], ['h1', 'H1'], ['h2', 'H2'],
+      ['nav', 'Меню nav'], ['details', 'Секции details'], ['table', 'Таблицы'], ['paths', 'Другие пути сайта'],
+      ['fragments', 'Якоря'], ['words', 'Слова в блоках'], ['images', 'Изображения'], ['missing_alt', 'Без alt'],
+      ['viewport', 'Viewport'], ['description', 'Description'], ['canonical', 'Canonical'],
+      ['structured', 'JSON-LD'], ['technology', 'Признаки технологий']
+    ];
+    const table = element('table');
+    const header = table.createTHead().insertRow();
+    for (const [, title] of columns) header.append(element('th', title));
+    const body = table.createTBody();
+    for (const item of rows) {
+      const row = body.insertRow();
+      for (const [field] of columns) {
+        const value = item[field];
+        row.insertCell().textContent = typeof value === 'boolean' ? (value ? 'Да' : 'Нет') : (String(value ?? '') || '—');
+      }
+    }
+    const download = element('button', 'Скачать сводку CSV');
+    download.onclick = () => {
+      const quote = cell => {
+        const value = cell.textContent;
+        const safe = /^[=+@-]/.test(value.trimStart()) ? "'" + value : value;
+        return '"' + safe.replaceAll('"', '""') + '"';
+      };
+      const lines = Array.from(table.rows, row => Array.from(row.cells, quote).join(','));
+      const link = element('a');
+      link.href = URL.createObjectURL(new Blob(['\uFEFF', lines.join('\r\n')], {type: 'text/csv;charset=utf-8'}));
+      link.download = 'references.csv';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    };
+    summary.textContent = 'Последние снимки по каждому URL и типу источника: ' + rows.length +
+      '. Прочерк означает отсутствие данных. Пути и якоря подсчитаны по ссылкам в HTML.';
+    display.append(download, table);
+  }
+
   async function request(endpoint, data, upload) {
-    scan.disabled = compareFile.disabled = history.disabled = true;
+    scan.disabled = compareFile.disabled = references.disabled = history.disabled = true;
     display.replaceChildren();
     summary.textContent = 'Обработка…';
     try {
       const params = {id: project.id, url: input.value.trim(), ...data};
       const result = upload ? await api(endpoint + '?' + new URLSearchParams(params), upload, true) : await api(endpoint, params);
-      if (!Array.isArray(result)) report(result);
+      if (endpoint === 'competitors/references') compareReferences(result);
+      else if (!Array.isArray(result)) report(result);
       else {
         display.replaceChildren(...result.map(item => {
           const button = element('button', new Date(item.created).toLocaleString());
@@ -104,7 +149,7 @@ $('competitors').onclick = action(async () => {
         summary.textContent = result.length ? 'Выберите сохранённый отчёт' : 'Снимков для URL пока нет.';
       }
     } catch (error) { summary.textContent = error.message; }
-    finally { scan.disabled = compareFile.disabled = history.disabled = false; }
+    finally { scan.disabled = compareFile.disabled = references.disabled = history.disabled = false; }
   }
 
   scan.onclick = () => request('competitors/scan', {page: slug});
@@ -112,6 +157,7 @@ $('competitors').onclick = action(async () => {
     if (!file.files[0]) { summary.textContent = 'Выберите файл HTML.'; return; }
     request('competitors/file', {page: slug}, file.files[0]);
   };
+  references.onclick = () => request('competitors/references', {});
   history.onclick = () => request('competitors/history', {});
   dialog('Сравнение страниц и история', [
     element('small', 'Сравнивается статический HTML. Слова для проверки не являются оценкой позиций, спроса или рекомендацией к публикации.'),

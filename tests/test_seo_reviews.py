@@ -34,6 +34,29 @@ class SeoReviewTests(unittest.TestCase):
                                               block('links', 'Related', 'Home|index.html')])]
         self.project = self.store.save(self.project['id'], self.project, self.project['revision'])
 
+    def test_reference_summary_keeps_latest_per_source_and_project(self):
+        html = b"""<html lang="en"><head><title>Review</title>
+            <link rel="alternate" hreflang="en-GB" href="/en">
+            <script type="application/ld+json">{}</script></head><body>
+            <h1>Report</h1><nav><a href="#part">A</a><a href="/more">B</a>
+            <a href="/more#other">C</a><a href="https://other.example/x">D</a></nav>
+            <details><summary>Question</summary></details><img src="/_next/test.png"></body></html>"""
+        address, report = competitors.capture(self.project, self.store.assets, {'url': BASE}, html)
+        ident = self.project['id']
+        with self.store.connect() as db:
+            for kind in ('url', 'html', 'html'):
+                competitors.store_snapshot(db, ident, address, dict(report, input=kind))
+            self.assertEqual(competitors.reference_summary(db, 'other'), [])
+        with self.store.connect() as db:
+            rows = competitors.reference_summary(db, ident)
+        self.assertEqual([row['source'] for row in rows], ['html', 'url'])
+        for row in rows:
+            self.assertEqual([row[k] for k in ('paths', 'fragments', 'nav', 'details', 'h1')], [1] * 5)
+            self.assertEqual(row['alternates'], 'en-gb')
+            self.assertTrue(row['structured'])
+            self.assertEqual(row['technology'], 'Next.js')
+            self.assertNotIn('terms', row)
+
     def test_topic_plan_is_attributed_persistent_and_isolated(self):
         source = ('<html lang="en"><h2>Orbital toolkit</h2><p>Longer explanation.</p>'
                   '<details><summary>=What lunar telescope?</summary><p>An answer.</p></details>'

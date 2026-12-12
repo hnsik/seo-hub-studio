@@ -973,6 +973,10 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 result = competitors.export_plan(db, project['id'], data.get('snapshot'))
             return self.reply(result, 'text/csv; charset=utf-8', download='content-plan.csv')
+        if path == '/api/competitors/references':
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                return self.json(competitors.reference_summary(db, project['id']))
         if path == '/api/competitors/history':
             project = store.get(data.get('id'))
             with store.connect() as db:

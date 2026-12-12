@@ -176,6 +176,15 @@ class BrowserTests(unittest.TestCase):
             with page.expect_download() as download:
                 panel.get_by_role('button', name='Скачать контент-план CSV').click()
             self.assertIn('Lunar dust?', download.value.path().read_text('utf-8-sig'))
+            panel.get_by_role('button', name='Сводка референсов').click()
+            expect(panel.locator('tbody tr')).to_have_count(1)
+            with page.expect_download() as summary:
+                panel.get_by_role('button', name='Скачать сводку CSV').click()
+            import csv
+            with summary.value.path().open(encoding='utf-8-sig', newline='') as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(rows[0]['Исходный URL'], BASE)
+            self.assertEqual(rows[0]['H2'], '1')
             panel.get_by_role('button', name='Закрыть', exact=True).click()
             page.locator('#cannibalization').click()
             report = '\n'.join((HEADER, observation(QUERY, ''), observation(QUERY + ' guide', 'manual.html'))).encode()
