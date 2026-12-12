@@ -54,6 +54,37 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_experiment_report_reopens_and_withholds_small_sample_winner(self):
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.locator('#experiments').click()
+            panel = page.get_by_role('dialog', name='A/B-тесты')
+            for label, value in [('Посетители A', '50'), ('Посетители B', '50'),
+                                 ('Достигли цели A', '0'), ('Достигли цели B', '50')]:
+                panel.get_by_label(label, exact=True).fill(value)
+            panel.get_by_role('button', name='Рассчитать и сохранить').click()
+            expect(panel.get_by_role('status')).to_contain_text('Недостаточная выборка')
+            page.reload()
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.locator('#experiments').click()
+            panel.get_by_label('История A/B-тестов').select_option(index=1)
+            expect(panel.get_by_role('status')).to_contain_text('Недостаточная выборка')
+            expect(panel.locator('tbody tr')).to_have_count(2)
+            with page.expect_download() as result:
+                panel.get_by_role('button', name='Скачать отчёт A/B в CSV').click()
+            self.assertIn(',small', result.value.path().read_text())
+            stamp = panel.get_by_label('Начало по UTC').input_value()
+            csv_data = f'date,visitor,variant,conversion\n{stamp},one,A,1\n{stamp},two,B,0'
+            panel.locator('input[type=file]').set_input_files(
+                dict(name='visits.csv', mimeType='text/csv', buffer=csv_data.encode()))
+            expect(panel.get_by_role('status')).to_contain_text('Счётчики заполнены')
+            expect(panel.get_by_label('Достигли цели A')).to_have_value('1')
+            expect(panel.get_by_label('Достигли цели B')).to_have_value('0')
+            browser.close()
+
     def test_keyword_structure_draft_reopens_without_modifying_page(self):
         with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

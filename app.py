@@ -39,6 +39,7 @@ from provider_errors import QuotaExhausted
 import ai_images
 import design_reconstruction
 import analytics
+import experiments
 import cannibalization
 import traffic_analytics
 import cloudflare_pages
@@ -444,7 +445,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/compliance.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/desktop-updates.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/api-spend.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/experiments.js', '/compliance.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/desktop-updates.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/api-spend.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js', '/research-sources.js',
                         '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
@@ -530,6 +531,9 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 analytics.save_query_pages(db, project['id'], report)
             return self.json(cannibalization.compare(project, directory, report))
+        if path == '/api/experiments/observations':
+            params = [query.get(key, [''])[0] for key in ('metric', 'start', 'end')]
+            return self.json(experiments.read_observations(self.read(4 * 1024 * 1024), *params))
         if path == '/api/competitors/file':
             params = {key: values[0] for key, values in query.items()}
             project = store.get(params.get('id'))
@@ -764,6 +768,14 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 report = cannibalization.saved(db, project['id'])
             return self.json(cannibalization.compare(project, directory, report) if report else None)
+        if path == '/api/experiments/record':
+            with store.connect() as db:
+                report = experiments.record(db, data)
+            return self.json(report)
+        if path == '/api/experiments/history':
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                return self.json(experiments.history(db, project['id']))
         if path == '/api/analytics/load':
             ident = store.get(data.get('id'))['id']
             provider = analytics.field(data, 'provider')
@@ -1402,6 +1414,7 @@ def make_server(root, port=0, open_profile=None):
         deployment_checks.create_tables(db)
         batch_publish.create_tables(db)
         analytics.create_tables(db)
+        experiments.create_tables(db)
         traffic_analytics.create_tables(db)
         ai_content.create_tables(db)
         mcp_proposals.create_tables(db)
