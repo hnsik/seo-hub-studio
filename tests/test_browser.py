@@ -56,6 +56,70 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_theme_preview_image_presets_and_apply(self):
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.locator('#theme-studio').click()
+            panel = page.get_by_role('dialog', name='Генератор тем')
+            panel.get_by_label('Изображение или снимок экрана').set_input_files(
+                Path(__file__).resolve().parents[1] / 'web/assets/crash.webp')
+            panel.get_by_role('button', name='Создать тему').click()
+            expect(panel).to_contain_text('Исходные цвета')
+            expect(panel).to_contain_text('Контраст текста')
+            preview = panel.frame_locator('iframe[title="Предпросмотр темы"]')
+            expect(preview.locator('h1')).to_have_text('Aviamasters')
+            background = preview.locator('body').evaluate('node => getComputedStyle(node).backgroundColor')
+            panel.get_by_label('Название пресета темы').fill('Северное сияние')
+            panel.get_by_role('button', name='Сохранить пресет темы').click()
+            expect(panel.get_by_role('status')).to_have_text('Тема сохранена.')
+            page.reload(wait_until='networkidle')
+            page.locator('#theme-studio').click()
+            panel.get_by_label('Сохранённая тема').select_option(label='Северное сияние')
+            apply = panel.get_by_role('button', name='Применить тему')
+            apply.click()
+            expect(panel.get_by_role('status')).to_contain_text('подтвердите применение')
+            panel.get_by_label('Подтверждаю применение темы к отмеченным проектам').check()
+            apply.click()
+            expect(panel).to_have_count(0)
+            page.reload(wait_until='networkidle')
+            expect(page.frame_locator('#preview').locator('body')).to_have_css('background-color', background)
+            browser.close()
+
+    def test_design_assistant_previews_rejects_applies_and_reopens(self):
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            store = server.store
+            original = store.get(next(item['id'] for item in store.list() if item['name'] == 'Aviamasters'))
+            page.locator('#design-assistant').click()
+            panel = page.get_by_role('dialog', name='Помощник по дизайну')
+            expect(panel.get_by_label('Ключ API')).to_be_hidden()
+            panel.get_by_role('button', name='Добавь таблицу характеристик').click()
+            prepare = panel.get_by_role('button', name='Подготовить изменения')
+            prepare.click()
+            preview = panel.frame_locator('iframe[title="Предложенный дизайн"]')
+            expect(preview.locator('.data_table h2')).to_be_visible()
+            panel.get_by_role('button', name='Отклонить изменения').click()
+            self.assertEqual(store.get(original['id']), original)
+            panel.get_by_label('Команды дизайна').fill('Акцент #088574\nДобавь страницу Контакты')
+            prepare.click()
+            panel.get_by_label('Страница предпросмотра').select_option('page-1')
+            expect(preview.locator('h1')).to_have_text('Контакты')
+            panel.get_by_role('button', name='Применить с сохранением версии').click()
+            expect(panel).to_have_count(0)
+            expect(page.frame_locator('#preview').locator('h1')).to_have_text('Контакты')
+            page.reload(wait_until='networkidle')
+            saved = store.get(original['id'])
+            self.assertEqual(saved['accent'], '#088574')
+            self.assertTrue(saved['pages'][0]['noindex'])
+            self.assertEqual(store.snapshot(original['id'], original['revision']), original)
+            browser.close()
+
     def test_local_trial_counts_one_visitor_then_exports_and_imports_results(self):
         with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

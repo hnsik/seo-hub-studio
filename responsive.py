@@ -1,6 +1,8 @@
 """Validated per-breakpoint block settings shared by preview, export and audits."""
 import re
 
+import theme_tokens
+
 from animations import animation_css, clean_animation
 from backgrounds import clean_layers
 from block_catalog import FIXED_ORDER_TYPES, HERO_TYPES, MAX_CONTAINER_DEPTH
@@ -73,9 +75,11 @@ def clean_colors(raw, keys):
 
 
 def clean_theme_style(raw):
-    if not isinstance(raw, dict) or set(raw) - {*THEME_COLORS, 'font', 'device_colors'}:
+    if not isinstance(raw, dict) or set(raw) - {*THEME_COLORS, 'font', 'device_colors', 'decoration'}:
         raise ValueError('Некорректные глобальные стили сайта.')
     settings = clean_colors(raw, THEME_COLORS)
+    if 'decoration' in raw:
+        settings['decoration'] = theme_tokens.decoration(raw['decoration'])
     profiles = raw.get('device_colors', {})
     if not isinstance(profiles, dict) or set(profiles) - {'mobile', 'tablet'}:
         raise ValueError('Выберите профиль смартфона или планшета для цветов сайта.')
@@ -292,7 +296,7 @@ def theme_styles(settings):
     for device, palette in settings.get('device_colors', {}).items():
         declarations = ';'.join(f'{color_variables[key]}:{value}' for key, value in palette.items())
         root += f'@media {QUERIES[device]}{{:root{{{declarations}}}}}'
-    return root + ''.join(link_states('.site', settings))
+    return root + theme_tokens.css(settings.get('decoration')) + ''.join(link_states('.site', settings))
 
 
 def styles(blocks):

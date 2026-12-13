@@ -88,7 +88,7 @@ $('experiments').onclick = action(async () => {
     file.value = '';
     clearCounts();
     const params = new URLSearchParams({metric: metric.value, start: start.value, end: end.value});
-    const controls = [...form.elements, ...fields.querySelectorAll("input,select"), archive];
+    const controls = [...$('dialog-body').querySelectorAll('input, select, button')];
     const disabled = controls.map(control => control.disabled);
     controls.forEach(control => { control.disabled = true; });
     output.replaceChildren();
