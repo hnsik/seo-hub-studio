@@ -12,6 +12,9 @@ def create_tables(db):
         project TEXT NOT NULL, digest TEXT NOT NULL, created TEXT NOT NULL,
         report TEXT NOT NULL, PRIMARY KEY(project, digest)
     )''')
+    db.execute('''CREATE TABLE IF NOT EXISTS experiment_plans (
+        trial TEXT PRIMARY KEY, project TEXT NOT NULL, plan TEXT NOT NULL
+    )''')
 
 
 def integer(data, key, minimum, maximum):
@@ -36,14 +39,14 @@ def outcome(data):
                 low=max(0, center-radius), high=min(1, center+radius))
 
 
-def compare(data, today):
+def settings(data):
     try:
         start = date.fromisoformat(data['start'])
         end = date.fromisoformat(data['end'])
     except (KeyError, TypeError, ValueError) as exc:
         raise ValueError('Укажите начало и конец наблюдения.') from exc
-    if start > end or start > today:
-        raise ValueError('Проверьте порядок дат и начало наблюдения.')
+    if start > end:
+        raise ValueError('Дата окончания должна быть не раньше начала наблюдения.')
     metric = data.get('metric')
     if metric not in ('conversion', 'click', 'fast'):
         raise ValueError('Выберите метрику.')
@@ -52,6 +55,15 @@ def compare(data, today):
         raise ValueError('Выберите предмет сравнения.')
     minimum = integer(data, 'minimum', 30, 10**9)
     split = integer(data, 'split', 1, 99)
+    return dict(start=start.isoformat(), end=end.isoformat(), metric=metric, dimension=dimension,
+                minimum=minimum, split=split)
+
+
+def compare(data, today):
+    plan = settings(data)
+    if plan['start'] > today.isoformat():
+        raise ValueError('Проверьте начало наблюдения.')
+    minimum, split = plan['minimum'], plan['split']
     a, b = outcome(data.get('a')), outcome(data.get('b'))
     # Newcombe's interval for the difference of two independent proportions.
     delta = b['rate'] - a['rate']
@@ -62,7 +74,7 @@ def compare(data, today):
     imbalance = abs(a['visitors'] - total*expected) > 3*sqrt(total*expected*(1-expected))
     if min(a['visitors'], b['visitors']) < minimum:
         status = 'small'
-    elif end >= today:
+    elif plan['end'] >= today.isoformat():
         status = 'active'
     elif imbalance:
         status = 'imbalance'
@@ -72,17 +84,25 @@ def compare(data, today):
         status = 'a'
     else:
         status = 'uncertain'
-    return dict(a=a, b=b, split=split, minimum=minimum, start=start.isoformat(), end=end.isoformat(),
-                metric=metric, dimension=dimension, delta=delta, low=low, high=high, status=status,
+    return dict(plan, a=a, b=b, delta=delta, low=low, high=high, status=status,
                 actual=a['visitors']/total, imbalance=imbalance)
 
 
 def record(db, data):
     now = datetime.now(UTC)
     report = compare(data, now.date())
+    db.execute('BEGIN IMMEDIATE')
+    for key, project in projects(db, data).items():
+        report[key].update(project)
+    return save_report(db, report, now)
+
+
+def projects(db, data):
+    if not all(isinstance(data.get(key), dict) for key in ('a', 'b')):
+        raise ValueError('Выберите варианты A и B.')
     if data['a'].get('id') == data['b'].get('id'):
         raise ValueError('Выберите два разных проекта.')
-    db.execute('BEGIN IMMEDIATE')
+    selected = {}
     for key in ('a', 'b'):
         item = data[key]
         if not isinstance(item.get('id'), str):
@@ -90,7 +110,11 @@ def record(db, data):
         row = db.execute('SELECT id,name,revision FROM projects WHERE id=?', (item['id'],)).fetchone()
         if not row or type(item.get('revision')) is not int or row['revision'] != item['revision']:
             raise Conflict('Версия проекта изменилась. Откройте сравнение заново.')
-        report[key].update(dict(row))
+        selected[key] = dict(row)
+    return selected
+
+
+def save_report(db, report, now):
     payload = json.dumps(report, ensure_ascii=False, sort_keys=True)
     digest = sha256(payload.encode()).hexdigest()
     project = report['a']['id']

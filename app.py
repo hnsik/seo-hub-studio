@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 from shutil import copyfileobj
 from sqlite3 import Error as SQLiteError
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 import threading
 from urllib.parse import parse_qs
 from urllib.parse import urlsplit
@@ -40,6 +40,7 @@ import ai_images
 import design_reconstruction
 import analytics
 import experiments
+import experiment_sites
 import cannibalization
 import traffic_analytics
 import cloudflare_pages
@@ -768,6 +769,24 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 report = cannibalization.saved(db, project['id'])
             return self.json(cannibalization.compare(project, directory, report) if report else None)
+        if path == '/api/experiments/package':
+            with TemporaryFile() as stream:
+                experiment_sites.write_package(store, data, stream)
+                size = stream.tell()
+                stream.seek(0)
+                return self.reply(stream, 'application/zip', download='ab-site.zip', file_size=size)
+        if path == '/api/experiments/start':
+            return self.json(self.server.experiment_preview.start(store, data))
+        if path == '/api/experiments/status':
+            return self.json(self.server.experiment_preview.status())
+        if path == '/api/experiments/stop':
+            self.server.experiment_preview.stop(data.get('trial'))
+            return self.json(None)
+        if path == '/api/experiments/results':
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                report = experiment_sites.import_results(db, project['id'], data.get('result'))
+            return self.json(report)
         if path == '/api/experiments/record':
             with store.connect() as db:
                 report = experiments.record(db, data)
@@ -1370,6 +1389,11 @@ class Handler(BaseHTTPRequestHandler):
 class StudioServer(ThreadingHTTPServer):
     request_queue_size = 64
 
+    def server_close(self):
+        if hasattr(self, 'experiment_preview'):
+            self.experiment_preview.close()
+        super().server_close()
+
     def serve_forever(self, poll_interval=0.5):
         stop = threading.Event()
         monitors = [threading.Thread(target=target, args=(self.store, stop), daemon=True)
@@ -1392,6 +1416,7 @@ def make_server(root, port=0, open_profile=None):
     server = StudioServer(('127.0.0.1', port), Handler)
     server.store = Store(root)
     server.open_profile = open_profile
+    server.experiment_preview = experiment_sites.Preview()
     server.profile_archive_lock = threading.Lock()
     server.profile_scheduler = profile_schedule.Scheduler(server.store, server.profile_archive_lock)
     server.ai_image_drafts = ai_images.Drafts()

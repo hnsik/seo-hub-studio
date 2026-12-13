@@ -10,7 +10,7 @@ from io import BytesIO
 from block_catalog import IMAGE_LIST_TYPES, FIXED_ORDER_TYPES, HERO_TYPES, VARIANTS, shared_container_depth
 from animations import watches_viewport
 from backgrounds import background_assets, background_motion, layer_css
-from block_markup import code_fragment, html_frame, rich_text, style_tag, table_rows
+from block_markup import code_fragment, html_frame, rich_text, semantic_markup, semantic_table, style_tag, table_rows
 from page_code import css_error
 from demo import demo_enabled, demo_markup
 from icons import svg_icon
@@ -405,21 +405,28 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
             sections.append(f'{prefix}>{heading}<ul>{columns}</ul></section>')
         elif kind == 'rich_text':
             sections.append(f'{prefix}>{heading}{rich_text(b["body"])}{button}</section>')
-        elif kind == 'custom_html':
-            css = b.get('code', {}).get('css') if 'code' in b else None
-            frame = html_frame(b['body'], b['title'], page['lang'], css) if b['body'].strip() else ''
-            sections.append(f'{prefix}>{heading}{frame}</section>')
-        elif kind == 'data_table':
-            rows = table_rows(b['body'])
-            header = ''
-            if rows and b['kind'] == 'data_table':
-                cells = ''.join(f'<th scope="col">{escape(value)}</th>' for value in rows.pop(0))
-                header = f'<thead><tr>{cells}</tr></thead>'
-            content = [''.join(f'<td>{escape(value)}</td>' for value in row) for row in rows]
-            body_rows = ''.join(f'<tr>{row}</tr>' for row in content)
-            table_label = title or 'Table'
-            sections.append(f'{prefix}>{heading}<div class="table-scroll" tabindex="0" role="region" aria-label="{table_label}">'
-                            f'<table>{header}<tbody>{body_rows}</tbody></table></div></section>')
+        elif kind in ('custom_html', 'data_table'):
+            table = semantic_table(b)
+            markup = None
+            if table is not None:
+                markup = semantic_markup(table)
+            elif kind == 'data_table':
+                rows = table_rows(b['body'])
+                header = ''
+                if rows and b['kind'] == 'data_table':
+                    cells = ''.join(f'<th scope="col">{escape(value)}</th>' for value in rows.pop(0))
+                    header = f'<thead><tr>{cells}</tr></thead>'
+                content = [''.join(f'<td>{escape(value)}</td>' for value in row) for row in rows]
+                body_rows = ''.join(f'<tr>{row}</tr>' for row in content)
+                markup = f'<table>{header}<tbody>{body_rows}</tbody></table>'
+            else:
+                css = b.get('code', {}).get('css') if 'code' in b else None
+                frame = html_frame(b['body'], b['title'], page['lang'], css) if b['body'].strip() else ''
+                sections.append(f'{prefix}>{heading}{frame}</section>')
+            if markup is not None:
+                table_label = title or 'Table'
+                sections.append(f'{prefix}>{heading}<div class="table-scroll" tabindex="0" role="region" aria-label="{table_label}">'
+                                f'{markup}</div></section>')
         elif kind == 'date':
             stamp = b['body'].strip()
             try:

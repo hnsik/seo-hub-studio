@@ -61,3 +61,22 @@ class AutoResponsiveTests(TestCase):
             changed = apply(store, dict(data, groups=['tables']))
             self.assertEqual(changed['blocks'][0]['layout']['mobile']['table_phone'], 'scroll')
             self.assertEqual(changed['blocks'][0]['body'], saved['blocks'][0]['body'])
+
+    def test_imported_table_preserves_structure_and_escapes_text_in_site(self):
+        from block_markup import semantic_table
+        with TemporaryDirectory() as directory:
+            store = Store(directory)
+            table = block('custom_html', 'Rates', '<table><tr><th scope="row" rowspan="2">Group</th>'
+                          '<td>&lt;img&gt;</td></tr><tr><td colspan="2">Cost</td></tr></table>')
+            saved = store.create(project('Table', '', '#112233', '#654880', [table]))
+            data = dict(id=saved['id'], revision=saved['revision'], page='', groups=['tables'])
+            changed = apply(store, data)
+            markup = site_files(changed, store.assets)['index.html']
+            self.assertIn(b'<th rowspan="2" scope="row">Group</th>', markup)
+            self.assertIn(b'<td colspan="2">Cost</td>', markup)
+            self.assertIn(b'<td>&lt;img&gt;</td>', markup)
+            self.assertIn(b'overscroll-behavior-inline:contain', markup)
+            self.assertNotIn(b'<iframe', markup)
+            self.assertIsNone(semantic_table(dict(table, code={'css': 'td{color:red}'})))
+            for text in ['<td onclick="bad()">X</td>', '<td><img/></td>', '<script/>', '<td>&invalid;</td>']:
+                self.assertIsNone(semantic_table(dict(table, body='<table><tr>' + text + '</tr></table>')))

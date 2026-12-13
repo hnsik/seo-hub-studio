@@ -2,7 +2,7 @@
 from copy import deepcopy
 
 from block_catalog import FIXED_ORDER_TYPES, VARIANTS
-from block_markup import table_rows
+from block_markup import semantic_table, table_rows
 from render import mobile_media, page_data, pairs
 from storage import Conflict
 
@@ -48,7 +48,11 @@ def layout_proposals(page):
             add('cards', 'Одна колонка карточек', columns=1)
         if kind == 'navigation' and block_type != 'breadcrumbs' and len(pairs(block['body'])) > 1:
             add('navigation', 'Вертикальный список и ссылки высотой от 44 px', nav_stack=True)
-        if kind == 'data_table' and (rows := table_rows(block['body'])):
+        table = semantic_table(block)
+        if table is not None:
+            # A spanning cell can occupy a column in one or more subsequent rows.
+            add('tables', 'Горизонтальная прокрутка внутри таблицы', table_phone='scroll')
+        elif kind == 'data_table' and (rows := table_rows(block['body'])):
             fits = len(rows[0]) <= 3
             add('tables', 'Перенос текста по ширине блока' if fits else 'Горизонтальная прокрутка внутри таблицы',
                 table_phone='fit' if fits else 'scroll')

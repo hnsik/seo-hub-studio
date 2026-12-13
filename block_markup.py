@@ -4,6 +4,7 @@ from html import escape
 from html.parser import HTMLParser
 from io import StringIO
 import re
+from xml.etree import ElementTree
 
 
 INLINE = re.compile(r'\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|`([^`\n]+)`')
@@ -170,3 +171,39 @@ def table_rows(value):
     if not rows or not 2 <= len(rows[0]) <= 12 or len(rows) > 100:
         return []
     return rows if all(len(row) == len(rows[0]) for row in rows) else []
+
+
+def semantic_table(block):
+    # The importer already emits a single table with explicit row/cell end
+    # tags and escaped plain text. Keep other HTML in the sandboxed frame.
+    if block['kind'] != 'custom_html' or 'code' in block:
+        return None
+    text = block['body'].strip()
+    if not text.startswith('<table>') or '<!' in text or '<?' in text:
+        return None
+    try:
+        table = ElementTree.fromstring(text)
+    except (ElementTree.ParseError, UnicodeError):
+        return None
+    if not len(table) or (table.text or '').strip():
+        return None
+    for row in table:
+        if (row.tag != 'tr' or row.attrib or not len(row)
+                or (row.text or '').strip() or (row.tail or '').strip()):
+            return None
+        for cell in row:
+            if cell.tag not in ('td', 'th') or len(cell) or (cell.tail or '').strip():
+                return None
+            allowed = {'colspan', 'rowspan', 'scope'} if cell.tag == 'th' else {'colspan', 'rowspan'}
+            if cell.attrib.keys() - allowed:
+                return None
+    return table
+
+
+def semantic_markup(table):
+    rows = []
+    for row in table:
+        cells = ''.join(f'<{c.tag}{table_cell_attributes(c.tag, c.attrib)}>{escape(c.text or "")}</{c.tag}>'
+                        for c in row)
+        rows.append(f'<tr>{cells}</tr>')
+    return '<table><tbody>' + ''.join(rows) + '</tbody></table>'

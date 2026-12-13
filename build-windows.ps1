@@ -18,7 +18,7 @@ sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
 '@
     python -c $offlineTests
     $appVersion = python -c 'from release_manifest import APP_VERSION; print(APP_VERSION)'
-    $desktopInputs = @('--add-data', 'web:web')
+    $desktopInputs = @('--add-data', 'web:web', '--add-data', 'experiment_runtime.py:.')
     if ($env:STUDIO_UPDATE_PUBLIC_KEY) {
         if ($env:STUDIO_UPDATE_PUBLIC_KEY -notmatch '^[a-fA-F0-9]{64}$') {
             throw 'STUDIO_UPDATE_PUBLIC_KEY must be the 32-byte Ed25519 public key in hexadecimal.'

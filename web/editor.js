@@ -1095,7 +1095,7 @@ function responsiveFields(box, page) {
       input.onchange = () => update(key, input.checked);
       box.append(wrap(caption, input));
     }
-    if (kind === 'data_table') box.append(selection('table_phone', 'Таблица на смартфоне', {
+    if (kind === 'data_table' || importedTable(block)) box.append(selection('table_phone', 'Таблица на смартфоне', {
       fit: 'Вписать в блок', scroll: 'Прокрутка внутри таблицы'
     }));
   }
@@ -1884,6 +1884,68 @@ function backgroundFields(box, project, page) {
   renderLayers(0);
 }
 
+function importedTable(block) {
+  if (block.kind !== 'custom_html' || block.code) return null;
+  const source = block.body.trim();
+  if (!source.startsWith('<table>') || /<(!|\?)/.test(source)) return null;
+  const table = new DOMParser().parseFromString(source, 'application/xml').documentElement;
+  const hasText = node => [...node.childNodes].some(child => child.nodeType === 3 && child.textContent.trim());
+  if (table.tagName !== 'table' || !table.children.length || hasText(table)) return null;
+  for (const row of table.children) {
+    if (row.tagName !== 'tr' || row.attributes.length || !row.children.length || hasText(row)) return null;
+    for (const cell of row.children) {
+      if (!['th', 'td'].includes(cell.tagName) || cell.children.length) return null;
+      for (const key of cell.getAttributeNames()) {
+        if (!['colspan', 'rowspan'].includes(key) && !(key === 'scope' && cell.tagName === 'th')) return null;
+      }
+    }
+  }
+  return table;
+}
+
+function editTableCells(block, input) {
+  const table = importedTable(block);
+  if (!table) return;
+  const area = element('div', undefined, 'geo-table');
+  const grid = element('table');
+  const rows = grid.createTBody();
+  for (const [i, source] of [...table.children].entries()) {
+    const row = rows.insertRow();
+    for (const [j, cell] of [...source.children].entries()) {
+      const box = element(cell.tagName);
+      for (const key of ['colspan', 'rowspan', 'scope']) {
+        const value = cell.getAttribute(key);
+        if (key === 'scope' ? ['col', 'row', 'colgroup', 'rowgroup'].includes(value) : /^[1-9][0-9]{0,2}$/.test(value)) {
+          box.setAttribute(key, value);
+        }
+      }
+      const value = element('textarea');
+      value.value = cell.textContent;
+      value.rows = 2;
+      value.maxLength = input.maxLength;
+      value.setAttribute('aria-label', 'Строка ' + (i + 1) + ', ячейка ' + (j + 1));
+      value.oninput = () => { cell.textContent = value.value; };
+      box.append(value);
+      row.append(box);
+    }
+  }
+  area.append(grid);
+  const apply = element('button', 'Применить изменения таблицы', 'primary');
+  const feedback = element('p');
+  feedback.setAttribute('role', 'status');
+  apply.onclick = () => {
+    const markup = new XMLSerializer().serializeToString(table);
+    if (markup.length > input.maxLength) {
+      feedback.textContent = 'Содержимое таблицы превышает 12 000 символов.';
+      return;
+    }
+    input.value = markup;
+    input.dispatchEvent(new Event('input'));
+    $('dialog').close();
+  };
+  dialog('Ячейки таблицы', [area, feedback, apply]);
+}
+
 function fields() {
   const project = state.project;
   const box = $('fields');
@@ -2001,6 +2063,13 @@ function fields() {
     }
     if (kind === 'svg_icon') iconFields(box, block, project);
     if (kind === 'custom_html') {
+      const input = body.querySelector('textarea');
+      const cells = element('button', 'Редактировать ячейки');
+      const updateCells = () => { cells.hidden = !importedTable(block); };
+      updateCells();
+      input.addEventListener('input', updateCells);
+      cells.onclick = () => editTableCells(block, input);
+      box.append(cells);
       const code = element('button', 'Редактор HTML, CSS и JS');
       code.onclick = action(() => openCodeEditor(project, page, block));
       box.append(code);

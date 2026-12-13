@@ -1,6 +1,8 @@
 from base64 import b64decode
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from hashlib import sha256
+import json
 from mimetypes import guess_type
 from pathlib import Path
 from struct import unpack
@@ -54,6 +56,78 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_local_trial_counts_one_visitor_then_exports_and_imports_results(self):
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.locator('#experiments').click()
+            panel = page.get_by_role('dialog', name='A/B-тесты')
+            panel.get_by_role('combobox', name='Метрика').select_option('click')
+            panel.get_by_role('button', name='Запустить локально').click()
+            link = panel.get_by_role('link', name='Открыть пробный сайт')
+            expect(link).to_be_visible()
+            visitor = browser.new_page()
+            with visitor.expect_response('**/_studio/event') as visit:
+                visitor.goto(link.get_attribute('href'))
+            self.assertEqual(visit.value.status, 204)
+            heading = visitor.locator('h1').inner_text()
+            target = visitor.locator('a[href]').first
+            target.evaluate("node => node.addEventListener('click', event => event.preventDefault())")
+            with visitor.expect_response('**/_studio/event') as click:
+                target.click()
+            self.assertEqual(click.value.status, 204)
+            with visitor.expect_response('**/_studio/event'):
+                visitor.reload()
+            self.assertEqual(visitor.locator('h1').inner_text(), heading)
+            panel.get_by_role('button', name='Обновить счётчики').click()
+            expect(panel).to_contain_text('посетителей 1 · целей 1')
+            expect(panel).to_contain_text('посетителей 0 · целей 0')
+            panel.get_by_role('button', name='Остановить и очистить пробу').click()
+            expect(link).to_have_count(0)
+            panel.get_by_role('button', name='14 дней с сегодняшнего дня').click()
+            with page.expect_download() as bundle:
+                panel.get_by_role('button', name='Скачать A/B-сайт ZIP').click()
+            with ZipFile(bundle.value.path()) as archive:
+                plan = json.loads(archive.read('plan.json'))['plan']
+                self.assertEqual(plan['metric'], 'click')
+                for filename in ('a/index.html', 'b/index.html', 'measure.js', 'experiment_runtime.py', 'wsgi.py'):
+                    self.assertIn(filename, archive.namelist())
+            stats = dict(trial=plan['trial'], observed=datetime.now(UTC).isoformat(),
+                         a=dict(visitors=100, events=10), b=dict(visitors=100, events=40))
+            panel.locator('input[accept=".json,application/json"]').set_input_files(
+                dict(name='results.json', mimeType='application/json', buffer=json.dumps(stats).encode()))
+            expect(panel.get_by_role('status')).to_contain_text('Период наблюдения')
+            expect(panel).to_contain_text(plan['trial'])
+            browser.close()
+
+    def test_native_table_edit_roundtrip(self):
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_label('Тип блока').select_option('custom_html')
+            page.locator('#add').click()
+            source = page.get_by_label('HTML-фрагмент', exact=True)
+            source.fill('<table><tr><th colspan="2">Heading</th></tr>'
+                        '<tr><th scope="row">Name</th><td>First</td></tr></table>')
+            page.get_by_role('button', name='Редактировать ячейки').click()
+            cell = page.get_by_label('Строка 2, ячейка 2')
+            expect(cell).to_have_value('First')
+            cell.fill('A & B <code>')
+            page.get_by_role('button', name='Применить изменения таблицы').click()
+            page.locator('#save').click()
+            section = page.frame_locator('#preview').locator('.custom_html')
+            expect(section.locator('td')).to_have_text('A & B <code>')
+            page.reload(wait_until='networkidle')
+            expect(section.locator('th[colspan="2"]')).to_have_text('Heading')
+            expect(section.locator('th[scope=row]')).to_have_text('Name')
+            expect(section.locator('td')).to_have_text('A & B <code>')
+            expect(section.locator('iframe,code')).to_have_count(0)
+            browser.close()
+
     def test_experiment_report_reopens_and_withholds_small_sample_winner(self):
         with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
@@ -78,7 +152,7 @@ class BrowserTests(unittest.TestCase):
             self.assertIn(',small', result.value.path().read_text())
             stamp = panel.get_by_label('Начало по UTC').input_value()
             csv_data = f'date,visitor,variant,conversion\n{stamp},one,A,1\n{stamp},two,B,0'
-            panel.locator('input[type=file]').set_input_files(
+            panel.locator('input[accept=".csv,text/csv"]').set_input_files(
                 dict(name='visits.csv', mimeType='text/csv', buffer=csv_data.encode()))
             expect(panel.get_by_role('status')).to_contain_text('Счётчики заполнены')
             expect(panel.get_by_label('Достигли цели A')).to_have_value('1')
