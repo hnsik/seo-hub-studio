@@ -136,3 +136,47 @@ with sync_playwright() as playwright:
     expect(experiment.locator('tbody tr')).to_have_count(2)
     experiment.get_by_role('button', name='Закрыть', exact=True).click()
     print('Installed Qt saved the A/B comparison and reopened its results after reloading.')
+    from io import BytesIO
+    from zipfile import ZipFile
+    from datetime import datetime, UTC, timedelta
+
+    with urlopen(origin + '/api/library', timeout=10) as response:
+        library = json.load(response)['projects']
+    def revision(name):
+        item = next(project for project in library if project['name'] == name)
+        return {'id': item['id'], 'revision': item['revision']}
+    today = datetime.now(UTC).date()
+    data = dict(a=revision('Falling Pickaxe'), b=revision('Falling Pickaxe — копия'),
+                start=today.isoformat(), end=(today+timedelta(days=6)).isoformat(),
+                metric='conversion', dimension='layout', split=50, minimum=100)
+    def trial_request(route, payload):
+        request = Request(origin + '/api/experiments/' + route, data=json.dumps(payload).encode(),
+                          headers={'Origin':origin, 'X-Studio':'1','Content-Type':'application/json'})
+        with urlopen(request, timeout=15) as response:
+            return response.read()
+    session = json.loads(trial_request('start', data))
+    try:
+        with urlopen(session['url'], timeout=10) as response:
+            assert response.headers['Set-Cookie'] and b'/_studio/measure.js' in response.read()
+            cookie = response.headers['Set-Cookie'].split(';')[0]
+        for value in (b'0', b'1', b'1'):
+            request = Request(session['url'] + '_studio/event', data=value,
+                              headers={'X-Studio-Trial':session['plan']['trial'], 'Cookie':cookie})
+            with urlopen(request, timeout=10) as response:
+                assert response.status == 204
+        counts = json.loads(trial_request('status', {}))['results']
+        assert sum(counts[k]['visitors'] for k in ('a','b')) == sum(counts[k]['events'] for k in ('a','b')) == 1
+    finally:
+        trial_request('stop', {'trial':session['plan']['trial']})
+    with ZipFile(BytesIO(trial_request('package', data))) as archive:
+        assert archive.testzip() is None
+        for filename in ('wsgi.py','experiment_runtime.py','README.txt','measure.js','a/index.html','b/index.html'):
+            assert archive.read(filename), filename
+        plan = json.loads(archive.read('plan.json'))['plan']
+        assert plan['trial'] != session['plan']['trial']
+        assert b'QA Falling Pickaxe' in archive.read('b/index.html')
+    counts = dict(trial=plan['trial'], observed=(datetime.now(UTC)-timedelta(seconds=1)).isoformat(),
+                  a=dict(visitors=120, events=10), b=dict(visitors=120, events=40))
+    report = json.loads(trial_request('results', {'id':data['a']['id'], 'result':counts}))
+    assert report['status']=='active' and report['b']['events']==40
+    print('Installed Qt verified local visitor deduplication, WSGI archive contents and results import.')
