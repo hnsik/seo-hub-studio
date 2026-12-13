@@ -244,3 +244,36 @@ jobs:
           name: reference-comparison
           path: ${{ runner.temp }}/reference-comparison
           if-no-files-found: warn
+
+  portable:
+    needs: deliver
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '49136799382'
+          name: SEOHubStudio-Setup-x64
+          path: installer
+      - uses: actions/checkout@v4
+        with:
+          path: validation
+          persist-credentials: false
+          sparse-checkout: .github/validation
+      - name: Package the verified binaries and test a moved portable profile
+        shell: pwsh
+        run: |
+          ./validation/.github/validation/test-portable.ps1 -InstallerDirectory "$PWD/installer" -OutputDirectory "$PWD/portable"
+      - name: Attach the portable build only after a successful move and reopen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: hnsik/seo-hub-studio
+          TAG: windows-validation-49136799382-delivery
+        shell: pwsh
+        run: |
+          $release = gh release view $env:TAG --json isDraft,targetCommitish | ConvertFrom-Json
+          if (!$release.isDraft -or $release.targetCommitish -ne '2e5e5f2dd348ebb6a85e3872696ce627c6109d0d') {
+              throw 'Expected an owner-only draft for the exact verified commit.'
+          }
+          gh release upload $env:TAG portable/SEOHubStudio-Portable-x64.zip portable/SEOHubStudio-Portable-x64.zip.sha256 --clobber
