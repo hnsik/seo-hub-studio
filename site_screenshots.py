@@ -6,7 +6,6 @@ from html import escape
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
-import mimetypes
 import os
 from pathlib import Path
 import re
@@ -20,7 +19,7 @@ from time import monotonic, sleep
 from urllib.parse import urlsplit
 
 from render import WEB, render
-from site_fonts import MIME as FONT_MIME
+from local_http import content_type
 
 PROFILES = {390: 844, 768: 1024, 1366: 900}
 MAX_RESOURCE = 16 * 1024 * 1024
@@ -441,7 +440,7 @@ def take_pair(source, source_policy, project, directory, width):
                      prefix + 'project': Resource(html.encode(), 'text/html; charset=utf-8', REBUILT_POLICY),
                      prefix + 'site.css': Resource(WEB / 'site.css', 'text/css; charset=utf-8')}
         for asset in assets:
-            mime = {'.avif': 'image/avif'}.get(asset.suffix) or FONT_MIME.get(asset.suffix) or mimetypes.guess_type(asset.name)[0]
+            mime = content_type(asset)
             if mime and (mime.startswith('image/') or mime.startswith('font/')):
                 resources[prefix + 'assets/' + asset.name] = Resource(asset, mime)
         if embedded_capture():

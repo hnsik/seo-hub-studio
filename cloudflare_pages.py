@@ -3,12 +3,12 @@ from base64 import b64encode
 from datetime import UTC, datetime
 from hashlib import sha256
 import json
-import mimetypes
 from pathlib import Path
 import re
 from uuid import uuid4
 
 import deployment_manifest
+from local_http import content_type
 from cloudflare_api import request as api, token_from as api_token
 from render import asset_path, project_assets, site_files
 
@@ -101,9 +101,8 @@ def pack(files):
         data = b64encode(value.read_bytes() if isinstance(value, Path) else value)
         key = blake3(data + Path(name).suffix.lstrip('.').encode()).hexdigest()[:32]
         manifest['/' + name] = key
-        content_type = 'image/avif' if name.endswith('.avif') else mimetypes.guess_type(name)[0]
         assets[key] = {'key': key, 'value': data.decode(), 'base64': True,
-                       'metadata': {'contentType': content_type or 'application/octet-stream'}}
+                       'metadata': {'contentType': content_type(Path(name))}}
     return manifest, assets
 
 def multipart(fields, files):

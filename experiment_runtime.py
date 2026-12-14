@@ -123,7 +123,8 @@ class Experiment:
                    f'data-metric="{self.plan["metric"]}"></script>')
             body = body.replace(b'</head>', tag.encode() + b'</head>', 1)
         types = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
-                 '.css': 'text/css; charset=utf-8', '.avif': 'image/avif', '.woff2': 'font/woff2'}
+                 '.css': 'text/css; charset=utf-8', '.avif': 'image/avif', '.woff2': 'font/woff2',
+                 '.webp': 'image/webp', '.svg': 'image/svg+xml'}
         media = types.get(Path(path).suffix) or mimetypes.guess_type(path)[0] or 'application/octet-stream'
         return respond('200 OK', body, media)
 

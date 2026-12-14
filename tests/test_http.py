@@ -40,6 +40,29 @@ class HttpTests(unittest.TestCase):
         finally:
             with_connection.close()
 
+    def test_editor_content_types_without_windows_registry(self):
+        with patch('mimetypes.guess_type', return_value=(None, None)):
+            for path, expected in [('/assets/crash.webp', 'image/webp'), ('/editor.js', 'application/javascript'),
+                                   ('/site.css', 'text/css'), ('/', 'text/html')]:
+                with self.subTest(path=path):
+                    connection = HTTPConnection(self.host, timeout=5)
+                    try:
+                        connection.request('GET', path)
+                        response = connection.getresponse()
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(response.getheader('Content-Type'), expected)
+                        self.assertTrue(response.read())
+                    finally:
+                        connection.close()
+
+    def test_rejected_posts_return_403_without_routing_or_parsing_the_body(self):
+        with patch('app.Handler.route') as route:
+            for body in [b'{', b'x' * 65536]:
+                status, data = self.request('/api/research/source', body, 'https://example.org')
+                self.assertEqual(status, 403)
+                self.assertIn('error', data)
+            route.assert_not_called()
+
     def test_paid_ai_route_reserves_before_network_and_rejects_at_the_cap(self):
         project = self.server.store.list()[0]
         ident = project['id']

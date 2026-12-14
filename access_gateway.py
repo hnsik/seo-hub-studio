@@ -15,6 +15,7 @@ import threading
 from time import monotonic, time
 
 import access_reports
+from local_http import discard_rejected_body
 from render import WEB
 import research
 from storage import Conflict
@@ -276,7 +277,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def local(self):
         host = f'127.0.0.1:{self.server.server_port}'
-        return (self.headers.get_all('Host') == [host] and self.headers.get('Origin') in (None,'http://'+host)
+        return (self.headers.get_all('Host') == [host] and self.headers.get_all('Origin', []) in ([], ['http://'+host])
                 and not self.headers.get('Forwarded') and not self.headers.get('X-Forwarded-For'))
 
     def do_GET(self):
@@ -296,13 +297,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.local():
+            discard_rejected_body(self)
             return self.reply(403)
         channel = {'/login':'login','/panel':'mobile','/mcp':'mcp'}.get(self.path)
         if not channel:
+            discard_rejected_body(self)
             return self.reply(404)
         if channel != 'mcp' and (not self.headers.get('Origin') or self.headers.get('X-Studio-Mobile') != '1'):
+            discard_rejected_body(self)
             return self.reply(403)
         if self.headers.get_content_type() != 'application/json' or self.headers.get('Transfer-Encoding'):
+            discard_rejected_body(self)
             return self.reply(415)
         try:
             length = int(self.headers.get('Content-Length','0'))

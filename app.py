@@ -4,7 +4,7 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import logging
-import mimetypes
+from local_http import content_type, discard_rejected_body
 import os
 from pathlib import Path
 import re
@@ -230,9 +230,7 @@ class Handler(BaseHTTPRequestHandler):
     def file(self, path, transfer=None):
         if not path or not path.is_file():
             raise KeyError('Файл не найден.')
-        content_type = ({'.svg': 'image/svg+xml', '.avif': 'image/avif'}.get(path.suffix) or
-                        FONT_MIME.get(path.suffix) or mimetypes.guess_type(path.name)[0] or 'application/octet-stream')
-        self.reply(path.read_bytes(), content_type, transfer=transfer)
+        self.reply(path.read_bytes(), content_type(path), transfer=transfer)
 
     def do_GET(self):
         self.dispatch(False)
@@ -242,11 +240,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def dispatch(self, write):
         host = f'127.0.0.1:{self.server.server_port}'
-        if self.headers.get('Host') != host:
+        if self.headers.get_all('Host') != [host]:
+            discard_rejected_body(self)
             self.json({'error': 'Недопустимый адрес.'}, 403)
             return
         origin = 'http://' + host
-        if write and (self.headers.get('Origin') != origin or self.headers.get('X-Studio') != '1'):
+        if write and (self.headers.get_all('Origin') != [origin] or self.headers.get_all('X-Studio') != ['1']):
+            discard_rejected_body(self)
             self.json({'error': 'Запрос отклонён.'}, 403)
             return
         try:

@@ -140,7 +140,8 @@ class GatewayTests(TestCase):
         self.assertNotIn('Excluded',json.dumps(data))
         self.assertEqual(self.panel(session,'run_seo_audit')[0],200)
         self.assertEqual(self.panel(session,'run_mobile_audit')[0],200)
-        html=self.panel(session,'preview')[1]['html']
+        with patch('mimetypes.guess_type',return_value=(None,None)):
+            html=self.panel(session,'preview')[1]['html']
         self.assertIn('Content-Security-Policy',html)
         self.assertIn('data:image/webp',html)
         self.assertEqual(self.panel(session,'preview',page='../')[0],400)

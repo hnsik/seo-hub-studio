@@ -2,7 +2,7 @@
 from base64 import b64encode
 from datetime import UTC, datetime
 import json
-import mimetypes
+from local_http import content_type
 
 import cloudflare_pages
 import finance
@@ -63,7 +63,7 @@ def preview(project, directory, slug):
                 or size * copies > remaining):
             omitted += 1
             continue
-        media = mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
+        media = content_type(path)
         uri = 'data:' + media + ';base64,' + b64encode(path.read_bytes()).decode()
         html = html.replace(marker, uri)
         remaining -= size * copies
