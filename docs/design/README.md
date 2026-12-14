@@ -1,5 +1,7 @@
 # Референсы и ресурсы
 
+[Результаты импорта и сравнения на трёх ширинах в Windows от 14 декабря 2026](windows-comparison-2026-12-14.md)
+
 | Материал | Файл | Назначение |
 | --- | --- | --- |
 | Crash Miner | [PNG](crash-miner-reference.png), [WebP-вариант](crash-miner-alternate.webp) | Референс полного лендинга |
