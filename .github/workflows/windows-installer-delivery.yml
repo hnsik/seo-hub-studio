@@ -326,3 +326,47 @@ jobs:
         run: |
           python ../validation/.github/validation/git-roundtrip.py
           python ../validation/.github/validation/loopback-ssh.py
+
+  previous-build:
+    needs: deliver
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 796922432b15f73d7bac5ebb600dc0dafd6bfa04
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '49418250195'
+          name: SEOHubStudio-Setup-x64
+          path: installer
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare native upgrade test fixtures
+        run: python -m pip install -r requirements-code.txt -r requirements-fonts.txt -r requirements-media.txt -r requirements-cloudflare.txt -r requirements-mcp.txt
+      - name: Fetch the preceding owner draft and verify both installers
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = Join-Path $env:RUNNER_TEMP 'PreviousStudio'
+          gh release download windows-validation-49283454591-delivery --repo hnsik/seo-hub-studio --pattern SEOHubStudio-Setup-x64.exe --dir $base
+          $earlier = Join-Path $base 'SEOHubStudio-Setup-x64.exe'
+          if ((Get-FileHash $earlier -Algorithm SHA256).Hash -ne 'cc6b3397cfa46a27803e4fef44fd50a5edc158c13e34706844c76fce678db54c') {
+            throw 'Previous 5c6f7c3 installer digest mismatch.'
+          }
+          $current = (Resolve-Path installer/SEOHubStudio-Setup-x64.exe).Path
+          $expected = (Get-Content "$current.sha256").Split(' ')[0]
+          if ((Get-FileHash $current -Algorithm SHA256).Hash -ne $expected) { throw 'Candidate installer digest mismatch.' }
+          "STUDIO_BASELINE_INSTALLER=$earlier" >> $env:GITHUB_ENV
+      - name: Upgrade from 5c6f7c3 to 7969224 and verify preservation after uninstall
+        shell: pwsh
+        run: |
+          if (!$env:STUDIO_BASELINE_INSTALLER) { throw 'Missing verified baseline' }
+          ./test-windows-install.ps1 -BaselineInstaller $env:STUDIO_BASELINE_INSTALLER
+          Write-Output 'Previous 0.1.1 upgraded. Project revision, original and processed media, restored profile and scheduled ZIP survived uninstall.'
