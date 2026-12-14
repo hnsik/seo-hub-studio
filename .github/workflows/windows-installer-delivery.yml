@@ -11,9 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '49283454591'
-      SOURCE_REVISION: 5c6f7c313cadf4a56658df969d8f972d483687cd
-      DRAFT_TAG: windows-validation-49283454591-delivery
+      SOURCE_RUN: '49416602970'
+      SOURCE_REVISION: 1607be6d98b231075d5f33ac58d6bc0daf2caa35
+      DRAFT_TAG: windows-validation-49416602970-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -26,7 +26,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GH_REPO/actions/runs/49283454622" |
+          gh api "repos/$GH_REPO/actions/runs/49416602944" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Archive the exact sources from the validated revision
         uses: actions/checkout@v4
@@ -55,7 +55,7 @@ jobs:
           git -C source archive --format=zip --prefix=SEOHubStudio/ HEAD > installer/SEOHubStudio-Source.zip
           cp validation/.github/validation/SEOHubStudio-Guide-RU.pdf installer/
           cd installer
-          echo "f55d8eb751c44332fa41030dad9afe07123ef948ef5c79b03d70c50993236897  SEOHubStudio-Guide-RU.pdf" > SEOHubStudio-Guide-RU.pdf.sha256
+          echo "c773f8b1a23e854534caf2f5ef832b69cfdf9b7427b7c69c5da080e403cef05a  SEOHubStudio-Guide-RU.pdf" > SEOHubStudio-Guide-RU.pdf.sha256
           sha256sum --check SEOHubStudio-Guide-RU.pdf.sha256
           unzip -tqq SEOHubStudio-Source.zip
           sha256sum SEOHubStudio-Source.zip > SEOHubStudio-Source.zip.sha256
@@ -65,8 +65,8 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'SEO Hub Studio 0.1.1 · Windows x64 · 5c6f7c3' \
-              --notes "Проверочная сборка с мастером создания сайта и журналом AI-агента. Перед обновлением сохраните резервную копию профиля. Для установки скачайте SEOHubStudio-Setup-x64.exe. Для запуска без установки распакуйте Portable и откройте Start-Portable.cmd. Прочитайте руководство SEOHubStudio-Guide-RU.pdf. Проверены исходники $SOURCE_REVISION, запуск Windows $SOURCE_RUN. SHA-256 установщика $sha."
+              --title 'SEO Hub Studio 0.1.1 · Windows x64 · 1607be6' \
+              --notes "Проверочная сборка с GitHub Sync, доступом с телефона и MCP. Перед обновлением сохраните резервную копию профиля. Для установки скачайте SEOHubStudio-Setup-x64.exe. Для запуска без установки распакуйте Portable и откройте Start-Portable.cmd. Прочитайте руководство SEOHubStudio-Guide-RU.pdf. Проверены исходники $SOURCE_REVISION, запуск Windows $SOURCE_RUN. SHA-256 установщика $sha."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
           gh release upload "$DRAFT_TAG" SEOHubStudio-Setup-x64.exe SEOHubStudio-Setup-x64.exe.sha256 SEOHubStudio-Source.zip SEOHubStudio-Source.zip.sha256 SEOHubStudio-Guide-RU.pdf SEOHubStudio-Guide-RU.pdf.sha256 --clobber
@@ -82,7 +82,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '49283454591'
+          run-id: '49416602970'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -129,7 +129,7 @@ jobs:
           } until (($debugReady -and $listener -and $app.MainWindowHandle -ne 0) -or [DateTime]::UtcNow -ge $until)
           if (!$listener -or !$app.MainWindowHandle) { throw 'Desktop editor failed to open.' }
           "STUDIO_TEST_ORIGIN=http://127.0.0.1:$($listener.LocalPort)" >> $env:GITHUB_ENV
-      - name: Open starter projects, create a portal and review an agent copy in installed Qt
+      - name: Exercise starter projects, agents, GitHub Sync and scoped phone and MCP access in installed Qt
         run: python validation/.github/validation/qt-starters.py $env:QT_TEST_PORT
       - name: Compare a live reference to a starter project and reopen the saved Qt report
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
@@ -208,7 +208,7 @@ jobs:
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         uses: actions/checkout@v4
         with:
-          ref: 5c6f7c313cadf4a56658df969d8f972d483687cd
+          ref: 1607be6d98b231075d5f33ac58d6bc0daf2caa35
           path: requirements
           persist-credentials: false
           sparse-checkout: SPECIFICATION.md
@@ -249,7 +249,7 @@ jobs:
           }
           Write-Output "$($references.Count - $failed.Count)/17 references compared at three sizes."
           [PSCustomObject]@{
-            tested_commit = '5c6f7c313cadf4a56658df969d8f972d483687cd'
+            tested_commit = '1607be6d98b231075d5f33ac58d6bc0daf2caa35'
             references = $references
             failed_after_retry = $failed
           } | ConvertTo-Json -Depth 3 | Set-Content (Join-Path $evidence 'summary.json') -Encoding utf8
@@ -272,7 +272,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '49283454591'
+          run-id: '49416602970'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -288,11 +288,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: hnsik/seo-hub-studio
-          TAG: windows-validation-49283454591-delivery
+          TAG: windows-validation-49416602970-delivery
         shell: pwsh
         run: |
           $release = gh release view $env:TAG --json isDraft,targetCommitish | ConvertFrom-Json
-          if (!$release.isDraft -or $release.targetCommitish -ne '5c6f7c313cadf4a56658df969d8f972d483687cd') {
+          if (!$release.isDraft -or $release.targetCommitish -ne '1607be6d98b231075d5f33ac58d6bc0daf2caa35') {
               throw 'Expected an owner-only draft for the exact verified commit.'
           }
           gh release upload $env:TAG portable/SEOHubStudio-Portable-x64.zip portable/SEOHubStudio-Portable-x64.zip.sha256 --clobber
