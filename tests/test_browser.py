@@ -56,6 +56,107 @@ def open_exported_page(browser, archive_path, width, **options):
 
 
 class BrowserTests(unittest.TestCase):
+    def test_wizard_review_saved_portal(self):
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.set_default_timeout(10000)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.locator('#site-wizard').click()
+            panel = page.get_by_role('dialog', name='Мастер создания сайта')
+            panel.get_by_label('Тематика', exact=True).fill('Культура')
+            panel.get_by_label('Название сайта').fill('Городские музеи')
+            panel.get_by_label('Тип сайта').select_option('portal')
+            panel.get_by_label('Дополнительные страницы').fill('Каталог|Один\nНовости|Два')
+            panel.get_by_role('button', name='Далее').click()
+            panel.get_by_label('Краткое описание').fill('Гид по городу')
+            panel.get_by_label('Основной текст').fill('Выставки и другие события')
+            panel.get_by_label('Источники для публикации').fill('https://example.org/')
+            panel.get_by_role('button', name='Далее').click()
+            panel.get_by_label('Изображение баннера').set_input_files(
+                Path(__file__).resolve().parents[1] / 'web/assets/avia.webp')
+            panel.get_by_label('Описание изображения').fill('Карта')
+            panel.get_by_role('button', name='Подготовить черновик').click()
+            preview = panel.frame_locator('iframe[title="Предпросмотр черновика"]')
+            expect(preview.locator('h1')).to_have_text('Городские музеи')
+            expect(preview.get_by_alt_text('Карта')).to_be_visible()
+            panel.get_by_label('Страница макета').select_option('page-2')
+            expect(preview.locator('h1')).to_have_text('Новости')
+            expect(panel).to_contain_text('Выход за экран')
+            page.reload()
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.locator('#site-wizard').click()
+            panel.get_by_label('История мастера').select_option(index=1)
+            panel.get_by_role('button', name='Создать проект', exact=True).click()
+            expect(panel).to_contain_text('Подтвердите создание проекта')
+            panel.get_by_label('Проверил макет и подтверждаю создание проекта').check()
+            panel.get_by_role('button', name='Создать проект', exact=True).click()
+            expect(page.locator('#name')).to_have_text('Городские музеи')
+            project = server.store.get(server.store.list()[0]['id'])
+            self.assertEqual(len(project['pages']), 2)
+            self.assertTrue(any(block['kind'] == 'links' for block in project['blocks']))
+            browser.close()
+
+    def test_agent_preview_reopen_apply_and_refresh(self):
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.set_default_timeout(10000)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.locator('#studio-agent').click()
+            panel = page.get_by_role('dialog', name='AI-агент')
+            panel.get_by_label('Создать копии проектов').check()
+            panel.get_by_label('Изменить оформление').check()
+            panel.get_by_label('Команды оформления').fill('Акцент #123461')
+            panel.get_by_role('button', name='Составить план').click()
+            panel.get_by_role('button', name='Выполнить план').click()
+            panel.get_by_text('Предпросмотр главной страницы', exact=True).click()
+            preview = panel.frame_locator('iframe[title="Предложение для Aviamasters"]')
+            expect(preview.locator('h1')).to_have_text('Aviamasters')
+            page.reload()
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.locator('#studio-agent').click()
+            panel.get_by_label('Журнал агента').select_option(index=1)
+            panel.get_by_label('Я проверил изменения и подтверждаю применение').check()
+            panel.get_by_role('button', name='Применить изменения').click()
+            expect(panel.get_by_role('button', name='Открыть Aviamasters — копия')).to_be_visible()
+            panel.get_by_role('button', name='Новый план', exact=True).click()
+            expect(panel.get_by_label('Aviamasters — копия · версия 1')).to_be_visible()
+            panel.get_by_label('Журнал агента').select_option(index=1)
+            panel.get_by_role('button', name='Открыть Aviamasters — копия').click()
+            expect(page.locator('#name')).to_have_text('Aviamasters — копия')
+            self.assertEqual(server.store.get(server.store.list()[0]['id'])['accent'], '#123461')
+            browser.close()
+
+    def test_agent_batch_downloads(self):
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.set_default_timeout(10000)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.locator('#studio-agent').click()
+            panel = page.get_by_role('dialog', name='AI-агент')
+            panel.get_by_role('button', name='Выбрать все').click()
+            for check in ('Подготовка ZIP текущих версий', 'Расходы текущего месяца',
+                          'Динамика органического трафика', 'Сохранённые снимки конкурентов'):
+                panel.get_by_label(check).check()
+            panel.get_by_role('button', name='Составить план').click()
+            panel.get_by_role('button', name='Выполнить план').click()
+            expect(panel).to_contain_text('Загрузите дневные отчёты')
+            with page.expect_download() as report:
+                panel.get_by_role('button', name='Скачать отчёт JSON').click()
+            entry = json.loads(report.value.path().read_bytes())
+            self.assertEqual(entry['state'], 'complete')
+            self.assertEqual(len(entry['report']['projects']), len(server.store.list()))
+            with page.expect_download() as result:
+                panel.get_by_role('button', name='Скачать сборку ZIP').click()
+            with ZipFile(result.value.path()) as archive:
+                self.assertEqual(len([n for n in archive.namelist() if n.endswith('/index.html')]), len(server.store.list()))
+            browser.close()
+
     def test_theme_preview_image_presets_and_apply(self):
         with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))

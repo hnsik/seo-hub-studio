@@ -98,7 +98,12 @@ def proposed_project(store, data):
         raise ValueError('Выберите предлагаемые группы исправлений.')
     chosen = [row for row in proposals if row['group'] in selected]
     result = deepcopy(project)
-    page = page_data(result, slug)
+    patch_page(page_data(result, slug), chosen)
+    return result, slug, len(chosen)
+
+
+def patch_page(page, chosen):
+    """Apply reviewed layout suggestions to an in-memory page."""
     blocks = {block['id']: block for block in page['blocks']}
     for row in chosen:
         ident = row['id']
@@ -110,7 +115,6 @@ def proposed_project(store, data):
                 mobile.pop(key, None)
             else:
                 mobile[key] = value
-    return result, slug, len(chosen)
 
 
 def apply(store, data):

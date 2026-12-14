@@ -40,6 +40,8 @@ import ai_images
 import design_reconstruction
 import design_assistant
 import theme_studio
+import site_wizard
+import studio_agent
 import analytics
 import experiments
 import experiment_sites
@@ -451,7 +453,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/experiments.js', '/compliance.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/desktop-updates.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/api-spend.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js', '/research-sources.js',
-                        '/theme-studio.js', '/design-assistant.js', '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
+                        '/site-wizard.js', '/studio-agent.js', '/theme-studio.js', '/design-assistant.js', '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
                         '/import-capture.js', '/import-measurements.js', '/import-queue.js', '/game-discovery.js',
                         '/profile-archive.js'}:
                 return self.file(WEB / path[1:])
@@ -477,6 +479,20 @@ class Handler(BaseHTTPRequestHandler):
                 project = store.get(query.get('id', [''])[0])
                 html, _ = render(project, directory, slug=query.get('page', [''])[0])
                 return self.json({'html': html})
+            if path == '/api/agent':
+                with store.connect() as db:
+                    return self.json(dict(read=studio_agent.READ, write=studio_agent.WRITE,
+                                          states=studio_agent.STATES, history=studio_agent.history(db),
+                                          datasets=research.list_datasets(db), templates=user_templates.listing(db)))
+            if path == '/api/agent/view':
+                html = studio_agent.preview(store, query.get('id', [''])[0], query.get('project', [''])[0])
+                return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)
+            if path == '/api/wizard':
+                with store.connect() as db:
+                    return self.json(dict(site_wizard.catalog(), drafts=site_wizard.drafts(db)))
+            if path == '/api/wizard/view':
+                html = site_wizard.preview(store, query.get('id', [''])[0], query.get('page', [''])[0])
+                return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)
             if path == '/api/themes/presets':
                 with store.connect() as db:
                     return self.json(theme_studio.presets(db))
@@ -841,6 +857,21 @@ class Handler(BaseHTTPRequestHandler):
             if report['provider'] in traffic_analytics.PROVIDERS:
                 return self.reply(traffic_analytics.export_csv(report), 'text/csv; charset=utf-8', download='traffic-analytics.csv')
             return self.reply(analytics.export_csv(report), 'text/csv; charset=utf-8', download='search-analytics.csv')
+        if path == '/api/agent/plan':
+            return self.json(studio_agent.plan(store, data))
+        if path == '/api/agent/status':
+            with store.connect() as db:
+                return self.json(studio_agent.info(db, data.get('id')))
+        if path in ('/api/agent/run', '/api/agent/reject', '/api/agent/apply'):
+            return self.json(studio_agent.step(store, path.split('/')[-1], data))
+        if path == '/api/agent/build':
+            return self.reply(studio_agent.build(store, data.get('id')), 'application/zip', download='agent-sites.zip')
+        if path == '/api/wizard/prepare':
+            return self.json(site_wizard.prepare(store, data))
+        if path == '/api/wizard/review':
+            return self.json(site_wizard.review(store, data.get('draft')))
+        if path == '/api/wizard/create':
+            return self.json(site_wizard.create(store, data))
         if path == '/api/themes/generate':
             return self.json(theme_studio.generate(store, data))
         if path == '/api/themes/save':
@@ -1478,6 +1509,8 @@ def make_server(root, port=0, open_profile=None):
         analytics.create_tables(db)
         experiments.create_tables(db)
         theme_studio.create_tables(db)
+        site_wizard.create_tables(db)
+        studio_agent.create_tables(db)
         traffic_analytics.create_tables(db)
         ai_content.create_tables(db)
         mcp_proposals.create_tables(db)

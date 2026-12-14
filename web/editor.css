@@ -215,3 +215,27 @@ dialog::backdrop{background:#05070bbb}
 .dashboard-section[hidden]{display:none}
 .dashboard-chart{width:100%;height:auto;display:block;background:#101623;border-radius:8px}
 .preview-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block:8px}
+
+/* Guided creation and reviewed tool plans */
+.studio-flow{display:grid;gap:14px;min-width:0}
+.studio-flow [hidden]{display:none!important}
+.studio-flow h3,.studio-flow p{margin:0}
+.studio-flow .flow-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px}
+.studio-flow .flow-grid label{display:grid;gap:5px;align-content:start;min-width:0}
+.studio-flow .flow-grid :is(input,select,textarea){width:100%;min-width:0}
+.studio-flow .flow-checks{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.studio-flow .flow-checks label{display:flex;gap:6px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:7px 10px;cursor:pointer}
+.studio-flow .flow-checks input{width:16px;margin:0}
+.studio-flow .flow-menu{display:flex;gap:6px;flex-wrap:wrap}
+.studio-flow .flow-menu button{flex:1;white-space:nowrap}
+.studio-flow .flow-menu [aria-current=step]{border-color:var(--violet);background:#302351;color:#fff}
+.studio-flow .flow-box{display:grid;gap:10px;border:1px solid var(--line);border-radius:10px;background:#101624;padding:14px;min-width:0}
+.studio-flow .flow-subtle{color:var(--muted);font-size:13px;line-height:1.55}
+.studio-flow .flow-alert{color:#ffd492;overflow-wrap:anywhere}
+.studio-flow .flow-preview{overflow:auto;max-width:100%;background:#080c14}
+.studio-flow .flow-preview iframe{display:block;min-height:0;height:435px;margin:0 auto;border:0;max-width:none}
+.studio-flow .flow-report{overflow-wrap:anywhere;max-height:310px;overflow:auto;white-space:pre-wrap;line-height:1.6}
+.studio-flow .flow-report ul{margin:5px 0;padding-left:22px}
+.studio-flow .flow-report li+li{margin-top:6px}
+.studio-flow .flow-note{border-inline-start:3px solid var(--violet);padding:8px 12px;background:#1e1a31}
+.studio-flow fieldset{border:0;min-width:0;margin:0;padding:0}

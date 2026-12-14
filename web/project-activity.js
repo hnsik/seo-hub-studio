@@ -5,7 +5,8 @@ const projectActionNames = {created: 'Создание проекта', saved: '
     ai_applied: 'Применение черновика ИИ', mcp_applied: 'Применение предложения MCP',
     styles_changed: 'Массовое обновление оформления', components_changed: 'Замена компонентов',
     mobile_layout_applied: 'Мобильная адаптация', design_applied: 'Изменение дизайна по команде',
-    theme_applied: 'Применение темы',
+    theme_applied: 'Применение темы', wizard_created: 'Создание в мастере',
+    agent_created: 'Агент создал копию', agent_applied: 'Принят план агента',
     technical_fixed: 'Технические исправления', organization_changed: 'Организация проекта'};
 
 function revisionNotes(project, revision) {
