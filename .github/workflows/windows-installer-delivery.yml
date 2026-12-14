@@ -326,6 +326,7 @@ jobs:
         run: |
           python ../validation/.github/validation/git-roundtrip.py
           python ../validation/.github/validation/loopback-ssh.py
+          python ../validation/.github/validation/parallel-submissions.py
 
   previous-build:
     needs: deliver
