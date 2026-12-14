@@ -6,6 +6,7 @@ const projectActionNames = {created: 'Создание проекта', saved: '
     styles_changed: 'Массовое обновление оформления', components_changed: 'Замена компонентов',
     mobile_layout_applied: 'Мобильная адаптация', design_applied: 'Изменение дизайна по команде',
     theme_applied: 'Применение темы', wizard_created: 'Создание в мастере',
+    sync_pull: 'Версия из GitHub', sync_copy: 'Копия из GitHub',
     agent_created: 'Агент создал копию', agent_applied: 'Принят план агента',
     technical_fixed: 'Технические исправления', organization_changed: 'Организация проекта'};
 

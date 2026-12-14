@@ -290,12 +290,16 @@ def prepare_rollback(store, project, raw):
 
 
 def restore_changes(plan, token):
-    route = '/repos/' + plan['target']['repository'] + '/git/blobs/'
     paths = plan['changes']['added'] + plan['changes']['updated']
+    return read_blobs(plan['target']['repository'], {p: plan['desired'][p] for p in paths}, token)
+
+
+def read_blobs(repository, files, token, remaining=MAX_BYTES):
+    """Fetch immutable, bounded Git blobs and verify each object ID."""
+    route = '/repos/' + repository + '/git/blobs/'
     restored = {}
-    remaining = MAX_BYTES
-    for path in paths:
-        digest = api.oid(plan['desired'][path])
+    for path, oid in files.items():
+        digest = api.oid(oid)
         blob = object_result(api.request(route + digest, token, limit=remaining * 2 + 1024))
         size, value = blob.get('size'), blob.get('content')
         if (type(size) is not int or not 0 <= size <= remaining or not isinstance(value, str)

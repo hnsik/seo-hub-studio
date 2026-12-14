@@ -50,6 +50,8 @@ import traffic_analytics
 import cloudflare_pages
 import cloudflare_production
 import github_pages
+import github_sync
+import access_gateway
 import sftp_publish
 import connection_diagnostics
 import competitors
@@ -453,7 +455,7 @@ class Handler(BaseHTTPRequestHandler):
             if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/experiments.js', '/compliance.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/desktop-updates.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/api-spend.js', '/link-manager.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js', '/research-sources.js',
-                        '/site-wizard.js', '/studio-agent.js', '/theme-studio.js', '/design-assistant.js', '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
+                        '/site-wizard.js', '/studio-agent.js', '/github-sync.js', '/access-control.js', '/theme-studio.js', '/design-assistant.js', '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
                         '/import-capture.js', '/import-measurements.js', '/import-queue.js', '/game-discovery.js',
                         '/profile-archive.js'}:
                 return self.file(WEB / path[1:])
@@ -978,6 +980,23 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 saved = cloudflare_pages.get(db, data.get('id'), data.get('deployment'))
             return self.json(cloudflare_pages.logs(saved, data))
+        if path == '/api/access/status':
+            return self.json(self.server.gateway.status())
+        if path == '/api/access/start':
+            return self.json(self.server.gateway.start(data))
+        if path == '/api/access/test':
+            return self.json(self.server.gateway.status(test=True))
+        if path == '/api/access/stop':
+            self.server.gateway.close()
+            return self.json(self.server.gateway.status())
+        if path == '/api/github-sync/journal':
+            return self.json(github_sync.journal(store, data.get('id')))
+        if path == '/api/github-sync/create':
+            return self.json(github_sync.create_repository(data))
+        if path == '/api/github-sync/compare':
+            return self.json(self.server.sync.prepare(data))
+        if path == '/api/github-sync/apply':
+            return self.json(self.server.sync.apply(data))
         if path == '/api/github-pages/prepare':
             return self.json(github_pages.prepare(store, store.get(data.get('id')), data))
         if path == '/api/github-pages/prepare-rollback':
@@ -1457,6 +1476,8 @@ class StudioServer(ThreadingHTTPServer):
     request_queue_size = 64
 
     def server_close(self):
+        if hasattr(self, 'gateway'):
+            self.gateway.close()
         if hasattr(self, 'experiment_preview'):
             self.experiment_preview.close()
         super().server_close()
@@ -1482,6 +1503,8 @@ class StudioServer(ThreadingHTTPServer):
 def make_server(root, port=0, open_profile=None):
     server = StudioServer(('127.0.0.1', port), Handler)
     server.store = Store(root)
+    server.sync = github_sync.Sync(server.store)
+    server.gateway = access_gateway.Gateway(server.store)
     server.open_profile = open_profile
     server.experiment_preview = experiment_sites.Preview()
     server.design_edits = design_assistant.Drafts()
@@ -1517,6 +1540,8 @@ def make_server(root, port=0, open_profile=None):
         cloudflare_pages.create_tables(db)
         cloudflare_production.create_tables(db)
         github_pages.create_tables(db)
+        github_sync.create_tables(db)
+        access_gateway.create_tables(db)
         sftp_publish.create_tables(db)
         media_library.create_tables(db)
         games.create_tables(db)

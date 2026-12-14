@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#14192b"><title>SEO Hub Studio · Проекты</title>
+<link rel="stylesheet" href="/phone.css"><script src="/phone.js" defer></script></head>
+<body>
+<header><div class="brand"><span>◇</span> SEO Hub Studio</div><button id="exit" hidden>Выйти</button></header>
+<main>
+<section id="login">
+<p class="kicker">МОБИЛЬНАЯ ПАНЕЛЬ</p><h1>Вход в Studio</h1>
+<p>На компьютере откройте «Доступ с телефона и MCP». Включите мобильную панель и введите код из окна подключения.</p>
+<form id="auth" autocomplete="off">
+<label>Одноразовый код входа<input id="pair" type="password" autocomplete="off" required maxlength="80"></label>
+<label>Код из аутентификатора<input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="Если включён второй фактор"></label>
+<button class="primary">Войти</button></form></section>
+<p role="status" id="message" hidden></p>
+<div id="workspace" hidden>
+<div class="bar"><label>Проект<select id="projects"></select></label><button id="refresh">Обновить</button></div>
+<div id="data"></div>
+</div>
+</main>
+</body></html>
