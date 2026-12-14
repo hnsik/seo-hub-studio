@@ -34,6 +34,12 @@ jobs:
           ref: ${{ env.SOURCE_REVISION }}
           persist-credentials: false
           path: source
+      - name: Retrieve the matching illustrated user guide
+        uses: actions/checkout@v4
+        with:
+          path: validation
+          persist-credentials: false
+          sparse-checkout: .github/validation
       - name: Download the tested installer
         uses: actions/download-artifact@v4
         with:
@@ -47,7 +53,10 @@ jobs:
         run: |
           test "$(git -C source rev-parse HEAD)" = "$SOURCE_REVISION"
           git -C source archive --format=zip --prefix=SEOHubStudio/ HEAD > installer/SEOHubStudio-Source.zip
+          cp validation/.github/validation/SEOHubStudio-Guide-RU.pdf installer/
           cd installer
+          echo "f55d8eb751c44332fa41030dad9afe07123ef948ef5c79b03d70c50993236897  SEOHubStudio-Guide-RU.pdf" > SEOHubStudio-Guide-RU.pdf.sha256
+          sha256sum --check SEOHubStudio-Guide-RU.pdf.sha256
           unzip -tqq SEOHubStudio-Source.zip
           sha256sum SEOHubStudio-Source.zip > SEOHubStudio-Source.zip.sha256
           tr -d '\r' < SEOHubStudio-Setup-x64.exe.sha256 | sha256sum --check -
@@ -56,11 +65,11 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'Verified Windows x64 installer — 5c6f7c3' \
-              --notes "Validated source commit $SOURCE_REVISION. Windows install verification run $SOURCE_RUN. SHA-256 $sha. Preview build."
+              --title 'SEO Hub Studio 0.1.1 · Windows x64 · 5c6f7c3' \
+              --notes "Проверочная сборка с мастером создания сайта и журналом AI-агента. Перед обновлением сохраните резервную копию профиля. Для установки скачайте SEOHubStudio-Setup-x64.exe. Для запуска без установки распакуйте Portable и откройте Start-Portable.cmd. Прочитайте руководство SEOHubStudio-Guide-RU.pdf. Проверены исходники $SOURCE_REVISION, запуск Windows $SOURCE_RUN. SHA-256 установщика $sha."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
-          gh release upload "$DRAFT_TAG" SEOHubStudio-Setup-x64.exe SEOHubStudio-Setup-x64.exe.sha256 SEOHubStudio-Source.zip SEOHubStudio-Source.zip.sha256 --clobber
+          gh release upload "$DRAFT_TAG" SEOHubStudio-Setup-x64.exe SEOHubStudio-Setup-x64.exe.sha256 SEOHubStudio-Source.zip SEOHubStudio-Source.zip.sha256 SEOHubStudio-Guide-RU.pdf SEOHubStudio-Guide-RU.pdf.sha256 --clobber
 
   public-sources:
     needs: deliver
