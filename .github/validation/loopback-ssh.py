@@ -1,7 +1,7 @@
 """Exercise both local HTTP clients over an isolated SSH direct-tcpip channel.
 The SSH socket pair never listens on a network. The only TCP destination is the test gateway.
 """
-from http.client import HTTPConnection
+from http.client import HTTPConnection, HTTPResponse
 import json
 from socket import socketpair, create_connection
 from tempfile import TemporaryDirectory
@@ -60,7 +60,10 @@ def verify(port, keys, project):
                 connection.sock=channel
                 connection.request('POST',path,raw,headers)
                 channel.shutdown_write()
-                response=connection.getresponse()
+                # HTTPConnection closes a non-persistent socket as soon as it gets the headers.
+                # A Paramiko channel does not retain the socket via a makefile reference.
+                response=HTTPResponse(channel)
+                response.begin()
                 body=json.loads(response.read())
                 relay.join(10)
                 return response.status,body
