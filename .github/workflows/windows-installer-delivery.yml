@@ -11,9 +11,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '49416602970'
-      SOURCE_REVISION: 1607be6d98b231075d5f33ac58d6bc0daf2caa35
-      DRAFT_TAG: windows-validation-49416602970-delivery
+      SOURCE_RUN: '49418250195'
+      SOURCE_REVISION: 796922432b15f73d7bac5ebb600dc0dafd6bfa04
+      DRAFT_TAG: windows-validation-49418250195-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -26,7 +26,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GH_REPO/actions/runs/49416602944" |
+          gh api "repos/$GH_REPO/actions/runs/49418250156" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Archive the exact sources from the validated revision
         uses: actions/checkout@v4
@@ -55,7 +55,7 @@ jobs:
           git -C source archive --format=zip --prefix=SEOHubStudio/ HEAD > installer/SEOHubStudio-Source.zip
           cp validation/.github/validation/SEOHubStudio-Guide-RU.pdf installer/
           cd installer
-          echo "c773f8b1a23e854534caf2f5ef832b69cfdf9b7427b7c69c5da080e403cef05a  SEOHubStudio-Guide-RU.pdf" > SEOHubStudio-Guide-RU.pdf.sha256
+          echo "626c03b92f0c916bbd7cfe0b9841808ea09410f4a1b5182ee3aa5f66e2eea7be  SEOHubStudio-Guide-RU.pdf" > SEOHubStudio-Guide-RU.pdf.sha256
           sha256sum --check SEOHubStudio-Guide-RU.pdf.sha256
           unzip -tqq SEOHubStudio-Source.zip
           sha256sum SEOHubStudio-Source.zip > SEOHubStudio-Source.zip.sha256
@@ -65,7 +65,7 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'SEO Hub Studio 0.1.1 · Windows x64 · 1607be6' \
+              --title 'SEO Hub Studio 0.1.1 · Windows x64 · 7969224' \
               --notes "Проверочная сборка с GitHub Sync, доступом с телефона и MCP. Перед обновлением сохраните резервную копию профиля. Для установки скачайте SEOHubStudio-Setup-x64.exe. Для запуска без установки распакуйте Portable и откройте Start-Portable.cmd. Прочитайте руководство SEOHubStudio-Guide-RU.pdf. Проверены исходники $SOURCE_REVISION, запуск Windows $SOURCE_RUN. SHA-256 установщика $sha."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
@@ -82,7 +82,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '49416602970'
+          run-id: '49418250195'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -208,7 +208,7 @@ jobs:
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         uses: actions/checkout@v4
         with:
-          ref: 1607be6d98b231075d5f33ac58d6bc0daf2caa35
+          ref: 796922432b15f73d7bac5ebb600dc0dafd6bfa04
           path: requirements
           persist-credentials: false
           sparse-checkout: SPECIFICATION.md
@@ -249,7 +249,7 @@ jobs:
           }
           Write-Output "$($references.Count - $failed.Count)/17 references compared at three sizes."
           [PSCustomObject]@{
-            tested_commit = '1607be6d98b231075d5f33ac58d6bc0daf2caa35'
+            tested_commit = '796922432b15f73d7bac5ebb600dc0dafd6bfa04'
             references = $references
             failed_after_retry = $failed
           } | ConvertTo-Json -Depth 3 | Set-Content (Join-Path $evidence 'summary.json') -Encoding utf8
@@ -272,7 +272,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '49416602970'
+          run-id: '49418250195'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -288,11 +288,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: hnsik/seo-hub-studio
-          TAG: windows-validation-49416602970-delivery
+          TAG: windows-validation-49418250195-delivery
         shell: pwsh
         run: |
           $release = gh release view $env:TAG --json isDraft,targetCommitish | ConvertFrom-Json
-          if (!$release.isDraft -or $release.targetCommitish -ne '1607be6d98b231075d5f33ac58d6bc0daf2caa35') {
+          if (!$release.isDraft -or $release.targetCommitish -ne '796922432b15f73d7bac5ebb600dc0dafd6bfa04') {
               throw 'Expected an owner-only draft for the exact verified commit.'
           }
           gh release upload $env:TAG portable/SEOHubStudio-Portable-x64.zip portable/SEOHubStudio-Portable-x64.zip.sha256 --clobber
