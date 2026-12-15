@@ -13,9 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '49418250195'
-      SOURCE_REVISION: 796922432b15f73d7bac5ebb600dc0dafd6bfa04
-      DRAFT_TAG: windows-validation-49418250195-delivery
+      SOURCE_RUN: '49523855646'
+      SOURCE_REVISION: 4150021c7d8ab8327a2d30177dddbfdff078062e
+      DRAFT_TAG: windows-validation-49523855646-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -28,7 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GH_REPO/actions/runs/49418250156" |
+          gh api "repos/$GH_REPO/actions/runs/49523855636" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Archive the exact sources from the validated revision
         uses: actions/checkout@v4
@@ -57,7 +57,7 @@ jobs:
           git -C source archive --format=zip --prefix=SEOHubStudio/ HEAD > installer/SEOHubStudio-Source.zip
           cp validation/.github/validation/SEOHubStudio-Guide-RU.pdf installer/
           cd installer
-          echo "626c03b92f0c916bbd7cfe0b9841808ea09410f4a1b5182ee3aa5f66e2eea7be  SEOHubStudio-Guide-RU.pdf" > SEOHubStudio-Guide-RU.pdf.sha256
+          echo "e3cfd5d172f837e8f3930a915b9e527315722c313e3424b072d0067b3d213204  SEOHubStudio-Guide-RU.pdf" > SEOHubStudio-Guide-RU.pdf.sha256
           sha256sum --check SEOHubStudio-Guide-RU.pdf.sha256
           unzip -tqq SEOHubStudio-Source.zip
           sha256sum SEOHubStudio-Source.zip > SEOHubStudio-Source.zip.sha256
@@ -67,8 +67,8 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'SEO Hub Studio 0.1.1 · Windows x64 · 7969224' \
-              --notes "Проверочная сборка с GitHub Sync, доступом с телефона и MCP. Перед обновлением сохраните резервную копию профиля. Для установки скачайте SEOHubStudio-Setup-x64.exe. Для запуска без установки распакуйте Portable и откройте Start-Portable.cmd. Прочитайте руководство SEOHubStudio-Guide-RU.pdf. Проверены исходники $SOURCE_REVISION, запуск Windows $SOURCE_RUN. SHA-256 установщика $sha."
+              --title 'SEO Hub Studio 0.1.1 · Windows x64 · 4150021' \
+              --notes "Проверочная сборка с ролями MCP, предпросмотром правок и снимками страниц. Перед обновлением сохраните резервную копию профиля. Для установки скачайте SEOHubStudio-Setup-x64.exe. Для запуска без установки распакуйте Portable и откройте Start-Portable.cmd. Прочитайте руководство SEOHubStudio-Guide-RU.pdf. Проверены исходники $SOURCE_REVISION, запуск Windows $SOURCE_RUN. SHA-256 установщика $sha."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
           gh release upload "$DRAFT_TAG" SEOHubStudio-Setup-x64.exe SEOHubStudio-Setup-x64.exe.sha256 SEOHubStudio-Source.zip SEOHubStudio-Source.zip.sha256 SEOHubStudio-Guide-RU.pdf SEOHubStudio-Guide-RU.pdf.sha256 --clobber
@@ -84,7 +84,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '49418250195'
+          run-id: '49523855646'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -96,7 +96,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Prepare the local Qt UI test driver
-        run: python -m pip install playwright==1.65.2
+        run: python -m pip install playwright==1.65.2 mcp==1.29.0
       - name: Open the installed desktop editor with an empty profile
         shell: pwsh
         run: |
@@ -133,6 +133,9 @@ jobs:
           "STUDIO_TEST_ORIGIN=http://127.0.0.1:$($listener.LocalPort)" >> $env:GITHUB_ENV
       - name: Exercise starter projects, agents, GitHub Sync and scoped phone and MCP access in installed Qt
         run: python validation/.github/validation/qt-starters.py $env:QT_TEST_PORT
+      - name: Verify the installed stdio server, scoped review queue and both capture sizes
+        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
+        run: python validation/.github/validation/installed-mcp.py "$env:RUNNER_TEMP/StudioLiveProfile" "$env:RUNNER_TEMP/Studio/SEOHubStudio-MCP.exe"
       - name: Compare a live reference to a starter project and reopen the saved Qt report
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         run: python validation/.github/validation/qt-competitor.py $env:QT_TEST_PORT
@@ -210,7 +213,7 @@ jobs:
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         uses: actions/checkout@v4
         with:
-          ref: 796922432b15f73d7bac5ebb600dc0dafd6bfa04
+          ref: 4150021c7d8ab8327a2d30177dddbfdff078062e
           path: requirements
           persist-credentials: false
           sparse-checkout: SPECIFICATION.md
@@ -251,7 +254,7 @@ jobs:
           }
           Write-Output "$($references.Count - $failed.Count)/17 references compared at three sizes."
           [PSCustomObject]@{
-            tested_commit = '796922432b15f73d7bac5ebb600dc0dafd6bfa04'
+            tested_commit = '4150021c7d8ab8327a2d30177dddbfdff078062e'
             references = $references
             failed_after_retry = $failed
           } | ConvertTo-Json -Depth 3 | Set-Content (Join-Path $evidence 'summary.json') -Encoding utf8
@@ -274,7 +277,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '49418250195'
+          run-id: '49523855646'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -290,11 +293,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: hnsik/seo-hub-studio
-          TAG: windows-validation-49418250195-delivery
+          TAG: windows-validation-49523855646-delivery
         shell: pwsh
         run: |
           $release = gh release view $env:TAG --json isDraft,targetCommitish | ConvertFrom-Json
-          if (!$release.isDraft -or $release.targetCommitish -ne '796922432b15f73d7bac5ebb600dc0dafd6bfa04') {
+          if (!$release.isDraft -or $release.targetCommitish -ne '4150021c7d8ab8327a2d30177dddbfdff078062e') {
               throw 'Expected an owner-only draft for the exact verified commit.'
           }
           gh release upload $env:TAG portable/SEOHubStudio-Portable-x64.zip portable/SEOHubStudio-Portable-x64.zip.sha256 --clobber
@@ -307,7 +310,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 796922432b15f73d7bac5ebb600dc0dafd6bfa04
+          ref: 4150021c7d8ab8327a2d30177dddbfdff078062e
           path: source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -337,12 +340,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 796922432b15f73d7bac5ebb600dc0dafd6bfa04
+          ref: 4150021c7d8ab8327a2d30177dddbfdff078062e
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '49418250195'
+          run-id: '49523855646'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/setup-python@v5
@@ -358,16 +361,16 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $base = Join-Path $env:RUNNER_TEMP 'PreviousStudio'
-          gh release download windows-validation-49283454591-delivery --repo hnsik/seo-hub-studio --pattern SEOHubStudio-Setup-x64.exe --dir $base
+          gh release download windows-validation-49418250195-delivery --repo hnsik/seo-hub-studio --pattern SEOHubStudio-Setup-x64.exe --dir $base
           $earlier = Join-Path $base 'SEOHubStudio-Setup-x64.exe'
-          if ((Get-FileHash $earlier -Algorithm SHA256).Hash -ne 'cc6b3397cfa46a27803e4fef44fd50a5edc158c13e34706844c76fce678db54c') {
-            throw 'Previous 5c6f7c3 installer digest mismatch.'
+          if ((Get-FileHash $earlier -Algorithm SHA256).Hash -ne '91dba13707788b933519046d2fe5559a657f8ea23054e8bf2676f21d178caecb') {
+            throw 'Previous 7969224 installer digest mismatch.'
           }
           $current = (Resolve-Path installer/SEOHubStudio-Setup-x64.exe).Path
           $expected = (Get-Content "$current.sha256").Split(' ')[0]
           if ((Get-FileHash $current -Algorithm SHA256).Hash -ne $expected) { throw 'Candidate installer digest mismatch.' }
           "STUDIO_BASELINE_INSTALLER=$earlier" >> $env:GITHUB_ENV
-      - name: Upgrade from 5c6f7c3 to 7969224 and verify preservation after uninstall
+      - name: Upgrade from 7969224 to 4150021 and verify preservation after uninstall
         shell: pwsh
         run: |
           if (!$env:STUDIO_BASELINE_INSTALLER) { throw 'Missing verified baseline' }
