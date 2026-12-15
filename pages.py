@@ -7,6 +7,12 @@ from render import has_block_anchor, page_data
 
 def change_page(store, data):
     project = store.get(data.get('id'))
+    prepare_page(project, data)
+    return store.save(project['id'], project, data.get('revision'), 'page_changed')
+
+
+def prepare_page(project, data):
+    """Apply page changes to the supplied working copy without persistence."""
     pages = project.setdefault('pages', [])
     action = data.get('action')
     slug = data.get('slug')
@@ -60,4 +66,3 @@ def change_page(store, data):
         pages.append(dict(entry, slug=slug, name=name))
     else:
         raise ValueError('Неизвестное действие со страницей.')
-    return store.save(project['id'], project, data.get('revision'), 'page_changed')

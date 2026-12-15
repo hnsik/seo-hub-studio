@@ -424,6 +424,9 @@ class Handler(BaseHTTPRequestHandler):
                 with store.connect() as db:
                     return self.json(media_library.catalog(db, project, directory, query.get('query', [''])[0],
                                                            query.get('scope', ['all'])[0], int(query.get('offset', ['0'])[0])))
+            if path == '/api/mcp/view':
+                html = mcp_proposals.preview(store, query.get('id', [''])[0], query.get('proposal', [''])[0])
+                return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)
             if path.startswith('/api/mcp/proposals/'):
                 ident = path.removeprefix('/api/mcp/proposals/')
                 store.get(ident)
@@ -923,9 +926,12 @@ class Handler(BaseHTTPRequestHandler):
             draft = self.server.ai_image_drafts.get(project['id'], data.get('draft'))
             with store.connect() as db:
                 return self.json(ai_images.keep(db, directory, draft, data))
+        if path == '/api/mcp/archive':
+            return self.reply(mcp_proposals.archive(store, data), 'application/zip', download='studio.zip')
         if path == '/api/mcp/review':
             return self.json(mcp_proposals.review(store, data.get('id'), data.get('proposal'),
-                                                  data.get('decision'), data.get('revision')))
+                                                  data.get('decision'), data.get('revision'),
+                                                  data.get('confirmed'), data.get('destructive')))
         if path == '/api/page':
             return self.json(change_page(store, data))
         if path == '/api/research/cluster-plan/project':

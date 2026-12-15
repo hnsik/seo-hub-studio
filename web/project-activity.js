@@ -3,6 +3,7 @@
 const projectActionNames = {created: 'Создание проекта', saved: 'Сохранение версии', restored: 'Восстановление версии',
     page_changed: 'Изменение страниц', links_changed: 'Изменение ссылок', replaced: 'Поиск и замена',
     ai_applied: 'Применение черновика ИИ', mcp_applied: 'Применение предложения MCP',
+    mcp_created: 'Создание по предложению MCP',
     styles_changed: 'Массовое обновление оформления', components_changed: 'Замена компонентов',
     mobile_layout_applied: 'Мобильная адаптация', design_applied: 'Изменение дизайна по команде',
     theme_applied: 'Применение темы', wizard_created: 'Создание в мастере',

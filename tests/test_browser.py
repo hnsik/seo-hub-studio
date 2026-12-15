@@ -5063,6 +5063,147 @@ class BrowserTests(unittest.TestCase):
             expect(image).to_have_js_property('currentSrc', origin + '/assets/' + original)
             browser.close()
 
+    def test_mcp_roles_selector_and_reviewed_edit(self):
+        import mcp_proposals
+        import research
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            store = server.store
+            project = next(p for p in store.list() if p['name']=='Aviamasters')
+            ident = project['id']
+            with store.connect() as db:
+                dataset = research.save_dataset(db,'Studio keywords',[])
+            mcp_proposals.request(store,ident,1,'add_block',kind='text',title='Reviewed section',body='For review',index=2)
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.locator('#mcp').click()
+            panel = page.get_by_role('dialog',name='Предложения MCP')
+            panel.get_by_text('Настроить аргументы локального MCP-клиента').click()
+            output = panel.get_by_label('Аргументы доступа')
+            expect(output).to_have_value(json.dumps(['--project',ident],separators=(',',':')))
+            panel.get_by_label('Исследования',exact=True).check()
+            expect(output).to_have_value('')
+            panel.get_by_label('Набор для исследования').select_option(dataset['id'])
+            panel.get_by_label('Редактор дизайна').check()
+            panel.get_by_label('Снимки страниц').check()
+            self.assertEqual(json.loads(output.input_value()),['--project',ident,'--role','research','--role',
+                                                               'design-editor','--dataset',dataset['id'],'--allow-screenshots'])
+            panel.get_by_text('Добавление блока · Ожидает решения').click()
+            panel.get_by_text('Предпросмотр изменений').click()
+            preview = panel.frame_locator('iframe[title="Предложенный вариант страницы"]')
+            expect(preview.get_by_text('Reviewed section',exact=True)).to_be_visible()
+            self.assertEqual(panel.locator('iframe').get_attribute('sandbox'),'')
+            panel.get_by_role('button',name='Применить',exact=True).click()
+            expect(panel.get_by_role('status')).to_have_text('Отметьте необходимые подтверждения.')
+            self.assertEqual(store.get(ident)['revision'],1)
+            panel.get_by_label('Проверил предложение и подтверждаю действие').check()
+            panel.get_by_role('button',name='Применить',exact=True).click()
+            expect(panel.get_by_role('status')).to_have_text('Применено')
+            page.reload()
+            page.locator('#projects').get_by_role('button',name='Aviamasters',exact=True).click()
+            expect(page.frame_locator('#preview').get_by_text('Reviewed section',exact=True)).to_be_visible()
+            item = store.get(ident)['blocks'][2]
+            mcp_proposals.request(store,ident,2,'remove_block',block_id=item['id'])
+            page.locator('#mcp').click()
+            panel.get_by_text('Удаление блока',exact=False).first.click()
+            panel.get_by_label('Проверил предложение и подтверждаю действие').check()
+            panel.get_by_role('button',name='Применить',exact=True).click()
+            expect(panel.get_by_role('status')).to_have_text('Отметьте необходимые подтверждения.')
+            panel.get_by_label('Отдельно подтверждаю удаление блока').check()
+            panel.get_by_role('button',name='Применить',exact=True).click()
+            expect(panel.get_by_role('status')).to_have_text('Применено')
+            self.assertEqual(store.get(ident)['revision'],3)
+            self.assertNotIn(item,store.get(ident)['blocks'])
+            browser.close()
+
+    def test_mcp_archive_and_copy_use_reviewed_version(self):
+        import mcp_proposals
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            store = server.store
+            ident = next(p['id'] for p in store.list() if p['name']=='Aviamasters')
+            mcp_proposals.request(store,ident,1,'create_backup')
+            mcp_proposals.request(store,ident,1,'duplicate_project',name='New studio copy')
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.locator('#mcp').click()
+            panel = page.get_by_role('dialog',name='Предложения MCP')
+            for title, button in [('Резервная копия проекта','Скачать ZIP'),('Копия проекта','Применить')]:
+                card = panel.locator('details').filter(has=page.locator('summary').filter(has_text=title+' · Ожидает решения'))
+                card.locator('summary').first.click()
+                card.get_by_label('Проверил предложение и подтверждаю действие').check()
+                if button == 'Скачать ZIP':
+                    with page.expect_download() as event:
+                        card.get_by_role('button',name=button).click()
+                    with ZipFile(event.value.path()) as z:
+                        self.assertEqual(json.loads(z.read('project.json'))['project']['name'],'Aviamasters')
+                    expect(panel.get_by_role('status')).to_have_text('Архив подготовлен')
+                else:
+                    card.get_by_role('button',name=button).click()
+            expect(page.locator('#name')).to_have_text('New studio copy')
+            page.reload()
+            page.locator('#projects').get_by_role('button',name='New studio copy',exact=True).click()
+            expect(page.frame_locator('#preview').locator('h1')).to_have_text('Aviamasters')
+            self.assertEqual(store.get(ident)['revision'],1)
+            browser.close()
+
+    def test_mcp_forwards_briefs_without_sending_or_deploying(self):
+        import mcp_proposals
+        with TemporaryDirectory() as root, browser_server(root) as server, sync_playwright() as tools:
+            store = server.store
+            ident = next(p['id'] for p in store.list() if p['name']=='Aviamasters')
+            mcp_proposals.request(store,ident,1,'generate_content',field='description',goal='Write a museum guide')
+            mcp_proposals.request(store,ident,1,'request_deployment',provider='vercel')
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            sent = []
+            page.on('request',lambda r: sent.append(r.url) if r.method=='POST' else None)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            for title, button, window in [('Задание для AI','Передать в AI-редактор','AI-редактор'),
+                                          ('Запрос публикации','Открыть настройки публикации','Публикация Vercel')]:
+                page.locator('#mcp').click()
+                panel = page.get_by_role('dialog',name='Предложения MCP')
+                card = panel.locator('details').filter(has=page.locator('summary').filter(has_text=title))
+                card.locator('summary').first.click()
+                card.get_by_label('Проверил предложение и подтверждаю действие').check()
+                card.get_by_role('button',name=button).click()
+                destination = page.get_by_role('dialog',name=window)
+                expect(destination).to_be_visible()
+                if window == 'AI-редактор':
+                    expect(destination.get_by_label('Действие',exact=True)).to_have_value('generate')
+                    expect(destination.get_by_label('Дополнительное задание и материалы')).to_have_value('Write a museum guide')
+                    expect(destination.get_by_label('Ключ API',exact=True)).to_have_value('')
+                    expect(destination.get_by_label('Разрешаю отправку текста')).not_to_be_checked()
+                else:
+                    expect(destination.locator('input[type=password]')).to_have_value('')
+                destination.get_by_role('button',name='Закрыть',exact=True).click()
+            self.assertFalse(any('/api/ai/generate' in url or '/api/publish' in url for url in sent))
+            self.assertEqual(store.get(ident)['revision'],1)
+            browser.close()
+
+    def test_mcp_screenshots_show_requested_viewports(self):
+        import asyncio
+        from time import monotonic,sleep
+        from mcp_server import make_mcp
+        with TemporaryDirectory() as root, browser_server(root) as server:
+            ident = server.store.list()[0]['id']
+            mcp = make_mcp(server.store,[ident],screenshots=True)
+            for name, width, height in [('get_mobile_screenshot',390,844), ('get_project_screenshot',1366,900)]:
+                async def call(method,**args):
+                    result = await mcp.call_tool(method,dict(project_id=ident,**args))
+                    return json.loads(result[0].text)
+                job = asyncio.run(call(name))
+                until = monotonic()+55
+                while True:
+                    result = asyncio.run(call('get_task_status',task_id=job['task_id']))
+                    if result['status'] not in ('queued','running') or monotonic()>until:
+                        break
+                    sleep(.2)
+                self.assertEqual(result['status'],'ready',result.get('error'))
+                image = b64decode(result['data'],validate=True)
+                self.assertEqual(image[:8],b'\x89PNG\r\n\x1a\n')
+                self.assertEqual(unpack('>II',image[16:24]),(width,height))
+
 
 if __name__ == '__main__':
     unittest.main()

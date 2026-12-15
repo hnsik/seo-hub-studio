@@ -1,6 +1,8 @@
 'use strict';
 
-$('ai-content').onclick = action(async () => {
+$('ai-content').onclick = action(() => openAiEditor());
+
+async function openAiEditor(brief = null) {
   await save();
   if (!state.project) return;
   const project = state.project;
@@ -164,10 +166,18 @@ $('ai-content').onclick = action(async () => {
   const settings = element('div', undefined, 'geo-fields');
   settings.append(label('Провайдер', provider), label('Модель', model), label('Ключ API', key),
     label('Действие', operation), label('Поле', field), label('Язык', language), label('Макс. токенов ответа', tokens));
+  if (brief) {
+    if (brief.project !== project.id || brief.revision !== project.revision || brief.slug !== slug ||
+        (brief.block && chosen?.id !== brief.block)) throw Error('Проверьте страницу и версию проекта.');
+    operation.value = 'generate';
+    field.value = brief.content_field;
+    if (!field.value) throw Error('Поле недоступно для подготовки черновика.');
+    goal.value = brief.candidate;
+  }
   operation.onchange();
   dialog('AI-редактор', [help, settings, picture, gameField, datasetField, label('Дополнительное задание и материалы', goal), cost.panel, consentLabel,
     submit, label('История черновиков', history), information, compare, apply]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => { key.value = ''; $('dialog').classList.remove('geo-dialog'); }, { once: true });
   listDrafts('');
-});
+}

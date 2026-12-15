@@ -434,15 +434,8 @@ def take_pair(source, source_policy, project, directory, width):
         raise ValueError('Дождитесь завершения другого захвата.')
     try:
         height = PROFILES[width]
-        prefix = f'/{token_hex(16)}/'
-        html, assets = render(project, directory, preview=True, preview_resources=prefix)
-        resources = {prefix + 'source': Resource(source, 'text/html; charset=utf-8', source_policy),
-                     prefix + 'project': Resource(html.encode(), 'text/html; charset=utf-8', REBUILT_POLICY),
-                     prefix + 'site.css': Resource(WEB / 'site.css', 'text/css; charset=utf-8')}
-        for asset in assets:
-            mime = content_type(asset)
-            if mime and (mime.startswith('image/') or mime.startswith('font/')):
-                resources[prefix + 'assets/' + asset.name] = Resource(asset, mime)
+        prefix, resources = project_resources(project, directory)
+        resources[prefix+'source'] = Resource(source, 'text/html; charset=utf-8', source_policy)
         if embedded_capture():
             documents = (source.decode(), embedded_document(resources[prefix + 'project'], prefix, resources))
             original, reconstructed = embedded_pair(program, documents, width, height)
@@ -452,5 +445,37 @@ def take_pair(source, source_policy, project, directory, width):
                 reconstructed = browser.photograph(origin + prefix + 'project', width, height)
         return dict(original=original, reconstructed=reconstructed, width=width, height=height,
                     difference=pixel_difference(original, reconstructed, width, height))
+    finally:
+        WORKER.release()
+
+
+def project_resources(project, directory, slug=''):
+    prefix = f'/{token_hex(16)}/'
+    html, assets = render(project, directory, preview=True, preview_resources=prefix, slug=slug)
+    resources = {prefix + 'project': Resource(html.encode(), 'text/html; charset=utf-8', REBUILT_POLICY),
+                 prefix + 'site.css': Resource(WEB / 'site.css', 'text/css; charset=utf-8')}
+    for asset in assets:
+        mime = content_type(asset)
+        if mime.startswith(('image/', 'font/')):
+            resources[prefix + 'assets/' + asset.name] = Resource(asset, mime)
+    return prefix, resources
+
+
+def take_project(project, directory, slug, width):
+    program = browser_program()
+    if not program:
+        raise ValueError('Для снимков установите Chromium, Chrome или Microsoft Edge.')
+    if type(width) is not int or width not in PROFILES:
+        raise ValueError('Выберите поддерживаемый размер страницы.')
+    if not WORKER.acquire(blocking=False):
+        raise ValueError('Другой снимок ещё не готов.')
+    try:
+        height = PROFILES[width]
+        prefix, resources = project_resources(project, directory, slug)
+        if embedded_capture():
+            document = embedded_document(resources[prefix+'project'], prefix, resources)
+            return embedded_pair(program, [document], width, height)[0]
+        with snapshot_session(program, width, height) as browser, snapshot_origin(resources) as origin:
+            return browser.photograph(origin+prefix+'project', width, height)
     finally:
         WORKER.release()

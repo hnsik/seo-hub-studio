@@ -30,7 +30,7 @@ sys.exit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
         $desktopInputs += @('--add-data', ($trustFile + ':.'))
     }
     python -m PyInstaller --noconfirm --clean --windowed --onedir --name SEOHubStudio @desktopInputs --hidden-import brotli --hidden-import PIL.AvifImagePlugin --hidden-import PIL.WebPImagePlugin --collect-submodules fontTools.ttLib desktop.py
-    python -m PyInstaller --noconfirm --clean --console --onefile --name SEOHubStudio-MCP --add-data "web/assets:web/assets" mcp_server.py
+    python -m PyInstaller --noconfirm --clean --console --onefile --name SEOHubStudio-MCP --add-data "web/assets:web/assets" --add-data "web/site.css:web" --exclude-module cv2 --exclude-module numpy mcp_server.py
     Copy-Item dist/SEOHubStudio-MCP.exe dist/SEOHubStudio/SEOHubStudio-MCP.exe
     $compiler = foreach ($folder in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
         if (-not $folder) { continue }
