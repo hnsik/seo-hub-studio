@@ -24,7 +24,7 @@
 23 finance.py finance api_spend browser:finance_budget
 24 studio_agent.py studio_agent browser:agent_
 25 compliance.py compliance browser:compliance_review
-26 import_capture.py import_capture seo_reviews:reference_summary browser:imported_html_pngs
+26 import_capture.py import_capture seo_reviews:reference_summary browser:imported_html_pngs import_frames
 27 cluster_plans.py cluster_plans browser:saved_cluster browser:site_center
 28 block_catalog.py block_catalog browser:native_table
 29 site_wizard.py site_wizard browser:wizard_review
@@ -39,11 +39,11 @@
 38 storage.py core:version_conflict browser:editor_undo
 39 bulk_updates.py bulk_updates browser:bulk_repairs
 40 render.py core:all_artwork pages:export_navigation http:edit_duplicate
-41 importer.py importer import_dynamic browser:import_edit
-42 web/preview-edit.js browser:edit_preview
+41 importer.py importer import_dynamic browser:import_edit import_frames browser:import_measured_banner
+42 web/preview-edit.js browser:edit_preview browser:import_measured_banner
 43 design_reconstruction.py browser:screenshot_reconstruction http:image_and_reconstruction
 44 design_assistant.py design_assistant browser:design_assistant
-45 responsive.py responsive browser:responsive_block
+45 responsive.py responsive browser:responsive_block browser:import_measured_banner
 46 page_code.py page_code browser:code_editor
 47 components.py components demo_components browser:imported_section
 48 bulk_styles.py activity_and_styles browser:revision_notes

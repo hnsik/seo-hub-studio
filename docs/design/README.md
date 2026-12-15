@@ -1,6 +1,6 @@
 # Референсы и ресурсы
 
-[Результаты импорта и сравнения на трёх ширинах в Windows для 4150021](windows-comparison-4150021.md) · [Предыдущая сборка 7969224](windows-comparison-7969224.md) · [Сборка 5c6f7c3](windows-comparison-2026-12-14.md)
+[Сравнение на одинаковых локальных макетах](import-benchmark-4da5ec3.md) · [Windows 4da5ec3](windows-comparison-4da5ec3.md) · [Windows 4150021](windows-comparison-4150021.md) · [Предыдущая сборка 7969224](windows-comparison-7969224.md) · [Сборка 5c6f7c3](windows-comparison-2026-12-14.md)
 
 | Материал | Файл | Назначение |
 | --- | --- | --- |
