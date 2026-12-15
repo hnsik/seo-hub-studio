@@ -54,10 +54,10 @@
 53 import_queue.py import_queue browser:import_queue
 54 image_processing.py image_processing browser:image_optimizer
 55 link_checks.py link_checks browser:link_checks
-56 mcp_server.py mcp access_gateway:real_sdk
+56 mcp_server.py mcp mcp_roles:real_stdio browser:mcp_screenshots browser:mcp_archive browser:mcp_forwards access_gateway:real_sdk
 57 access_gateway.py access_gateway:disabled access_gateway:rate_limits access_gateway:timed_out
 58 web/phone.js browser:mobile_panel browser:phone_read access_gateway:mobile_can
-59 access_gateway.py access_gateway:scope_readonly access_gateway:short_lived mcp
+59 mcp_tools.py mcp_roles:grants mcp_roles:concurrent mcp_roles:stale_requests browser:mcp_roles access_gateway:scope_readonly access_gateway:short_lived
 60 activity.py activity_and_styles:journal browser:revision_notes
 61 profile_archive.py profile_archive profile_schedule browser:portable_profile
 62 github_sync.py github_sync browser:github_sync
