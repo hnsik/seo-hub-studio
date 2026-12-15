@@ -70,12 +70,98 @@ def page_appearance(style, fallback):
 
 
 def pixels(result, values, property_name, field):
-    match = re.fullmatch(r'(0|-?\d{1,4}px)', values.get(property_name, ''))
+    match = re.fullmatch(r'(0|-?\d{1,4}(?:\.\d{1,8})?px)', values.get(property_name, ''))
     if match:
-        value = int(match[1].removesuffix('px'))
+        value = round(float(match[1].removesuffix('px')))
         low, high = NUMERIC[field]
         if low <= value <= high:
             result[field] = value
+
+
+DIRECTIONS = {'top': 0, 'right': 90, 'bottom': 180, 'left': 270,
+              'top right': 45, 'bottom right': 135, 'bottom left': 225, 'top left': 315}
+
+
+def gradient_fill(value):
+    """Only literal, opaque gradients that can be represented by editor controls."""
+    if not (value.startswith('linear-gradient(') and value.endswith(')')):
+        return {}
+    parts = re.split(r',\s*(?=#|rgb\()', value[16:-1].strip())
+    angle = 180
+    if parts[0].startswith('to '):
+        angle = DIRECTIONS.get(parts.pop(0)[3:].strip())
+        if angle is None:
+            return {}
+    elif parts[0].endswith('deg'):
+        direction = parts.pop(0)[:-3]
+        if not re.fullmatch(r'-?\d{1,3}(?:\.\d{1,6})?', direction):
+            return {}
+        angle = round(float(direction)) % 360
+    if len(parts) not in (2, 3):
+        return {}
+    colors = []
+    middle = 50
+    for index, part in enumerate(parts):
+        match = re.fullmatch(r'(#[a-f0-9]{3,6}|rgb\([^()]*\))(?:\s+(\d{1,3}(?:\.\d{1,6})?)%)?', part.strip())
+        if not match or not (shade := color(match[1])):
+            return {}
+        colors.append(shade)
+        if match[2] is not None:
+            stop = float(match[2])
+            if index == 0 and stop != 0 or index == len(parts)-1 and stop != 100:
+                return {}
+            if index == 1 and len(parts) == 3:
+                middle = round(stop)
+                if not 1 <= middle <= 99:
+                    return {}
+    result = dict(gradient=True, gradient_angle=angle, gradient_from=colors[0], gradient_to=colors[-1])
+    if len(colors) == 3:
+        result.update(gradient_middle=colors[1], gradient_stop=middle)
+    return result
+
+
+def panel_style(values):
+    edge = values.get('--studio-panel-edge', '')
+    size = values.get('--studio-panel-size', '')
+    if edge not in ('left', 'right', 'top', 'bottom') or not re.fullmatch(r'[0-9]{1,3}', size):
+        return {}
+    field = 'panel_width' if edge in ('left', 'right') else 'panel_height'
+    low, high = NUMERIC[field]
+    if not low <= int(size) <= high:
+        return {}
+    fields = {'panel_edge': edge, field: int(size)}
+    fill = values.get('--studio-panel-fill', '')
+    if shade := color(fill):
+        return dict(fields, panel_from=shade, panel_to=shade)
+    gradient = gradient_fill(fill)
+    if gradient and 'gradient_middle' not in gradient:
+        return dict(fields, panel_from=gradient['gradient_from'], panel_to=gradient['gradient_to'],
+                    panel_angle=gradient['gradient_angle'])
+    return {}
+
+
+def padding(result, values):
+    # Preserve symmetric axes directly. The editor has one value per axis.
+    parts = values.get('padding', '').split()
+    if 1 <= len(parts) <= 4:
+        top, right = parts[0], parts[1] if len(parts) > 1 else parts[0]
+        vertical = (top, parts[2] if len(parts) > 2 else top)
+        inline = (right, parts[3] if len(parts) > 3 else right)
+    else:
+        vertical = inline = ()
+    for key, pair, target in [('padding-block', vertical, 'padding'), ('padding-inline', inline, 'padding_inline')]:
+        axis = values.get(key, '').split() or pair
+        if not 1 <= len(axis) <= 2:
+            continue
+        numbers = []
+        for raw in axis:
+            converted = {}
+            pixels(converted, {'p': raw}, 'p', target)
+            if target not in converted:
+                break
+            numbers.append(converted[target])
+        else:
+            result[target] = round(sum(numbers) / len(numbers))
 
 
 def box_appearance(style):
@@ -83,21 +169,43 @@ def box_appearance(style):
     values = declarations(style)
     if background := color(values.get('background-color', '')) or color(values.get('background', '')):
         result['background_color'] = background
-    color_pattern = r'(#[\da-f]{3,6}|rgb\([^()]*\))'
-    gradient = re.fullmatch(r'linear-gradient\(\s*(\d{1,3})deg\s*,\s*' + color_pattern
-                            + r'\s*,\s*' + color_pattern + r'\s*\)',
-                            values.get('background-image') or values.get('background', ''))
-    if gradient:
-        angle, start, end = gradient.groups()
-        if int(angle) <= 360 and (start := color(start)) and (end := color(end)):
-            result.update(gradient=True, gradient_angle=int(angle), gradient_from=start, gradient_to=end)
-    pixels(result, values, 'padding', 'padding')
-    pixels(result, values, 'padding', 'padding_inline')
-    pixels(result, values, 'padding-block', 'padding')
-    pixels(result, values, 'padding-inline', 'padding_inline')
+    result.update(gradient_fill(values.get('background-image') or values.get('background', '')))
+    padding(result, values)
     pixels(result, values, 'border-radius', 'border_radius')
     pixels(result, values, 'max-width', 'max_width')
+    pixels(result, values, 'min-height', 'min_height')
+    pixels(result, values, 'border-width', 'border_width')
+    if result.get('border_width') and (border := color(values.get('border-color', ''))):
+        result['border_color'] = border
     return result
+
+
+def nested_box(parent, child):
+    """Flatten transparent wrappers while keeping the nearest actual paint and spacing."""
+    merged = {}
+    for device in parent.keys() | child.keys():
+        settings = parent.get(device, {}).copy()
+        own = child.get(device, {})
+        if 'background_color' in own or own.get('gradient'):
+            for key in list(settings):
+                if key == 'background_color' or key.startswith('gradient'):
+                    del settings[key]
+        for key, value in own.items():
+            if value == 0 and key in ('padding', 'padding_inline', 'border_radius', 'min_height', 'border_width') and key in settings:
+                continue
+            settings[key] = value
+        if settings:
+            merged[device] = settings
+    return merged
+
+
+def split_typography(heading, paragraph, settings):
+    """Keep heading overrides separate when a paragraph shares a block."""
+    for key, field in [('text_color', 'heading_color'), ('align', 'heading_align'),
+                       ('weight', 'heading_weight'), ('line_height', 'heading_line_height'),
+                       ('letter_spacing', 'heading_spacing'), ('font', 'heading_font')]:
+        if key in heading and key in paragraph and heading[key] != paragraph[key]:
+            settings[field] = heading[key]
 
 
 def text_appearance(style, heading=False):
@@ -116,11 +224,15 @@ def text_appearance(style, heading=False):
     weight = {'normal': '400', 'bold': '700'}.get(values.get('font-weight'), values.get('font-weight'))
     if weight in {'400', '500', '600', '700'}:
         result['weight'] = weight
+    elif heading and weight in {'800', '900'}:
+        result['heading_weight'] = weight
     line_height = values.get('line-height', '')
     if re.fullmatch(r'(?:\d{1,3}%|\d(?:\.\d{1,2})?)', line_height):
         percent = int(line_height[:-1]) if line_height.endswith('%') else round(float(line_height) * 100)
         if 100 <= percent <= 240:
             result['line_height'] = percent
+        elif heading and 85 <= percent < 100:
+            result['heading_line_height'] = percent
     return result
 
 

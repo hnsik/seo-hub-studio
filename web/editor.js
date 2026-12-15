@@ -1010,18 +1010,19 @@ function responsiveFields(box, page) {
   const media = catalog.variants[block.kind]?.media ?? ({hero: 'image', image: 'image', text: 'image', video: 'video'}[kind]);
   const sticky = kind === 'mobile_cta' && responsiveDevice === 'mobile';
   const contentSize = isGroupable(block) && kind !== 'divider';
+  const frame = kind === 'header' || kind === 'hero';
   const numbers = [
     ['order', 'Позиция в порядке чтения', 1, 100, isGroupable(block)],
     ['padding', 'Вертикальный отступ, px', 0, 128, kind !== 'mobile_cta'],
-    ['padding_inline', 'Горизонтальный внутренний отступ, px', 0, 64, contentSize],
+    ['padding_inline', 'Горизонтальный внутренний отступ, px', 0, 64, contentSize || frame],
     ['margin_block', 'Внешний вертикальный отступ, px', 0, 128, contentSize],
     ['width', 'Ширина блока, %', 20, 100, contentSize],
     ['min_width', 'Минимальная ширина блока, px', 0, 1600, contentSize],
-    ['max_width', 'Максимальная ширина блока, px', 160, 1600, contentSize],
+    ['max_width', 'Максимальная ширина блока, px', 160, 1600, contentSize || frame],
     ['height', 'Высота блока, px', 80, 1600, contentSize],
-    ['min_height', 'Минимальная высота блока, px', 0, 800, contentSize],
+    ['min_height', 'Минимальная высота блока, px', 0, 800, contentSize || frame],
     ['max_height', 'Максимальная высота блока, px', 80, 1600, contentSize],
-    ['border_radius', 'Радиус углов, px', 0, 64, contentSize],
+    ['border_radius', 'Радиус углов, px', 0, 64, contentSize || kind === 'hero'],
     ['text_size', 'Размер текста, px', 14, 40, true],
     ['heading_size', 'Размер заголовков, px', 18, 96, true],
     ['line_height', 'Межстрочный интервал, %', 100, 240, true],
@@ -1110,9 +1111,34 @@ function responsiveFields(box, page) {
     selection('weight', 'Насыщенность шрифта', {400: 'Обычная', 500: 'Средняя', 600: 'Полужирная', 700: 'Жирная'}),
     number('letter_spacing', 'Межбуквенный интервал, px', -2, 6),
     color('text_color', 'Цвет текста', theme.text_color || '#faf8ff'));
+  if (block.title && kind !== 'header') {
+    const title = element('details');
+    title.append(element('summary', 'Оформление заголовка'),
+      color('heading_color', 'Цвет заголовка', layout.text_color || theme.text_color || '#faf8ff'),
+      selection('heading_font', 'Шрифт заголовка', fontFamilies),
+      selection('heading_align', 'Выравнивание заголовка', {left: 'Слева', center: 'По центру', right: 'Справа'}),
+      selection('heading_weight', 'Насыщенность заголовка', {400: 'Обычная', 500: 'Средняя', 600: 'Полужирная',
+        700: 'Жирная', 800: 'Очень жирная', 900: 'Максимальная'}),
+      number('heading_spacing', 'Интервал букв заголовка, px', -4, 6),
+      number('heading_line_height', 'Высота строки заголовка, %', 85, 240));
+    appearance.append(title);
+  }
+  if (block.kind === 'hero') {
+    const panel = element('details');
+    panel.append(element('summary', 'Цветная область баннера'),
+      selection('panel_edge', 'Положение области', {left: 'Слева', right: 'Справа', top: 'Сверху', bottom: 'Снизу'}),
+      number('panel_width', 'Ширина слева или справа, %', 15, 75),
+      number('panel_height', 'Высота сверху или снизу, px', 60, 800),
+      color('panel_from', 'Начальный цвет области', state.project.accent),
+      color('panel_to', 'Конечный цвет области', layout.panel_from || state.project.accent),
+      number('panel_angle', 'Угол градиента области, °', 0, 360));
+    appearance.append(panel);
+  }
+  if (contentSize || kind === 'header') {
+    appearance.append(color('background_color', 'Цвет фона блока', state.project.background));
+  }
   if (contentSize) {
-    appearance.append(color('background_color', 'Цвет фона блока', state.project.background),
-      number('border_width', 'Толщина границы, px', 0, 8),
+    appearance.append(number('border_width', 'Толщина границы, px', 0, 8),
       color('border_color', 'Цвет границы', '#faf8ff'),
       selection('shadow', 'Тень блока', {none: 'Без тени', soft: 'Мягкая', strong: 'Выраженная'}),
       number('opacity', 'Непрозрачность блока, %', 10, 100));
@@ -1777,6 +1803,8 @@ function backgroundFields(box, project, page) {
       row.append(choice('Тип слоя', config.kinds, layer.kind, (value) => {
         delete layer.asset;
         delete layer.repeat;
+        delete layer.middle;
+        delete layer.middle_position;
         update('kind', value, true);
       }));
       if (['image', 'video'].includes(layer.kind)) {
@@ -1835,7 +1863,21 @@ function backgroundFields(box, project, page) {
         row.append(color('Цвет слоя', 'color', '#201735'));
       }
       if (layer.kind === 'gradient') {
-        row.append(color('Конечный цвет слоя', 'end', '#7353aa'), number('angle', 'Угол слоя, °'));
+        const middle = element('input');
+        middle.type = 'checkbox';
+        middle.checked = !!layer.middle;
+        middle.onchange = () => {
+          if (middle.checked) layer.middle = '#675b8d';
+          else {
+            delete layer.middle;
+            delete layer.middle_position;
+          }
+          update('angle', layer.angle ?? 135, true);
+        };
+        row.append(color('Конечный цвет слоя', 'end', '#7353aa'), number('angle', 'Угол слоя, °'),
+          wrap('Промежуточный цвет', middle));
+        if (layer.middle) row.append(color('Цвет в середине', 'middle', '#675b8d'),
+          number('middle_position', 'Позиция промежуточного цвета, %'));
       }
       if (['image', 'video', 'glow'].includes(layer.kind)) {
         row.append(choice('Положение слоя', config.positions, layer.position ?? 'center',

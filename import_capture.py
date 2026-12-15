@@ -35,7 +35,7 @@ TAGS = {
 }
 OMIT = {'title', 'script', 'iframe', 'object', 'form', 'svg', 'math', 'template', 'noscript', 'audio', 'video', 'canvas'}
 SECTION_TAGS = {'section', 'article', 'aside', 'header', 'footer', 'nav', 'div', 'figure'}
-PROBES = {'body', 'p', 'figcaption', *SECTION_TAGS, *importer.HEADINGS}
+PROBES = {'body', 'main', 'p', 'figcaption', *SECTION_TAGS, *importer.HEADINGS}
 ATTRIBUTES = {'id', 'class', 'style', 'lang', 'dir', 'role', 'alt', 'width', 'height', 'colspan',
               'rowspan', 'scope', 'hidden', 'open', 'data-theme', 'data-state', 'data-layout'}
 CAPTURE_POLICY = ("default-src 'none'; style-src 'unsafe-inline' data:; img-src data:; form-action 'none'; base-uri 'none'; "

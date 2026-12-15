@@ -19,7 +19,7 @@ CROPS = ('center', 'top', 'bottom', 'left', 'right')
 CROP_RATIOS = {'square': '1/1', 'landscape': '16/9', 'portrait': '4/5', 'vertical': '9/16'}
 FONTS = {'system': 'system-ui,sans-serif', 'serif': 'Georgia,serif', 'mono': 'ui-monospace,monospace'}
 SHADOWS = {'none': 'none', 'soft': '0 4px 16px #0004', 'strong': '0 10px 28px #0008'}
-COLORS = ('button_color', 'text_color', 'background_color', 'border_color', 'gradient_from', 'gradient_to',
+COLORS = ('panel_from', 'panel_to', 'button_color', 'heading_color', 'text_color', 'background_color', 'border_color', 'gradient_from', 'gradient_to',
           'link_hover_color', 'link_focus_color')
 FLAGS = ('hidden', 'calm', 'gradient', 'link_hover_underline', 'nav_stack', 'fit_media')
 THEME_COLORS = ('text_color', 'paragraph_color', 'link_hover_color', 'link_focus_color')
@@ -27,6 +27,11 @@ NUMERIC = {
     'padding': (0, 128),
     'text_size': (14, 40),
     'heading_size': (18, 96),
+    'panel_width': (15, 75),
+    'panel_height': (60, 800),
+    'panel_angle': (0, 360),
+    'heading_line_height': (85, 240),
+    'heading_spacing': (-4, 6),
     'button_height': (44, 80),
     'columns': (1, 4),
     'video_width': (25, 100),
@@ -105,7 +110,7 @@ def clean_layout(raw):
         raise ValueError('Некорректные настройки адаптивности.')
     result = {}
     keys = {*NUMERIC, *COLORS, *FLAGS, 'align', 'image', 'crop', 'crop_ratio', 'placement', 'font', 'shadow', 'weight',
-            'position', 'animation', 'background', 'table_phone'}
+            'position', 'animation', 'background', 'table_phone', 'heading_align', 'heading_font', 'heading_weight', 'panel_edge'}
     for device, entry in raw.items():
         if not isinstance(entry, dict) or set(entry) - keys:
             raise ValueError('Некорректный параметр адаптивности.')
@@ -131,8 +136,8 @@ def clean_layout(raw):
                 raise ValueError('Некорректный переключатель адаптивности.')
             if value:
                 settings[key] = True
-        for key, choices in (('align', ALIGNMENTS), ('crop', CROPS), ('crop_ratio', tuple(CROP_RATIOS)),
-                             ('placement', ALIGNMENTS)):
+        for key, choices in (('align', ALIGNMENTS), ('heading_align', ALIGNMENTS), ('crop', CROPS), ('crop_ratio', tuple(CROP_RATIOS)),
+                             ('placement', ALIGNMENTS), ('panel_edge', ('left', 'right', 'top', 'bottom'))):
             value = entry.get(key, '')
             if value not in ('', *choices):
                 raise ValueError('Некорректное выравнивание или кадрирование.')
@@ -144,7 +149,8 @@ def clean_layout(raw):
             raise ValueError('Выберите режим мобильной таблицы.')
         if table_phone:
             settings['table_phone'] = table_phone
-        for key, choices in (('font', FONTS), ('shadow', SHADOWS), ('weight', ('400', '500', '600', '700')),
+        for key, choices in (('font', FONTS), ('heading_font', FONTS), ('shadow', SHADOWS),
+                             ('heading_weight', ('400', '500', '600', '700', '800', '900')), ('weight', ('400', '500', '600', '700')),
                              ('position', ('relative', 'sticky'))):
             value = entry.get(key, '')
             if value not in ('', *choices):
@@ -265,6 +271,70 @@ def block_appearance(selector, settings, content_block):
     if text:
         rules.append(f'{selector} :is(p,li,dt,dd,td,th,summary,figcaption,h1,h2,h3),{selector}>.wrap>strong'
                      f'{{{";".join(text)}}}')
+    heading = []
+    for key, prop, unit in [('heading_color', 'color', ''), ('heading_align', 'text-align', ''),
+                            ('heading_weight', 'font-weight', ''), ('heading_spacing', 'letter-spacing', 'px'),
+                            ('heading_line_height', 'line-height', '%')]:
+        if key in settings:
+            heading.append(f'{prop}:{settings[key]}{unit}')
+    if 'heading_font' in settings:
+        heading.append('font-family:' + FONTS[settings['heading_font']])
+    if heading:
+        rules.append(f'{selector} :is(h1,h2,h3){{{";".join(heading)}}}')
+    return rules
+
+
+def panel_styles(frame, settings):
+    edge = settings['panel_edge']
+    start = settings.get('panel_from', 'var(--accent)')
+    end = settings.get('panel_to', start)
+    angle = settings.get('panel_angle', 135)
+    horizontal = edge in ('left', 'right')
+    size = f'{settings.get("panel_width", 50)}%' if horizontal else f'{settings.get("panel_height", 240)}px'
+    tracks = [size, 'minmax(0,1fr)']
+    areas = ['art', 'copy']
+    if edge in ('right', 'bottom'):
+        tracks.reverse()
+        areas.reverse()
+    template = 'columns' if horizontal else 'rows'
+    cells = (' ' if horizontal else '" "').join(areas)
+    height = settings.get('min_height', 0)
+    return [
+        f'{frame}{{display:grid;grid-template-{template}:{" ".join(tracks)};grid-template-areas:"{cells}";'
+        f'min-height:{height}px}}',
+        f'{frame}::before{{content:"";grid-area:art;background:linear-gradient({angle}deg,{start},{end});z-index:0}}',
+        f'{frame}::after{{content:none}}',
+        f'{frame}>.wrap{{grid-area:copy;min-width:0;min-height:0;align-self:center}}',
+        f'{frame} p{{max-width:none}}',
+        f'{frame}>img,{frame}>.adaptive-picture,{frame}>.adaptive-picture>img'
+        '{grid-area:art;position:relative;inset:auto;width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;z-index:1}',
+    ]
+
+
+def frame_styles(selector, settings, kind):
+    rules = []
+    if kind == 'header' and 'background_color' in settings:
+        rules.append(f'header{selector}{{background:{settings["background_color"]}}}')
+    frame = selector + ('.hero' if kind in HERO_TYPES else '')
+    lengths = []
+    for key in ('padding_inline', 'min_height', 'max_width'):
+        if key in settings:
+            lengths.append(f'{BLOCK_LENGTHS[key]}:{settings[key]}px')
+    if 'padding_inline' in settings:
+        lengths.append('width:100%')
+        if 'max_width' not in settings:
+            lengths.append('max-width:1160px')
+    if lengths:
+        rules.append(f'{frame}>.wrap{{{";".join(lengths)}}}')
+    if kind == 'hero' and settings.get('panel_edge') and not settings.get('hidden'):
+        rules.extend(panel_styles(frame, settings))
+    if kind in HERO_TYPES:
+        if 'border_radius' in settings:
+            rules.append(f'{frame}{{border-radius:{settings["border_radius"]}px}}')
+        if 'min_height' in settings:
+            rules.append(f'{frame}:not(:has(img,video)) p{{max-width:none}}')
+        if settings.get('background'):
+            rules.append(f'{frame}:not(:has(img,video))::after{{content:none}}')
     return rules
 
 
@@ -324,6 +394,8 @@ def styles(blocks):
                 rules.append(f'{selector} :is(h1,h2,h3,p,li,dt,dd,td,th,summary)'
                              f'{{line-height:{settings["line_height"]}%}}')
             content_block = block['kind'] not in FIXED_ORDER_TYPES and block['kind'] != 'divider'
+            if block['kind'] in HERO_TYPES or block['kind'] == 'header':
+                rules.extend(frame_styles(selector, settings, block['kind']))
             if content_block:
                 lengths = ''.join(f'{prop}:{settings[key]}px;' for key, prop in BLOCK_LENGTHS.items() if key in settings)
                 if 'width' in settings:

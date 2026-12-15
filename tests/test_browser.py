@@ -1995,7 +1995,7 @@ class BrowserTests(unittest.TestCase):
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
             page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
             page.goto(f'http://127.0.0.1:{server.server_port}')
-            choose = page.get_by_role('button', name='Layout test', exact=True)
+            choose = page.get_by_role('button', name='First Story', exact=True)
             choose.click()
             expect(page.locator('#name')).to_have_text('Layout test')
             settings = page.get_by_role('button', name='Раскладка контейнера 1', exact=True)
@@ -4701,6 +4701,75 @@ class BrowserTests(unittest.TestCase):
             profile.select_option('1366')
             expect(overlay).to_be_visible()
             self.assertEqual(requests, [])
+            browser.close()
+
+    def test_import_measured_banner_and_edit_profiles_before_export(self):
+        markup = b"""<html lang="en"><head><title>Layout test</title>
+        <meta name="description" content="Metadata only"><style>
+        body{margin:0;color:#101010} header{height:60px;background:#234;color:white}
+        section{display:grid;grid-template-columns:60% 40%;min-height:480px;background:#fefefe}
+        h1{font:900 36px/1.1 serif;text-align:center;color:#123456}
+        p{font:400 18px/1.5 sans-serif;text-align:left;color:#314159}
+        figure{margin:0;background:linear-gradient(110deg,#205753,#103537)}
+        @media(max-width:599px){section{grid-template-columns:100%;grid-template-rows:1fr 222px}}
+        @media(min-width:600px) and (max-width:1023px){figure{display:none}
+        section{display:block;background:linear-gradient(#fff,#eee 62%,#ccc)}}
+        </style></head><body><header>News</header><section><div class="hero-intro">
+        <h1>First Story</h1><p>Real introduction.</p></div><figure></figure></section></body></html>"""
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Импорт HTML').click()
+            page.get_by_label('Локальный HTML-файл').set_input_files(
+                {'name': 'layout.html', 'mimeType': 'text/html', 'buffer': markup})
+            page.get_by_label('Измерить оформление в браузере').check()
+            page.get_by_role('button', name='Импортировать файл').click()
+            result = page.get_by_role('dialog', name='Результат импорта')
+            result.get_by_role('button', name='Закрыть', exact=True).click()
+            page.locator('#blocks button').nth(1).click()
+            page.get_by_role('button', name='Смартфон', exact=True).click()
+            page.get_by_role('button', name='Адаптивность', exact=True).click()
+            page.get_by_text('Оформление блока', exact=True).click()
+            page.get_by_text('Оформление заголовка', exact=True).click()
+            page.get_by_label('Цвет заголовка', exact=True).fill('#332288')
+            page.get_by_text('Цветная область баннера', exact=True).click()
+            expect(page.get_by_label('Положение области')).to_have_value('bottom')
+            height = page.get_by_label('Высота сверху или снизу, px')
+            expect(height).to_have_value('222')
+            height.fill('190')
+            frame = page.frame_locator('#preview')
+            expect(frame.locator('.hero h1')).to_have_css('color', 'rgb(51, 34, 136)')
+            page.get_by_role('button', name='Фон', exact=True).click()
+            page.get_by_label('Устройство фона').select_option('tablet')
+            middle = page.get_by_label('Позиция промежуточного цвета, %')
+            expect(middle).to_have_value('62')
+            middle.fill('55')
+            page.get_by_role('button', name='Сохранить', exact=True).click()
+            expect(page.locator('#status')).to_contain_text('Сохранено')
+            page.reload()
+            page.locator('#projects').get_by_role('button', name='First Story', exact=True).click()
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            exported = open_exported_page(browser, download.value.path(), 390)
+            hero = exported.locator('.hero')
+            expect(exported.locator('header')).to_have_css('background-color', 'rgb(34, 51, 68)')
+            expect(hero.locator('p')).to_have_text('Real introduction.')
+            expect(hero.locator('p')).to_have_css('color', 'rgb(49, 65, 89)')
+            expect(hero.locator('h1')).to_have_css('color', 'rgb(51, 34, 136)')
+            expect(hero.locator('h1')).to_have_css('font-weight', '900')
+            expect(hero.locator('h1')).to_have_css('text-align', 'center')
+            self.assertIn('190px', hero.evaluate('e=>getComputedStyle(e).gridTemplateRows'))
+            self.assertIn('110deg', hero.evaluate('e=>getComputedStyle(e,"::before").backgroundImage'))
+            exported.set_viewport_size({'width': 768, 'height': 1024})
+            expect(hero).not_to_have_css('display', 'grid')
+            layer = hero.locator('[data-bg-device="tablet"]')
+            self.assertIn('55%', layer.evaluate('e=>getComputedStyle(e).backgroundImage'))
+            exported.set_viewport_size({'width': 1366, 'height': 900})
+            expect(hero.locator('h1')).to_have_css('color', 'rgb(18, 52, 86)')
+            expect(hero).to_have_css('grid-template-areas', '"copy art"')
+            self.assertAlmostEqual(hero.locator('.wrap').bounding_box()['width'], 1366 * .6 - 36, delta=2)
+            self.assertFalse(exported.evaluate('document.body.scrollWidth > window.innerWidth'))
             browser.close()
 
     def test_import_fragment_with_implicit_body_restores_browser_canvas(self):

@@ -24,7 +24,7 @@ PRESETS = {
 
 def catalog():
     return dict(kinds=KINDS, positions=POSITIONS, movement=MOVEMENT, fit=FIT,
-                bounds={key: list(value) for key, value in NUMBERS.items()}, limit=MAX_LAYERS,
+                bounds={**{key: list(value) for key, value in NUMBERS.items()}, 'middle_position': [1, 99, 50]}, limit=MAX_LAYERS,
                 presets={name: [{'kind': 'image', 'asset': image}, {'kind': 'gradient', 'color': start,
                                   'end': end, 'opacity': 56}]
                          for name, (image, start, end) in PRESETS.items()})
@@ -39,7 +39,7 @@ def clean_layers(raw):
         raise ValueError('Допустимо до пяти фоновых слоёв на профиль.')
     result = []
     for entry in raw:
-        if not isinstance(entry, dict) or set(entry) - {*NUMBERS, 'kind', 'color', 'end', 'asset', 'position',
+        if not isinstance(entry, dict) or set(entry) - {*NUMBERS, 'kind', 'color', 'end', 'middle', 'middle_position', 'asset', 'position',
                                                         'movement', 'fit', 'repeat'}:
             raise ValueError('Некорректные параметры фонового слоя.')
         layer = {}
@@ -53,6 +53,12 @@ def clean_layers(raw):
             if not isinstance(value, str) or not HEX.fullmatch(value):
                 raise ValueError('Укажите цвет фона в формате #RRGGBB.')
             layer[key] = value
+        if 'middle' in entry or 'middle_position' in entry:
+            middle, stop = entry.get('middle'), entry.get('middle_position', 50)
+            if (layer['kind'] != 'gradient' or not isinstance(middle, str) or not HEX.fullmatch(middle)
+                    or type(stop) is not int or not 1 <= stop <= 99):
+                raise ValueError('Проверьте промежуточный цвет и позицию градиента от 1 до 99%.')
+            layer.update(middle=middle, middle_position=stop)
         for key, (minimum, maximum, default) in NUMBERS.items():
             value = entry.get(key, default)
             if type(value) is not int or not minimum <= value <= maximum:
@@ -88,7 +94,8 @@ def layer_css(layer, asset_url):
     if kind == 'solid':
         fill = f'background-color:{color};'
     elif kind == 'gradient':
-        fill = f'background-image:linear-gradient({layer["angle"]}deg,{color},{layer["end"]});'
+        middle = f'{layer["middle"]} {layer["middle_position"]}%,' if 'middle' in layer else ''
+        fill = f'background-image:linear-gradient({layer["angle"]}deg,{color},{middle}{layer["end"]});'
     elif kind == 'image':
         repeat = 'repeat' if layer['repeat'] else 'no-repeat'
         size = 'auto' if layer['repeat'] else layer['fit']

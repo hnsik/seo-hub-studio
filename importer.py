@@ -16,7 +16,8 @@ from backup import media_type, write_asset
 from block_catalog import MAX_CONTAINER_DEPTH
 from block_markup import table_body, table_cell_attributes, table_rows
 from import_media import IMAGE_TYPES, Image, image_url, picture_image
-from import_styles import box_appearance, container_appearance, page_appearance, probe_key, text_appearance
+from import_styles import (box_appearance, container_appearance, declarations, nested_box, page_appearance, panel_style,
+                           pixels, probe_key, split_typography, text_appearance)
 from presets import block, project
 from render import HEX, LANG, external
 from responsive import DEVICES
@@ -26,7 +27,7 @@ HTML_TYPES = {'text/html', 'application/xhtml+xml'}
 ICON_LIMIT = 256 * 1024
 SKIP = {'script', 'style', 'template', 'noscript', 'svg', 'iframe', 'head', 'form', 'object'}
 HEADING_CONTAINERS = {'section', 'article'}
-LAYOUT_CONTAINERS = HEADING_CONTAINERS | {'div'}
+LAYOUT_CONTAINERS = HEADING_CONTAINERS | {'div', 'main', 'header', 'footer', 'aside', 'figure'}
 HEADINGS = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
 BLOCKS = {*HEADINGS, 'p', 'li', 'blockquote', 'summary', 'figcaption'}
 
@@ -204,6 +205,9 @@ class Document(HTMLParser):
         self.pending_container_ids = []
         self.pending_text_ids = []
         self.text_ids = {}
+        self.header_profile = {}
+        self.intro = None
+        self.lead_profiles = {}
         self.navigation_depth = 0
         self.content = []
         self.rows = []
@@ -425,7 +429,19 @@ class Document(HTMLParser):
                 if tag in HEADINGS or tag in {'p', 'figcaption'}:
                     self.current_id = attrs.get('id') or ''
                     box = self.heading_containers[-1].appearance if self.heading_containers else {}
-                    self.current_appearance = (box, self.profile_settings(style, lambda css: text_appearance(css, tag in HEADINGS)))
+                    text = self.profile_settings(style, lambda css: text_appearance(css, tag in HEADINGS))
+                    if self.computed and tag == 'h1' and not self.lead_profiles:
+                        for device in DEVICES:
+                            measured = self.measured(device, '')
+                            if measured:
+                                css = declarations(measured)
+                                values = panel_style(css)
+                                pixels(values, css, 'min-height', 'min_height')
+                                self.lead_profiles[device] = values
+                    if self.computed and tag == 'p' and self.intro is None:
+                        if declarations(self.measured('desktop', '')).get('--studio-intro') == '1':
+                            self.intro = len(self.rows)
+                    self.current_appearance = (box, text)
 
     def start_section(self, tag, style, anchor):
         parent = self.heading_containers[-1] if self.heading_containers else None
@@ -438,7 +454,7 @@ class Document(HTMLParser):
                 profile = default_layout.get(device) if measurement is None else container_appearance(measurement).get('desktop')
                 if profile:
                     layout[device] = profile
-        if tag not in HEADING_CONTAINERS and not (path or layout):
+        if tag not in HEADING_CONTAINERS and tag != 'div' and not self.computed:
             return
         if layout or path:
             self.finish()
@@ -447,9 +463,12 @@ class Document(HTMLParser):
             self.container_layouts[ident] = layout
             path += (ident,)
         appearance = self.profile_settings(style, lambda css: box_appearance(css) | text_appearance(css))
+        if parent:
+            appearance = nested_box(parent.appearance, appearance)
+        if tag == 'header' and self.computed and not self.header_profile:
+            self.header_profile = appearance
         self.sections_seen += 1
-        self.heading_containers.append(Section(tag, appearance or (parent.appearance if parent else {}),
-                                               path, self.sections_seen, bool(layout)))
+        self.heading_containers.append(Section(tag, appearance, path, self.sections_seen, bool(layout)))
         if anchor:
             entry = (len(self.heading_containers), anchor)
             self.pending_container_ids.append(entry)
@@ -592,27 +611,61 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             settings = {}
             for profile in profiles:
                 settings.update(profile.get(device, {}))
+            if len(profiles) == 3:
+                split_typography(profiles[1].get(device, {}), profiles[2].get(device, {}), settings)
             if settings:
                 apply_profile(item, device, settings)
 
     def apply_profile(item, device, settings):
+        if item['kind'] == 'header':
+            settings = {key: val for key, val in settings.items() if key in (
+                'background_color', 'text_color', 'font', 'min_height', 'max_width', 'padding_inline', 'hidden')}
         if item['kind'] == 'hero':
-            layers = []
+            settings.pop('border_width', None)
+            settings.pop('border_color', None)
+            if settings.get('padding_inline') == 0:
+                del settings['padding_inline']
+        if item['kind'] == 'hero' or 'gradient_middle' in settings:
+            layer = None
             if settings.get('gradient'):
-                layers.append({'kind': 'gradient', 'color': settings['gradient_from'], 'end': settings['gradient_to'],
-                               'angle': settings['gradient_angle']})
+                layer = dict(kind='gradient', color=settings['gradient_from'], end=settings['gradient_to'],
+                             angle=settings['gradient_angle'])
+                if 'gradient_middle' in settings:
+                    layer.update(middle=settings['gradient_middle'], middle_position=settings['gradient_stop'])
             elif 'background_color' in settings:
-                layers.append({'kind': 'solid', 'color': settings['background_color']})
-            for key in ('gradient', 'gradient_from', 'gradient_to', 'gradient_angle', 'background_color',
-                        'padding_inline', 'max_width', 'border_radius'):
-                settings.pop(key, None)
-            if layers:
-                settings['background'] = layers
+                layer = dict(kind='solid', color=settings['background_color'])
+            for key in list(settings):
+                if key.startswith('gradient') or key == 'background_color':
+                    del settings[key]
+            if layer:
+                settings['background'] = [layer]
         if settings:
             item.setdefault('layout', {})[device] = settings
 
+    def same_visibility(left, right):
+        return all(left.get(device, {}).get('hidden', False) == right.get(device, {}).get('hidden', False)
+                   for device in DEVICES)
+
     box, typography = doc.appearances.get(first_h1, ({}, {}))
-    apply_appearance(hero, box, typography)
+    measured_lead = first_h1 is not None and bool(doc.lead_profiles)
+    intro = None
+    if measured_lead:
+        header = blocks[0]
+        if doc.header_profile:
+            apply_appearance(header, doc.header_profile)
+        else:
+            # Keep the generated header editable but avoid adding a second title to the source.
+            header['layout'] = {device: {'hidden': True} for device in DEVICES}
+        box = nested_box(box, doc.lead_profiles)
+        if (doc.intro == first_h1 + 1 and doc.intro < len(doc.rows)
+                and doc.rows[doc.intro][0] == 'p' and not doc.text_ids.get(doc.intro)
+                and same_visibility(typography, doc.appearances.get(doc.intro, ({}, {}))[1])):
+            intro = doc.intro
+            hero['body'] = doc.rows[intro][1]
+        else:
+            hero['body'] = ''
+    _, intro_text = doc.appearances.get(intro, ({}, {}))
+    apply_appearance(hero, box, typography, intro_text)
 
     def block_text(value):
         if len(value) > 12000:
@@ -647,7 +700,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             items.clear()
 
     for index, (tag, value) in enumerate(doc.rows):
-        if index == first_h1:
+        if index == first_h1 or index == intro:
             continue
         if len(blocks) >= 93:
             doc.omitted.add('limits')
@@ -680,6 +733,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         else:
             identifiers = doc.text_ids.get(index, ())
             if ((heading or paragraphs) and section_appearance != box
+                    or heading and not same_visibility(heading_appearance, typography)
                     or paragraphs and (identifiers or paragraph_appearance != typography)):
                 flush_text()
             section_appearance, paragraph_appearance = box, typography
@@ -726,7 +780,9 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         rows.append(line)
     navigation, actions, references = (link_rows[kind] for kind in ('navigation', 'action', 'reference'))
     if navigation:
-        blocks.insert(0 if component else 1, block('navigation', 'Навигация исходной страницы', '\n'.join(navigation)))
+        # A single collected menu can also contain a long table of contents and footer links.
+        position = 0 if component else 2 if measured_lead else 1
+        blocks.insert(position, block('navigation', 'Навигация исходной страницы', '\n'.join(navigation)))
     if actions:
         if len(actions) == 1 and len(actions[0].partition('|')[0]) <= 100:
             caption, _, url = actions[0].partition('|')
