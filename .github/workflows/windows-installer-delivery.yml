@@ -376,3 +376,18 @@ jobs:
           if (!$env:STUDIO_BASELINE_INSTALLER) { throw 'Missing verified baseline' }
           ./test-windows-install.ps1 -BaselineInstaller $env:STUDIO_BASELINE_INSTALLER
           Write-Output 'Previous 0.1.1 upgraded. Project revision, original and processed media, restored profile and scheduled ZIP survived uninstall.'
+      - uses: actions/checkout@v4
+        with:
+          path: driver
+          persist-credentials: false
+          sparse-checkout: .github/validation
+      - name: Exercise the tested source with a disposable profile and verify MCP permission combinations
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Copy-Item driver/.github/validation/load_profile.py validation/
+          Copy-Item driver/.github/validation/check_mcp.py validation/
+          Copy-Item driver/.github/validation/MCP.md docs/
+          python validation/check_mcp.py
+          python validation/load_profile.py
