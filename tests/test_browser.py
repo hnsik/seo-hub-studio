@@ -1995,7 +1995,7 @@ class BrowserTests(unittest.TestCase):
             browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
             page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
             page.goto(f'http://127.0.0.1:{server.server_port}')
-            choose = page.get_by_role('button', name='First Story', exact=True)
+            choose = page.get_by_role('button', name='Layout test', exact=True)
             choose.click()
             expect(page.locator('#name')).to_have_text('Layout test')
             settings = page.get_by_role('button', name='Раскладка контейнера 1', exact=True)
