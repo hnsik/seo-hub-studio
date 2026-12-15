@@ -21,6 +21,21 @@ def editor(path, data=None):
 
 
 async def exercise(profile, command, *prefix):
+    invoked = set()
+    async def call(method, **options):
+        if method not in ('get_connection_status', 'list_projects', 'list_templates'):
+            options['project_id'] = project
+        result = await session.call_tool(method, options)
+        assert not result.isError, str(result.content)[:300]
+        invoked.add(method)
+        if result.structuredContent is not None:
+            return result.structuredContent
+        if method in {'list_templates', 'list_versions', 'list_blocks', 'get_site_structure',
+                      'analyze_competitors', 'run_seo_audit', 'run_mobile_audit', 'get_analytics',
+                      'get_deployment_status'}:
+            return result.content
+        return json.loads(result.content[0].text)
+
     projects = editor('library')['projects']
     source = next(p for p in projects if p['name'] == 'Aviamasters')
     project = source['id']
@@ -41,11 +56,6 @@ async def exercise(profile, command, *prefix):
         assert not tools.intersection({'get_expenses', 'update_content', 'request_deployment'})
         result = await session.call_tool('get_project', {'project_id': other})
         assert result.isError
-
-        async def call(method, **options):
-            result = await session.call_tool(method, dict(project_id=project, **options))
-            assert not result.isError, str(result.content)[:300]
-            return result.structuredContent or json.loads(result.content[0].text)
 
         revision = (await call('get_project'))['revision']
         proposal = await call('add_block', revision=revision, kind='text', title='Cancelled proposal')
@@ -75,6 +85,64 @@ async def exercise(profile, command, *prefix):
             png = b64decode(status['data'], validate=True)
             assert png[:8] == b'\x89PNG\r\n\x1a\n' and struct.unpack('>II', png[16:24]) == size
             print(f'Installed MCP verified {tool} PNG {size[0]}x{size[1]}, {len(png)} bytes.')
+
+
+    # Reconnect with explicit permission to the disposable copy, never to the entire profile.
+    origin = os.environ['STUDIO_TEST_ORIGIN']
+    request = Request(origin + '/api/research/import?name=RoleQA',
+        headers={'Origin': origin, 'X-Studio': '1', 'Content-Type': 'text/csv'},
+        data=b'country,language,engine,query,source,date,volume\nGB,en,google,museum,test,2026-11-30,5')
+    with urlopen(request, timeout=10) as response:
+        dataset = json.load(response)
+    project = saved['id']
+    params.args = [*prefix, '--data', profile, '--project', project, '--role', 'content-editor',
+                   '--role', 'project-manager', '--role', 'design-editor', '--role', 'deployment-request',
+                   '--role', 'research', '--dataset', dataset['id'], '--allow-expenses']
+    async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as session:
+        await session.initialize()
+        assert (await call('list_projects'))['total'] == 1
+        assert (await call('get_connection_status'))['research']
+        for method in ('list_templates', 'get_site_structure', 'list_blocks', 'analyze_competitors',
+                       'run_seo_audit', 'run_mobile_audit', 'get_audit_results', 'get_analytics',
+                       'get_deployment_status', 'get_expenses', 'get_logs'):
+            await call(method)
+        assert 'Content-Security-Policy' in (await call('get_project_preview'))['html']
+        for method in ('get_research_results', 'run_geo_research'):
+            assert (await call(method, country='GB'))['total'] == 1
+        copy = await call('get_project')
+        hero = copy['blocks'][1]['id']
+        request = await call('update_content', revision=copy['revision'], field='title', candidate='Reviewed title')
+        editor('mcp/review', dict(id=project, revision=copy['revision'], proposal=request['task_id'],
+                                  confirmed=True, decision='apply'))
+        revision = (await call('get_project'))['revision']
+        assert revision == copy['revision'] + 1
+        await call('list_versions')
+        operations = {
+            'create_project': dict(name='Studio'),
+            'create_from_template': dict(template='Editorial', name='Studio example'),
+            'import_website': dict(name='Museum', html='<h1>Museum</h1><p>City museum</p>'),
+            'update_block': dict(block_id=hero, profile='mobile', changes={'padding': 44}),
+            'move_block': dict(block_id=hero, index=3),
+            'remove_block': dict(block_id=hero),
+            'update_theme': dict(accent='#4321de'),
+            'generate_content': dict(goal='Prepare a draft'),
+            'localize_project': dict(language='en', name='English', new_slug='english'),
+            'build_site': {}, 'create_backup': {}, 'request_deployment': dict(provider='github')
+        }
+        for method, options in operations.items():
+            task = await call(method, revision=revision, **options)
+            assert task['status'] == 'pending'
+            if method == 'import_website':
+                assert (await call('get_import_status', task_id=task['task_id']))['status'] == 'pending'
+            assert (await call('cancel_task', task_id=task['task_id']))['status'] == 'cancelled'
+        rollback = await call('request_rollback', revision=revision, version=copy['revision'])
+        editor('mcp/review', dict(id=project, revision=revision, proposal=rollback['task_id'],
+                                  confirmed=True, destructive=True, decision='apply'))
+        restored = await call('get_project')
+        assert restored['title'] == copy['title'] and restored['revision'] == revision + 1
+        assert editor('project/' + source['id'])['revision'] == source['revision']
+        assert len(invoked) == 39, sorted(invoked)
+        print('Installed MCP called all 39 tools successfully, verified approval, history and rollback on a copy.')
 
 
 if __name__ == '__main__':
