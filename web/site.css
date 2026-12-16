@@ -32,6 +32,7 @@ section.wrap{padding-block:23px}
 .hero::after{position:absolute;inset:0;content:"";z-index:-1;background:linear-gradient(0deg,var(--bg),transparent 105%)}
 .hero img,.hero video{width:100%;height:215px;object-fit:cover;object-position:center;display:block}
 .hero h1{font-size:clamp(2.5rem,7vw,5rem);letter-spacing:-.055em;line-height:1.04;margin:0 0 16px}
+.hero-overline{display:block;margin-bottom:12px;font-size:1rem;line-height:1.4;overflow-wrap:anywhere}
 .hero p{max-width:34rem;margin-bottom:26px}
 p{white-space:pre-line;color:var(--site-paragraph,var(--site-text,#dedaf0));margin:0 0 14px}
 h2{font-size:clamp(1.35rem,3vw,2rem);margin:0 0 14px;line-height:1.2}

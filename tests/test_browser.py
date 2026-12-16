@@ -4703,6 +4703,115 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(requests, [])
             browser.close()
 
+    def test_import_preserves_preamble_overline_and_primary_action(self):
+        sample = b"""<!doctype html><html lang="en"><style>
+            body{margin:0}section{padding:24px}article{padding:12px}
+            .label{color:#634612;font-size:14px;text-align:center}
+            .cta{display:inline-block;min-height:50px;background:#663311;color:#ffffff;border-radius:18px}
+            @media(max-width:599px){.label{font-size:12px}.cta{border-radius:5px}}
+            </style><header>Journal</header><main style="display:flex;flex-direction:column">
+            <article><h2 id="first">Before the banner</h2><p>Early content</p></article>
+            <section><p class="label">Special issue</p><h1>Read the journal</h1><p>Summary</p>
+            <a class="cta" href="#first">Read first</a></section>
+            <article><h2>Closing remarks</h2></article></main></html>"""
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Импорт HTML').click()
+            page.get_by_label('Локальный HTML-файл').set_input_files(
+                {'name': 'journal.html', 'mimeType': 'text/html', 'buffer': sample})
+            page.get_by_label('Измерить оформление в браузере').check()
+            page.get_by_role('button', name='Импортировать файл').click()
+            page.get_by_role('dialog', name='Результат импорта').get_by_role('button', name='Закрыть', exact=True).click()
+            page.get_by_role('button', name='Смартфон', exact=True).click()
+            frame = page.frame_locator('#preview')
+            expect(frame.locator('h1,h2')).to_have_text(['Before the banner', 'Read the journal', 'Closing remarks'])
+            expect(frame.locator('header strong')).to_have_text('Journal')
+            expect(frame.locator('.hero .cta')).to_have_text('Read first')
+            label = frame.locator('.hero-overline')
+            expect(label).to_have_text('Special issue')
+            expect(label).to_have_css('font-size', '12px')
+            mode = page.get_by_role('button', name='Править в предпросмотре')
+            mode.click()
+            label.click()
+            edit = frame.get_by_label('Надзаголовок в предпросмотре')
+            edit.fill('Updated <issue>')
+            edit.press('Enter')
+            expect(page.get_by_label('Текст над заголовком')).to_have_value('Updated <issue>')
+            expect(page.locator('#status')).to_have_text('✓ Сохранено')
+            mode.click()
+            page.get_by_role('button', name='Адаптивность', exact=True).click()
+            page.get_by_text('Оформление блока', exact=True).click()
+            page.get_by_text('Надзаголовок и кнопка', exact=True).click()
+            page.get_by_label('Фон кнопки баннера', exact=True).fill('#264869')
+            page.get_by_label('Скрыть надзаголовок').check()
+            expect(label).to_be_hidden()
+            expect(page.locator('#status')).to_have_text('✓ Сохранено')
+            page.reload()
+            page.locator('#projects').get_by_role('button', name='Read the journal', exact=True).click()
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            exported = open_exported_page(browser, download.value.path(), 390)
+            expect(exported.locator('.hero-overline')).to_be_hidden()
+            button = exported.locator('.hero .cta')
+            expect(button).to_have_css('background-color', 'rgb(38, 72, 105)')
+            expect(button).to_have_css('border-radius', '5px')
+            expect(button).to_have_attribute('href', '#' + exported.locator('h2').first.get_attribute('id'))
+            exported.set_viewport_size({'width': 1366, 'height': 900})
+            expect(exported.locator('.hero-overline')).to_have_text('Updated <issue>')
+            expect(exported.locator('.hero-overline')).to_be_visible()
+            expect(exported.locator('issue')).to_have_count(0)
+            expect(button).to_have_css('border-radius', '18px')
+            expect(button).to_have_css('background-color', 'rgb(102, 51, 17)')
+            browser.close()
+
+    def test_restore_damaged_asset_from_link_report(self):
+        from presets import block, project
+        from render import WEB
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            raw = (WEB / 'assets/avia.webp').read_bytes()
+            name = sha256(raw).hexdigest() + '.webp'
+            target = server.store.assets / name
+            target.write_bytes(b'damaged')
+            saved = server.store.create(project('Repair preview', '', '#233456', '#ffeedd',
+                                                [block('hero', 'Title', image=name)]))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.locator('#projects').get_by_role('button', name='Repair preview', exact=True).click()
+            page.get_by_role('button', name='Менеджер ссылок', exact=True).click()
+            manager = page.get_by_role('dialog', name='Менеджер ссылок')
+            check = manager.get_by_role('button', name='Проверить ссылки проекта')
+            check.click()
+            expect(manager).to_contain_text('Контрольная сумма SHA-256 не совпадает')
+            manager.get_by_text('Восстановить из файла', exact=True).click()
+            picker = manager.get_by_label('Исходный файл ' + name)
+            confirm = manager.get_by_label('Подтверждаю восстановление для всех проектов с этим файлом')
+            apply = manager.get_by_role('button', name='Восстановить оригинал')
+            picker.set_input_files({'name': 'wrong.webp', 'mimeType': 'image/webp', 'buffer': b'wrong'})
+            expect(apply).to_be_disabled()
+            confirm.check()
+            apply.click()
+            expect(manager).to_contain_text('Выберите исходный файл без изменений')
+            self.assertEqual(target.read_bytes(), b'damaged')
+            picker.set_input_files({'name': 'original.webp', 'mimeType': 'image/webp', 'buffer': raw})
+            expect(confirm).not_to_be_checked()
+            confirm.check()
+            apply.click()
+            expect(manager).to_contain_text('Файл восстановлен.')
+            self.assertEqual(target.read_bytes(), raw)
+            check.click()
+            expect(manager).to_contain_text('недоступны 0')
+            self.assertEqual(server.store.get(saved['id']), saved)
+            page.reload()
+            page.locator('#projects').get_by_role('button', name='Repair preview', exact=True).click()
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            with ZipFile(download.value.path()) as site:
+                self.assertEqual(site.read('assets/' + name), raw)
+            browser.close()
+
     def test_import_measured_banner_and_edit_profiles_before_export(self):
         markup = b"""<html lang="en"><head><title>Layout test</title>
         <meta name="description" content="Metadata only"><style>

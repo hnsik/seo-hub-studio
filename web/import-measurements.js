@@ -67,8 +67,19 @@ function sourceMeasurements(doc) {
   }
   const heading = doc.querySelector('h1[data-studio-probe]');
   const leadBox = heading?.closest('section,header') || heading?.closest('[class~="hero"],[id="hero"],[class*="hero-"],[class*="-hero"]');
-  const intro = leadBox && [...leadBox.querySelectorAll('p')].find(p =>
-    (heading.compareDocumentPosition(p) & 4) && p.textContent.trim() && !p.id && p.getClientRects().length && view.getComputedStyle(p).visibility === 'visible');
+  const visible = node => node.getClientRects().length && view.getComputedStyle(node).visibility === 'visible';
+  const before = node => (heading.compareDocumentPosition(node) & 2) !== 0;
+  const headingTop = heading?.getBoundingClientRect().top;
+  // An H1 can belong to a later offer, below one or more complete sections.
+  const preceding = heading && [...doc.querySelectorAll('p,h2,h3,h4,h5,h6,blockquote,li,table,figcaption,summary')].some(node =>
+    before(node) && !leadBox?.contains(node) && !node.closest('header,nav,footer') &&
+    node.textContent.trim() && visible(node) && node.getBoundingClientRect().bottom <= headingTop + 1);
+  const nearby = leadBox ? [...leadBox.querySelectorAll('p[data-studio-probe]')].filter(node =>
+    node.textContent.trim() && !node.id && !node.closest('nav,figure') && visible(node)) : [];
+  const intro = nearby.find(node => heading.compareDocumentPosition(node) & 4);
+  const overline = nearby.filter(before).at(-1);
+  const label = overline && !overline.querySelector('a,button,img') &&
+    overline.getBoundingClientRect().bottom <= headingTop + 1 ? overline : null;
   return Object.fromEntries([...doc.querySelectorAll('body, [data-studio-probe]')].map(node => {
     const computed = view.getComputedStyle(node);
     const properties = node.matches('body') ? ['background-color', 'color', 'font-family']
@@ -86,6 +97,7 @@ function sourceMeasurements(doc) {
       declarations.push(['display', 'none']);
     }
     if (node === heading) {
+      if (preceding) declarations.push(['--studio-before', '1']);
       if (leadBox) declarations.push(...leadPanel(leadBox, node));
       // Keep the first screen flexible when text wraps or the user changes a font.
       const height = (leadBox || node).getBoundingClientRect().height;
@@ -94,6 +106,11 @@ function sourceMeasurements(doc) {
       if (size > 96) declarations.push(['font-size', '96px']);
     }
     if (node === intro) declarations.push(['--studio-intro', '1']);
+    if (node === label) declarations.push(['--studio-overline', '1']);
+    if (node.matches('a') && leadBox?.contains(node) && !node.closest('nav') && !before(node)) {
+      declarations.push(['--studio-action', '1'], ['background-color', measuredColor(computed.backgroundColor)],
+        ['border-radius', computed.borderTopLeftRadius], ['min-height', Math.round(node.getBoundingClientRect().height) + 'px']);
+    }
     if (node.matches('header')) {
       const height = Math.ceil(node.getBoundingClientRect().height);
       if (height > 0 && height <= 240) declarations.push(['min-height', height + 'px']);

@@ -13,10 +13,11 @@ from urllib.parse import quote, unquote, urldefrag, urljoin, urlsplit
 from uuid import uuid4
 
 from backup import media_type, write_asset
-from block_catalog import MAX_CONTAINER_DEPTH
+from block_catalog import MAX_CONTAINER_DEPTH, shared_container_depth
 from block_markup import table_body, table_cell_attributes, table_rows
 from import_media import IMAGE_TYPES, Image, image_url, picture_image
-from import_styles import (box_appearance, container_appearance, declarations, nested_box, page_appearance, panel_style,
+from import_styles import (box_appearance, container_appearance, declarations, hero_action, nested_box,
+                           overline_style, page_appearance, panel_style,
                            pixels, probe_key, split_typography, text_appearance)
 from presets import block, project
 from render import HEX, LANG, external
@@ -182,6 +183,30 @@ def source_language(value):
     return next(iter(languages)) if len(languages) == 1 else ''
 
 
+def action_link(attrs):
+    classes = (attrs.get('class') or '').lower().split()
+    return (attrs.get('role') or '').lower() == 'button' or any(
+        name in {'btn', 'button', 'cta', 'wp-block-button__link', 'elementor-button'} for name in classes)
+
+
+def separate_containers(blocks, start, layouts):
+    """A top-level hero interrupts a container. Give its continuation independent IDs."""
+    if start <= 0 or start >= len(blocks):
+        return
+    left = blocks[start - 1].get('containers', [])
+    right = blocks[start].get('containers', [])
+    shared = shared_container_depth(left, right)
+    if not shared:
+        return
+    remap = {key: uuid4().hex for key in right[:shared]}
+    for key, copy in remap.items():
+        if key in layouts:
+            layouts[copy] = {device: params.copy() for device, params in layouts[key].items()}
+    for row in blocks[start:]:
+        if 'containers' in row:
+            row['containers'] = [remap.get(key, key) for key in row['containers']]
+
+
 class Document(HTMLParser):
     def __init__(self, computed=None):
         super().__init__(convert_charrefs=True)
@@ -206,8 +231,14 @@ class Document(HTMLParser):
         self.pending_text_ids = []
         self.text_ids = {}
         self.header_profile = {}
+        self.header_caption = ''
+        self.header_link = False
         self.intro = None
         self.lead_profiles = {}
+        self.preceding_content = False
+        self.overlines = {}
+        self.action_profiles = {}
+        self.current_action = None
         self.navigation_depth = 0
         self.content = []
         self.rows = []
@@ -396,9 +427,16 @@ class Document(HTMLParser):
         if not self.hidden and tag == 'a' and len(self.links) < 40:
             self.link_href = (attrs.get('href') or '')[:2000]
             self.link_label = (attrs.get('aria-label') or '')[:180]
-            classes = (attrs.get('class') or '').lower().split()
-            action = (attrs.get('role') or '').lower() == 'button' or any(
-                name in {'btn', 'button', 'cta', 'wp-block-button__link', 'elementor-button'} for name in classes)
+            action = action_link(attrs)
+            if (not action and self.header_profile and not self.header_caption and not self.navigation_depth
+                    and any(section.tag == 'header' for section in self.heading_containers)):
+                self.header_link = bool(re.search(r'(?:^|[ _-])(brand|logo)(?:[ _-]|$)', (attrs.get('class') or '').lower())
+                                        or 'home' in (attrs.get('rel') or '').lower().split())
+            if action and self.computed and not self.navigation_depth:
+                measured = {device: self.measured(device, '') for device in DEVICES}
+                if any(values.get('--studio-action') == '1' and values.get('display') != 'none'
+                       for values in map(declarations, measured.values())):
+                    self.current_action = {device: hero_action(css) for device, css in measured.items()}
             self.link_kind = 'action' if action else 'navigation' if self.navigation_depth else 'reference'
             self.link_text = []
         if not self.hidden and (self.table_depth or tag == 'table' and not self.details_depth):
@@ -435,11 +473,16 @@ class Document(HTMLParser):
                             measured = self.measured(device, '')
                             if measured:
                                 css = declarations(measured)
+                                self.preceding_content |= css.get('--studio-before') == '1'
                                 values = panel_style(css)
                                 pixels(values, css, 'min-height', 'min_height')
                                 self.lead_profiles[device] = values
-                    if self.computed and tag == 'p' and self.intro is None:
-                        if declarations(self.measured('desktop', '')).get('--studio-intro') == '1':
+                    if self.computed and tag == 'p':
+                        if not self.lead_profiles:
+                            profiles = {device: self.measured(device, '') for device in DEVICES}
+                            if any(declarations(css).get('--studio-overline') == '1' for css in profiles.values()):
+                                self.overlines[len(self.rows)] = {device: overline_style(css) for device, css in profiles.items()}
+                        elif self.intro is None and declarations(self.measured('desktop', '')).get('--studio-intro') == '1':
                             self.intro = len(self.rows)
                     self.current_appearance = (box, text)
 
@@ -483,10 +526,16 @@ class Document(HTMLParser):
             self.picture = None
         if not self.hidden and tag == 'a':
             caption = ' '.join((''.join(self.link_text).strip() or self.link_label).split())[:180]
+            if self.header_link and 0 < len(caption) <= 100:
+                self.header_caption = caption
+            self.header_link = False
             if caption and self.link_href and len(self.links) < 40:
+                if self.current_action is not None:
+                    self.action_profiles[len(self.links)] = self.current_action
                 self.links.append((caption, self.link_href, self.link_kind))
             elif self.link_kind == 'action':
                 self.omitted.add('actions')
+            self.current_action = None
             self.link_href = self.link_label = ''
             self.link_kind = 'reference'
             self.link_text = []
@@ -532,6 +581,11 @@ class Document(HTMLParser):
     def handle_data(self, data):
         if self.in_title and len(self.title) < 240:
             self.title += data[:240]
+        if (self.header_profile and not self.header_caption and not self.hidden and self.lasttag == 'header'
+                and self.heading_containers and self.heading_containers[-1].tag == 'header'):
+            caption = ' '.join(data.split())
+            if 0 < len(caption) <= 100:
+                self.header_caption = caption
         if not self.hidden:
             if self.table_depth:
                 if self.table_depth == 1 and self.table_cell:
@@ -648,15 +702,23 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
 
     box, typography = doc.appearances.get(first_h1, ({}, {}))
     measured_lead = first_h1 is not None and bool(doc.lead_profiles)
-    intro = None
+    intro = overline = None
     if measured_lead:
         header = blocks[0]
         if doc.header_profile:
+            if doc.header_caption:
+                header['title'] = doc.header_caption
             apply_appearance(header, doc.header_profile)
         else:
             # Keep the generated header editable but avoid adding a second title to the source.
             header['layout'] = {device: {'hidden': True} for device in DEVICES}
         box = nested_box(box, doc.lead_profiles)
+        previous = first_h1 - 1
+        if (previous >= 0 and previous in doc.overlines and doc.rows[previous][0] == 'p'
+                and len(doc.rows[previous][1]) <= 160 and not doc.text_ids.get(previous)):
+            overline = previous
+            hero['overline'] = doc.rows[previous][1]
+            box = nested_box(box, doc.overlines[previous])
         if (doc.intro == first_h1 + 1 and doc.intro < len(doc.rows)
                 and doc.rows[doc.intro][0] == 'p' and not doc.text_ids.get(doc.intro)
                 and same_visibility(typography, doc.appearances.get(doc.intro, ({}, {}))[1])):
@@ -699,8 +761,16 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             append(block(kind, '', block_text('\n'.join(items))))
             items.clear()
 
+    relocate = measured_lead and doc.preceding_content
+    lead_position = None
     for index, (tag, value) in enumerate(doc.rows):
-        if index == first_h1 or index == intro:
+        if index == first_h1:
+            if relocate:
+                flush_list()
+                flush_text()
+                lead_position = len(blocks) - 1
+            continue
+        if index in (intro, overline):
             continue
         if len(blocks) >= 93:
             doc.omitted.add('limits')
@@ -741,11 +811,19 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
             paragraph_ids.extend(identifiers)
     flush_list()
     flush_text()
+    if relocate:
+        # Keep the hero reserved even when the 93-block import limit cuts the preamble short.
+        blocks.pop(1)
+        if lead_position is None:
+            lead_position = len(blocks)
+        separate_containers(blocks, lead_position, doc.container_layouts)
+        blocks.insert(lead_position, hero)
     anchors = {**fallback_anchors, **anchors}
     link_rows = {'navigation': [], 'action': [], 'reference': []}
     source_page = urldefrag(source).url
     destinations = set()
-    for caption, reference, kind in sorted(doc.links, key=lambda item: item[2] == 'reference'):
+    attached_action = False
+    for index, (caption, reference, kind) in sorted(enumerate(doc.links), key=lambda item: item[1][2] == 'reference'):
         reference = reference.strip()
         try:
             url = urljoin(source, reference)
@@ -771,6 +849,15 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         destination = (kind == 'action', url)
         if destination in destinations:
             continue
+        if (measured_lead and not attached_action and index in doc.action_profiles
+                and kind == 'action' and len(caption) <= 100):
+            hero.update(button=caption, url=url)
+            for device, fields in doc.action_profiles[index].items():
+                if fields:
+                    hero.setdefault('layout', {}).setdefault(device, {}).update(fields)
+            destinations.add(destination)
+            attached_action = True
+            continue
         line = caption + '|' + url
         rows = link_rows[kind]
         if sum(len(entry) + 1 for entry in rows) + len(line) > 12000:
@@ -781,7 +868,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
     navigation, actions, references = (link_rows[kind] for kind in ('navigation', 'action', 'reference'))
     if navigation:
         # A single collected menu can also contain a long table of contents and footer links.
-        position = 0 if component else 2 if measured_lead else 1
+        position = 0 if component else blocks.index(hero) + 1 if measured_lead else 1
         blocks.insert(position, block('navigation', 'Навигация исходной страницы', '\n'.join(navigation)))
     if actions:
         if len(actions) == 1 and len(actions[0].partition('|')[0]) <= 100:
@@ -853,7 +940,7 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
         }
         report.update(blocks=len(blocks), images=len(images), responsive_images=responsive_count,
                       styled_blocks=styled_blocks, containers=len(containers), favicon=bool(favicon),
-                      links=len(navigation) + len(actions) + len(references),
+                      links=len(navigation) + len(actions) + len(references) + int(attached_action),
                       warnings=[message for key, message in messages.items() if key in doc.omitted])
     data = project(headline[:140], description, doc.background, doc.accent, blocks)
     if favicon:

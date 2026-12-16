@@ -19,9 +19,9 @@ CROPS = ('center', 'top', 'bottom', 'left', 'right')
 CROP_RATIOS = {'square': '1/1', 'landscape': '16/9', 'portrait': '4/5', 'vertical': '9/16'}
 FONTS = {'system': 'system-ui,sans-serif', 'serif': 'Georgia,serif', 'mono': 'ui-monospace,monospace'}
 SHADOWS = {'none': 'none', 'soft': '0 4px 16px #0004', 'strong': '0 10px 28px #0008'}
-COLORS = ('panel_from', 'panel_to', 'button_color', 'heading_color', 'text_color', 'background_color', 'border_color', 'gradient_from', 'gradient_to',
+COLORS = ('overline_color', 'button_text_color', 'panel_from', 'panel_to', 'button_color', 'heading_color', 'text_color', 'background_color', 'border_color', 'gradient_from', 'gradient_to',
           'link_hover_color', 'link_focus_color')
-FLAGS = ('hidden', 'calm', 'gradient', 'link_hover_underline', 'nav_stack', 'fit_media')
+FLAGS = ('button_hidden', 'overline_hidden', 'hidden', 'calm', 'gradient', 'link_hover_underline', 'nav_stack', 'fit_media')
 THEME_COLORS = ('text_color', 'paragraph_color', 'link_hover_color', 'link_focus_color')
 NUMERIC = {
     'padding': (0, 128),
@@ -33,6 +33,9 @@ NUMERIC = {
     'heading_line_height': (85, 240),
     'heading_spacing': (-4, 6),
     'button_height': (44, 80),
+    'button_radius': (0, 64),
+    'overline_size': (10, 36),
+    'overline_spacing': (-2, 8),
     'columns': (1, 4),
     'video_width': (25, 100),
     'bar_padding': (4, 20),
@@ -110,7 +113,7 @@ def clean_layout(raw):
         raise ValueError('Некорректные настройки адаптивности.')
     result = {}
     keys = {*NUMERIC, *COLORS, *FLAGS, 'align', 'image', 'crop', 'crop_ratio', 'placement', 'font', 'shadow', 'weight',
-            'position', 'animation', 'background', 'table_phone', 'heading_align', 'heading_font', 'heading_weight', 'panel_edge'}
+            'position', 'animation', 'background', 'table_phone', 'overline_align', 'heading_align', 'heading_font', 'heading_weight', 'panel_edge'}
     for device, entry in raw.items():
         if not isinstance(entry, dict) or set(entry) - keys:
             raise ValueError('Некорректный параметр адаптивности.')
@@ -136,7 +139,7 @@ def clean_layout(raw):
                 raise ValueError('Некорректный переключатель адаптивности.')
             if value:
                 settings[key] = True
-        for key, choices in (('align', ALIGNMENTS), ('heading_align', ALIGNMENTS), ('crop', CROPS), ('crop_ratio', tuple(CROP_RATIOS)),
+        for key, choices in (('align', ALIGNMENTS), ('overline_align', ALIGNMENTS), ('heading_align', ALIGNMENTS), ('crop', CROPS), ('crop_ratio', tuple(CROP_RATIOS)),
                              ('placement', ALIGNMENTS), ('panel_edge', ('left', 'right', 'top', 'bottom'))):
             value = entry.get(key, '')
             if value not in ('', *choices):
@@ -311,6 +314,22 @@ def panel_styles(frame, settings):
     ]
 
 
+def hero_detail_styles(frame, settings):
+    rules = []
+    for part, target, options in [
+        ('overline', '.hero-overline', [('overline_color', 'color', ''), ('overline_size', 'font-size', 'px'),
+                                       ('overline_spacing', 'letter-spacing', 'px'), ('overline_align', 'text-align', '')]),
+        ('button', '.cta', [('button_color', 'background-color', ''), ('button_text_color', 'color', ''),
+                            ('button_radius', 'border-radius', 'px')]),
+    ]:
+        css = [f'{prop}:{settings[name]}{unit}' for name, prop, unit in options if name in settings]
+        if settings.get(part + '_hidden'):
+            css.append('display:none')
+        if css:
+            rules.append(f'{frame}>.wrap>{target}{{{";".join(css)}}}')
+    return rules
+
+
 def frame_styles(selector, settings, kind):
     rules = []
     if kind == 'header' and 'background_color' in settings:
@@ -326,8 +345,10 @@ def frame_styles(selector, settings, kind):
             lengths.append('max-width:1160px')
     if lengths:
         rules.append(f'{frame}>.wrap{{{";".join(lengths)}}}')
-    if kind == 'hero' and settings.get('panel_edge') and not settings.get('hidden'):
-        rules.extend(panel_styles(frame, settings))
+    if kind == 'hero' and not settings.get('hidden'):
+        rules.extend(hero_detail_styles(frame, settings))
+        if settings.get('panel_edge'):
+            rules.extend(panel_styles(frame, settings))
     if kind in HERO_TYPES:
         if 'border_radius' in settings:
             rules.append(f'{frame}{{border-radius:{settings["border_radius"]}px}}')

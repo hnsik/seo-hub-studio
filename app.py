@@ -72,6 +72,7 @@ import dns_diagnostics
 import dns_manager
 import internal_links
 import link_checks
+import resource_integrity
 import game_discovery
 import game_trend_updates
 import game_monitor
@@ -611,6 +612,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.profile_zip('upload')
         if path == '/api/user-templates/import':
             return self.json({'imported': user_templates.import_library(self.read(LIMIT), store)})
+        if path == '/api/link-checks/restore':
+            payload = self.read(MEDIA_LIMIT)
+            if any(len(query.get(key, ())) != 1 for key in ('id', 'revision', 'name', 'confirmed')):
+                raise ValueError('Укажите проект, версию и имя файла.')
+            return self.json(resource_integrity.restore_original(
+                store, query['id'][0], int(query['revision'][0]), query['name'][0],
+                query['confirmed'][0] == '1', payload))
         if path == '/api/media':
             raw, suffix = prepare_media(self.read(MEDIA_LIMIT))
             name = f'{sha256(raw).hexdigest()}.{suffix}'

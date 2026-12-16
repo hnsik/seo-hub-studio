@@ -341,10 +341,14 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
             sections.append(f'<header{header_class}{block_attr}><div class="wrap">{brand}'
                             f'<nav>{nav}</nav>{language_menu()}{button}</div></header>')
         elif kind == 'hero':
+            overline = ''
+            if b.get('overline'):
+                edit = ' data-preview-field="overline" tabindex="0"' if editable else ''
+                overline = f'<span class="hero-overline"{edit}>{escape(b["overline"])}</span>'
             hero_id = '' if top_anchor else ' id="top"'
             top_anchor = True
             sections.append(f'<section class="hero{variant_class}"{hero_id}{block_attr}>{media}'
-                            f'<div class="wrap"><h1{title_field}>{title}</h1>{paragraph}{button}</div></section>')
+                            f'<div class="wrap">{overline}<h1{title_field}>{title}</h1>{paragraph}{button}</div></section>')
         elif kind == 'background_video':
             video_class = ' class="background-video-stage"' if media else ''
             sections.append(f'{prefix}><div{video_class}>{media}'

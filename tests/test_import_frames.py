@@ -103,3 +103,91 @@ class ImportFrameTests(TestCase):
         heading, body = [b for b in blocks if b['kind'] == 'text']
         self.assertFalse(heading.get('layout'))
         self.assertTrue(body['layout']['mobile']['hidden'])
+
+    def test_measured_heading_keeps_preamble_and_splits_shared_container_path(self):
+        html = ('<main><div><h2 id="earlier">Earlier</h2><p>Before</p>'
+                '<h1 id="main">Main</h1><h2>Later</h2><p>After</p></div></main>'
+                '<nav><a href="#main">Back</a><a href="#earlier">Index</a></nav>')
+        profiles = {d: {'1:0': 'display:flex;flex-direction:column', '1:6': 'display:grid;grid-template-columns:1fr',
+                        '1:' + str(html.index('<h1')): 'min-height:160px;--studio-before:1'} for d in DEVICES}
+        with TemporaryDirectory() as root:
+            store = Store(root)
+            page = store.create(from_html(html, '', computed=profiles))
+            header, early, before, hero, nav, later, after = page['blocks']
+            self.assertEqual((before['body'], after['body']), ('Before', 'After'))
+            self.assertEqual([early['title'], hero['title'], later['title']], ['Earlier', 'Main', 'Later'])
+            self.assertEqual(nav['body'], 'Back|#top\nIndex|#block-' + early['id'])
+            self.assertEqual(len(early['containers']), 2)
+            self.assertFalse(set(early['containers']) & set(later['containers']))
+            for before, after in zip(early['containers'], later['containers'], strict=True):
+                self.assertEqual(page['container_layout'][before], page['container_layout'][after])
+            exported = site_files(store.get(page['id']), store.assets)['index.html'].decode()
+            self.assertLess(exported.index('>Earlier<'), exported.index('<h1'))
+            self.assertLess(exported.index('<h1'), exported.index('>Later<'))
+            self.assertEqual(exported.count('<h1'), 1)
+
+    def test_capped_import_reserves_the_only_heading_and_keeps_legacy_position(self):
+        html = ''.join(f'<h2>Item {n}</h2>' for n in range(104)) + '<h1>Late</h1>'
+        key = '1:' + str(html.index('<h1'))
+        profiles = {d: {key: '--studio-before:1'} for d in DEVICES}
+        page = clean(from_html(html, '', computed=profiles))
+        self.assertEqual(page['blocks'][-1]['kind'], 'hero')
+        self.assertLessEqual(len(page['blocks']), 100)
+        self.assertEqual(clean(from_html(html, ''))['blocks'][1]['kind'], 'hero')
+
+    def test_overline_and_primary_action_are_validated_and_preserved(self):
+        html = ('<section><p>News &amp; notes</p><h1>Guide</h1><a class="btn" href="javascript:bad">Bad</a>'
+                '<a role="button" href="#contact">Send</a><a class="cta" href="https://example.org/">Other</a>'
+                '</section><h2 id="contact">Contact</h2>')
+        profiles = {}
+        for device in DEVICES:
+            profile = profiles[device] = {'1:9': '--studio-overline:1;font-size:13px;color:#fff;letter-spacing:2px',
+                                          '1:' + str(html.index('<h1')): 'min-height:350px'}
+            for value in ('<a class="btn"', '<a role', '<a class="cta"'):
+                profile['1:' + str(html.index(value))] = ('--studio-action:1;background-color:#123;color:#fff;'
+                    'border-radius:9px;min-height:49px' + (';display:none' if device == 'mobile' else ''))
+        report = {}
+        page = clean(from_html(html, '', computed=profiles, report=report))
+        header, hero, contact, other = page['blocks']
+        self.assertEqual(hero['overline'], 'News & notes')
+        self.assertEqual((hero['button'], hero['url']), ('Send', '#block-' + contact['id']))
+        self.assertEqual((other['kind'], other['button'], report['links']), ('button', 'Other', 2))
+        settings = hero['layout']['mobile']
+        self.assertTrue(settings['button_hidden'])
+        self.assertEqual(settings['overline_size'], 13)
+        self.assertEqual(settings['button_radius'], 9)
+        self.assertEqual(settings['button_height'], 49)
+        self.assertNotIn('javascript:', str(page))
+        with TemporaryDirectory() as root, TemporaryDirectory() as copy:
+            src, dst = Store(root), Store(copy)
+            restored = restore_backup(make_backup(src.create(page), src.assets), dst)
+            result = site_files(restored, dst.assets)['index.html'].decode()
+            self.assertIn('>News &amp; notes</span>', result)
+            self.assertIn('background-color:#112233', result)
+        hero['overline'] = 'x' * 161
+        with self.assertRaises(ValueError):
+            clean(page)
+
+    def test_anchor_on_short_label_prevents_folding_into_heading(self):
+        html = '<p id="note">Short</p><h1>Title</h1><a href="#note">Read</a>'
+        profiles = {d: {'1:0': '--studio-overline:1', '1:' + str(html.index('<h1')): '--studio-before:1'} for d in DEVICES}
+        blocks = clean(from_html(html, '', computed=profiles))['blocks']
+        self.assertEqual(blocks[1]['body'], 'Short')
+        self.assertNotIn('overline', blocks[2])
+        self.assertIn('#block-' + blocks[1]['id'], blocks[3]['body'])
+
+    def test_style_rejections_for_banner_label_and_action(self):
+        for key, value in [('overline_size', 9), ('button_radius', -1), ('overline_align', 'justify'),
+                           ('button_text_color', 'white'), ('button_hidden', 1), ('overline_hidden', None)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                clean_layout({'mobile': {key: value}})
+
+    def test_preserve_brand_caption_without_overwriting_seo_title(self):
+        html = ('<title>Search title</title><header><a class="site-logo" href="/">'
+                'Field <span>&amp; Stream</span></a><nav><a href="/one">Menu</a></nav></header><h1>First issue</h1>')
+        profiles = {d: {'1:' + str(html.index('<header')): 'min-height:64px',
+                        '1:' + str(html.index('<h1')): 'min-height:300px'} for d in DEVICES}
+        page = clean(from_html(html, 'https://example.org/', computed=profiles))
+        self.assertEqual(page['blocks'][0]['title'], 'Field & Stream')
+        self.assertEqual(page['blocks'][1]['title'], 'First issue')
+        self.assertEqual(page['title'], 'Search title')

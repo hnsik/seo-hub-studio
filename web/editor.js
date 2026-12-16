@@ -117,9 +117,10 @@ window.addEventListener('message', ({source, origin, data}) => {
     rememberContext();
     return;
   }
-  const limit = {title: 240, body: 12000}[data.field];
-  if (data.type !== 'apply' || !['title', 'body'].includes(data.field)
-      || typeof data.value !== 'string' || data.value.length > limit) return;
+  const limit = {title: 240, body: 12000, overline: 160}[data.field];
+  if (data.type !== 'apply' || !['title', 'body', 'overline'].includes(data.field)
+      || (data.field === 'overline' && block.kind !== 'hero')
+      || typeof block[data.field] !== 'string' || typeof data.value !== 'string' || data.value.length > limit) return;
   if (block[data.field].replace(/\r\n?/g, '\n') !== data.before) {
     session.source = '';
     status('Поле изменилось в панели настроек. Повторите правку в предпросмотре.', true);
@@ -1124,6 +1125,25 @@ function responsiveFields(box, page) {
     appearance.append(title);
   }
   if (block.kind === 'hero') {
+    function hide(key, label) {
+      const control = element('input');
+      control.type = 'checkbox';
+      control.checked = layout[key] ?? false;
+      control.onchange = () => update(key, control.checked);
+      return wrap(label, control);
+    }
+    const details = element('details');
+    details.append(element('summary', 'Надзаголовок и кнопка'),
+      hide('overline_hidden', 'Скрыть надзаголовок'),
+      color('overline_color', 'Цвет надзаголовка', layout.text_color || theme.text_color || '#faf8ff'),
+      number('overline_size', 'Размер надзаголовка, px', 10, 36),
+      number('overline_spacing', 'Интервал букв надзаголовка, px', -2, 8),
+      selection('overline_align', 'Выравнивание надзаголовка', {left: 'Слева', center: 'По центру', right: 'Справа'}),
+      hide('button_hidden', 'Скрыть кнопку баннера'),
+      color('button_color', 'Фон кнопки баннера', state.project.accent),
+      color('button_text_color', 'Цвет текста кнопки баннера', '#ffffff'),
+      number('button_radius', 'Радиус углов кнопки, px', 0, 64));
+    appearance.append(details);
     const panel = element('details');
     panel.append(element('summary', 'Цветная область баннера'),
       selection('panel_edge', 'Положение области', {left: 'Слева', right: 'Справа', top: 'Сверху', bottom: 'Снизу'}),
@@ -2064,6 +2084,9 @@ function fields() {
     structureChanged();
   };
   controls.append(duplicate, remove);
+  if (block.kind === 'hero') {
+    box.append(field('Текст над заголовком', block, 'overline', {limit: 160, placeholder: 'Например, Новинка'}));
+  }
   if (!['divider', 'mobile_cta', 'spacer'].includes(kind)) box.append(field('Заголовок блока', block, 'title', { limit: 240 }));
   if (!['divider', 'header', 'mobile_cta', 'spacer', 'contents', 'language_selector', 'button'].includes(kind)) {
     const hint = { facts: 'Одна строка — Параметр|Значение', faq: 'Одна строка — Вопрос|Ответ',

@@ -203,7 +203,8 @@ class SnapshotHTML(HTMLParser):
             allowed['href'] = '#'
         if tag == 'button':
             allowed['type'] = 'button'
-        key = probe_key(self.getpos()) if tag in PROBES and len(self.probes) < NODE_LIMIT else ''
+        probe = tag in PROBES or tag == 'a' and importer.action_link(attrs)
+        key = probe_key(self.getpos()) if probe and len(self.probes) < NODE_LIMIT else ''
         if key:
             allowed['data-studio-probe'] = key
             if tag == 'body':

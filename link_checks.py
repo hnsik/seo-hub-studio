@@ -9,7 +9,8 @@ from urllib.parse import urldefrag, urlsplit
 from bulk_styles import selected_projects
 from importer import fetch_resource
 from link_manager import locations
-from render import asset_path, block_media_names, external, page_logo_asset
+from render import block_media_names, external, page_logo_asset
+from resource_integrity import ResourceCheck
 from site_fonts import font_names
 from site_audit import local_destination_exists, rendered_pages
 
@@ -39,7 +40,8 @@ def public_status(url):
     return dict(status='unknown', chain=chain)
 
 
-def inventory(project, directory):
+def inventory(project, directory, resources=None):
+    resources = resources or ResourceCheck(directory)
     pages = rendered_pages(project, directory)
     authored = defaultdict(set)
     for page, _, _, _, url in locations(project):
@@ -67,8 +69,7 @@ def inventory(project, directory):
         if page.get('social_image'):
             files.add(page['social_image'])
         for filename in sorted(files):
-            status = 'ok' if asset_path(filename, directory) else 'broken'
-            records.append(dict(page=name, target=filename, kind='media', status=status))
+            records.append(dict(page=name, target=filename, kind='media', **resources.check(filename)))
     return records, len(pages)
 
 
@@ -97,7 +98,8 @@ def run(store, data):
     if type(include_external) is not bool or type(offset) is not int or offset < 0 or (offset and not include_external):
         raise ValueError('Проверьте параметры запуска проверки ссылок.')
     projects = selected_projects(store, data.get('projects'))
-    inventories = [(project, *inventory(project, store.assets)) for project in projects.values()]
+    resources = ResourceCheck(store.assets)
+    inventories = [(project, *inventory(project, store.assets, resources)) for project in projects.values()]
     targets = list(dict.fromkeys(urldefrag(row['target']).url for _, rows, _ in inventories
                                  for row in rows if row['kind'] == 'external'))
     if offset and offset >= len(targets):

@@ -131,6 +131,8 @@ def clean(data):
             previous_path = path
             if path:
                 row['containers'] = path.copy()
+            if row['kind'] == 'hero' and (overline := field(raw, 'overline', 160).strip()):
+                row['overline'] = overline
             if row['kind'] == 'demo' and 'demo' in raw:
                 demo = clean_demo(raw['demo'])
                 if demo:

@@ -1,5 +1,46 @@
 'use strict';
 
+function restoreResource(report, row) {
+  const panel = element('details');
+  const choose = element('input');
+  choose.type = 'file';
+  choose.setAttribute('aria-label', 'Исходный файл ' + row.target);
+  const confirm = element('input');
+  confirm.type = 'checkbox';
+  const label = element('label', undefined, 'link-selection');
+  label.append(confirm, element('span', 'Подтверждаю восстановление для всех проектов с этим файлом'));
+  const restore = element('button', 'Восстановить оригинал');
+  const feedback = element('p');
+  feedback.setAttribute('role', 'status');
+  function sync() {
+    restore.disabled = !choose.files.length || !confirm.checked;
+  }
+  choose.onchange = () => { confirm.checked = false; feedback.textContent = ''; sync(); };
+  confirm.onchange = sync;
+  restore.onclick = async () => {
+    if (restore.disabled || !confirm.checked || !choose.files.length) return;
+    restore.disabled = confirm.disabled = choose.disabled = true;
+    feedback.textContent = 'Сверяем SHA-256 и формат файла…';
+    try {
+      const params = new URLSearchParams({id: report.id, revision: report.revision, name: row.target, confirmed: '1'});
+      const result = await api('link-checks/restore?' + params, choose.files[0], true);
+      const details = result.preserved ? ' Предыдущие данные сохранены в профиле ' + result.preserved + '.' : '';
+      feedback.textContent = (result.restored ? 'Файл восстановлен.' : 'Файл уже соответствует оригиналу.') +
+        details + ' Повторите проверку для нового отчёта.';
+    } catch (error) {
+      feedback.textContent = error.message;
+      confirm.disabled = choose.disabled = false;
+      confirm.checked = false;
+      sync();
+    }
+  };
+  sync();
+  panel.append(element('summary', 'Восстановить из файла'),
+    element('small', 'Выберите исходный файл без изменений. Studio сверит его с сохранённой контрольной суммой.'),
+    choose, label, restore, feedback);
+  return panel;
+}
+
 function renderLinkCheck(report, open = false) {
   const wrapper = element('details');
   wrapper.open = open;
@@ -19,7 +60,9 @@ function renderLinkCheck(report, open = false) {
       const path = [row.page, row.target, statuses[row.status]];
       if (row.chain?.length) path.push(row.chain.join(' → '));
       if (row.message) path.push(row.message);
-      list.append(element('li', path.join(' · ')));
+      const item = element('li', path.join(' · '));
+      if (row.kind === 'media' && row.repairable) item.append(restoreResource(report, row));
+      list.append(item);
     }
     wrapper.append(list);
   }

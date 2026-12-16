@@ -34,8 +34,10 @@
     const panel = document.createElement('div');
     panel.className = 'preview-text-editor';
     const control = document.createElement(multiline ? 'textarea' : 'input');
-    control.maxLength = multiline ? 12000 : 240;
-    control.setAttribute('aria-label', multiline ? 'Абзац в предпросмотре' : 'Заголовок в предпросмотре');
+    const overline = field.dataset.previewField === 'overline';
+    control.maxLength = multiline ? 12000 : overline ? 160 : 240;
+    control.setAttribute('aria-label', multiline ? 'Абзац в предпросмотре'
+      : overline ? 'Надзаголовок в предпросмотре' : 'Заголовок в предпросмотре');
     const before = field.textContent;
     control.value = before;
     const apply = document.createElement('button');

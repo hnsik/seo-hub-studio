@@ -199,6 +199,34 @@ def nested_box(parent, child):
     return merged
 
 
+def hero_action(style):
+    values = declarations(style)
+    if values.get('--studio-action') != '1':
+        return {}
+    settings = {'button_hidden': True} if values.get('display') == 'none' else {}
+    if background := color(values.get('background-color', '')):
+        settings['button_color'] = background
+        if foreground := color(values.get('color', '')):
+            settings['button_text_color'] = foreground
+    pixels(settings, values, 'min-height', 'button_height')
+    pixels(settings, values, 'border-radius', 'button_radius')
+    return settings
+
+
+def overline_style(style):
+    values = declarations(style)
+    settings = {}
+    if values.get('display') == 'none':
+        settings['overline_hidden'] = True
+    if foreground := color(values.get('color', '')):
+        settings['overline_color'] = foreground
+    pixels(settings, values, 'font-size', 'overline_size')
+    pixels(settings, values, 'letter-spacing', 'overline_spacing')
+    if values.get('text-align') in {'left', 'center', 'right'}:
+        settings['overline_align'] = values['text-align']
+    return settings
+
+
 def split_typography(heading, paragraph, settings):
     """Keep heading overrides separate when a paragraph shares a block."""
     for key, field in [('text_color', 'heading_color'), ('align', 'heading_align'),
