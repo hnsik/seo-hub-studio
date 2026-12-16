@@ -1,4 +1,5 @@
 """Open actual exported ZIP contents in Chromium, without a development server or network."""
+from contextlib import contextmanager
 from io import BytesIO
 import os
 from pathlib import Path
@@ -40,14 +41,15 @@ LAYOUT = """async () => {
 }"""
 
 
-def inspect(browser, project, assets):
+@contextmanager
+def offline_page(browser, project, assets, **options):
     data = export(project, assets)
     name = project['name']
     with ZipFile(BytesIO(data)) as archive:
         if archive.testzip() or len(archive.namelist()) != len(set(archive.namelist())):
             raise ValueError(f'Invalid ZIP for {name}')
         files = {path: archive.read(path) for path in archive.namelist()}
-    page = browser.new_page(reduced_motion='reduce', service_workers='block')
+    page = browser.new_page(reduced_motion='reduce', service_workers='block', **options)
     errors = []
     page.on('pageerror', lambda err: errors.append(str(err)))
     page.on('requestfailed', lambda req: errors.append(f'{req.url} {req.failure}'))
@@ -64,15 +66,22 @@ def inspect(browser, project, assets):
     page.route('**/*', resource)
     try:
         page.goto('https://offline.example/index.html')
+        yield page
+        if errors:
+            raise ValueError(f'{name}: {errors}')
+    finally:
+        page.close()
+
+
+def inspect(browser, project, assets):
+    with offline_page(browser, project, assets) as page:
         for w, h in SCREENS:
             for width, height in [(w, h), (h, w)]:
                 page.set_viewport_size(dict(width=width, height=height))
                 result = page.evaluate(LAYOUT)
-                if (errors or result['overflow'] > 1 or result['headings'] != 1 or result['missing']
+                if (result['overflow'] > 1 or result['headings'] != 1 or result['missing']
                         or result['duplicates'] or (result['width'], result['height']) != (width, height)):
-                    raise ValueError(f'{name} {width}x{height}: {result} {errors}')
-    finally:
-        page.close()
+                    raise ValueError(f"{project['name']} {width}x{height}: {result}")
 
 
 def verify(directory, browser):

@@ -1,4 +1,4 @@
-# ID  Primary source  Related test module[:method prefix] ...
+# ID  Primary source  Related test module[:method prefix] ... validation:script
 1 research.py research research_providers browser:geo_live
 2 trends.py trends:interest_periods trends:recurring_peaks
 3 keyword_research.py keyword_research search_intent:xlsx http:structure_plan
@@ -39,25 +39,25 @@
 38 storage.py core:version_conflict browser:editor_undo
 39 bulk_updates.py bulk_updates browser:bulk_repairs
 40 render.py core:all_artwork pages:export_navigation http:edit_duplicate
-41 importer.py importer import_dynamic browser:import_edit import_frames browser:import_measured_banner
-42 web/preview-edit.js browser:edit_preview browser:import_measured_banner
+41 importer.py importer import_dynamic browser:import_edit import_frames browser:import_measured_banner browser:import_preserves_preamble validation:compare_imports
+42 web/preview-edit.js browser:edit_preview browser:import_measured_banner browser:import_preserves_preamble
 43 design_reconstruction.py browser:screenshot_reconstruction http:image_and_reconstruction
 44 design_assistant.py design_assistant browser:design_assistant
 45 responsive.py responsive browser:responsive_block browser:import_measured_banner
 46 page_code.py page_code browser:code_editor
 47 components.py components demo_components browser:imported_section
 48 bulk_styles.py activity_and_styles browser:revision_notes
-49 media_library.py http:media_thumbnail svg_media
+49 media_library.py http:media_thumbnail svg_media resource_integrity browser:restore_damaged_asset validation:check_resources
 50 site_screenshots.py site_screenshots browser:screenshots_compare browser:imported_html_pngs
 51 theme_studio.py themes browser:theme_preview
 52 storage.py http:edit_duplicate
 53 import_queue.py import_queue browser:import_queue
 54 image_processing.py image_processing browser:image_optimizer
-55 link_checks.py link_checks browser:link_checks
-56 mcp_server.py mcp mcp_roles:real_stdio browser:mcp_screenshots browser:mcp_archive browser:mcp_forwards access_gateway:real_sdk
+55 link_checks.py link_checks browser:link_checks resource_integrity browser:restore_damaged_asset validation:check_resources
+56 mcp_server.py mcp mcp_roles:real_stdio browser:mcp_screenshots browser:mcp_archive browser:mcp_forwards access_gateway:real_sdk validation:check_mcp
 57 access_gateway.py access_gateway:disabled access_gateway:rate_limits access_gateway:timed_out
 58 web/phone.js browser:mobile_panel browser:phone_read access_gateway:mobile_can
-59 mcp_tools.py mcp_roles:grants mcp_roles:concurrent mcp_roles:stale_requests browser:mcp_roles access_gateway:scope_readonly access_gateway:short_lived
+59 mcp_tools.py mcp_roles:grants mcp_roles:concurrent mcp_roles:stale_requests browser:mcp_roles access_gateway:scope_readonly access_gateway:short_lived validation:check_mcp
 60 activity.py activity_and_styles:journal browser:revision_notes
 61 profile_archive.py profile_archive profile_schedule browser:portable_profile
 62 github_sync.py github_sync browser:github_sync
@@ -65,14 +65,14 @@
 64 user_templates.py user_templates browser:template_library
 65 connection_diagnostics.py connection_diagnostics browser:connection_diagnostics
 66 auto_responsive.py auto_responsive browser:imported_page_shows_mobile
-67 web/site.css browser:editor_and_mobile browser:mobile_audit
+67 web/site.css browser:editor_and_mobile browser:mobile_audit validation:check_exports
 68 web/mobile-audit.js browser:mobile_audit access_gateway:scope_readonly
-69 web/site.css browser:mobile_audit browser:editor_and_mobile
-70 render.py responsive:mobile_cta responsive:sticky_ browser:mobile_action
+69 web/site.css browser:mobile_audit browser:editor_and_mobile validation:check_touch
+70 render.py responsive:mobile_cta responsive:sticky_ browser:mobile_action validation:check_touch
 71 render.py responsive:adaptive_media browser:mobile_video
 72 mobile_load.py responsive:mobile_performance browser:mobile_performance
 73 web/editor.js browser:device_preview browser:preview_profiles
-74 web/site.css browser:export_respects_asymmetric
+74 web/site.css browser:export_respects_asymmetric validation:check_touch
 75 web/editor.js browser:device_preview
 76 game_discovery.py game_discovery browser:game_discovery
 77 game_monitor.py game_discovery:monitor game_discovery:follow_new

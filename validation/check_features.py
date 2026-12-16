@@ -50,11 +50,16 @@ def methods():
     return result
 
 
-def verify_logs(logs, available):
+def verify_logs(logs, available, *, actions=False):
     observed = Counter()
     for path in logs:
         output = path.read_text(encoding='utf-8-sig', errors='replace')
-        endings = re.findall(r'^Ran (\d+) tests? in [0-9.]+s\s+OK\s*\Z', output, re.M)
+        # A job log can contain build and upload steps after the unittest summary.
+        if actions:
+            output = re.sub(r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ', '', output, flags=re.M)
+        suffix = r'[ \t]*$' if actions else r'\s*\Z'
+        endings = re.findall(r'^Ran (\d+) tests? in [0-9.]+s\s+OK' + suffix, output, re.M)
+        require(len(re.findall(r'^Ran \d+ tests? in ', output, re.M)) == 1, f'{path} — нужен один запуск unittest')
         require(len(endings) == 1, f'{path} — нужен полный успешный журнал unittest -v без пропусков')
         names = re.findall(r'^test_\w+ \((test_\w+\.\w+\.test_\w+)\) \.\.\.', output, re.M)
         require(len(names) == int(endings[0]), f'{path} — число тестов не совпадает с журналом')
@@ -71,7 +76,7 @@ def matrix(rows, available):
 
 Статус «Проверено» относится к конкретному сценарию из [реестра](../FEATURES_CHECKLIST.md). Некоторые проверки используют имитацию внешних API или эмуляцию экрана. Полнота функций, живые интеграции и готовность Windows к выпуску оцениваются отдельно в [критериях приёмки](RELEASE_VALIDATION.md) и [журнале прогонов](../TEST_RESULTS.md).
 
-В корне репозитория запустите `python validation/check_features.py`. После изменения [связей](../validation/feature_tests.txt) пересоберите таблицу через `--write`. Для сопоставления с полным прогоном добавьте `--logs` и один или несколько файлов с выводом `unittest -v`. Все тесты должны встретиться ровно один раз и завершиться без пропусков.
+В корне репозитория запустите `python validation/check_features.py`. После изменения [связей](../validation/feature_tests.txt) пересоберите таблицу через `--write`. Для сопоставления с полным прогоном добавьте `--logs` и один или несколько файлов с выводом `unittest -v`. Все тесты должны встретиться ровно один раз и завершиться без пропусков. Для журналов GitHub Actions используйте `--windows-log` и `--package-log`. Сценарии из `validation` запускаются отдельно от unittest.
 
 | № | Функция | Сценарий | Код | Примеры тестов |
 | ---: | --- | --- | --- | --- |"""
@@ -82,6 +87,12 @@ def matrix(rows, available):
         require(i == number and tests and (ROOT / code).is_file(), f'Проверьте строку {i} — {code}')
         links = []
         for item in tests:
+            if item.startswith('validation:'):
+                script = item.partition(':')[2]
+                path = ROOT / 'validation' / (script + '.py')
+                require(re.fullmatch(r'\w+', script) and path.is_file(), f'Пункт {i} — нет сценария {script}')
+                links.append(f'[{script}](../validation/{script}.py)')
+                continue
             module, _, prefix = item.partition(':')
             matches = [name for name in available if name.startswith('test_'+module+'.')
                        and name.rsplit('.', 1)[1].startswith('test_'+prefix)]
@@ -101,11 +112,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--write', action='store_true')
     parser.add_argument('--logs', nargs='+', type=Path)
+    parser.add_argument('--windows-log', type=Path, help='Журнал задания Windows tests в GitHub Actions')
+    parser.add_argument('--package-log', type=Path, help='Журнал сборки Windows x64 до упаковки')
     args = parser.parse_args()
     rows, available = registry(), methods()
     text = matrix(rows, available)
     if args.logs:
         verify_logs(args.logs, available)
+    if args.windows_log:
+        verify_logs([args.windows_log], available, actions=True)
+    if args.package_log:
+        offline = {name for name in available if not name.startswith('test_browser.')}
+        verify_logs([args.package_log], offline, actions=True)
     if args.write:
         MATRIX.write_text(text, encoding='utf-8')
     require(MATRIX.exists() and read(MATRIX) == text, 'Обновите docs/FEATURE_TESTS.md через --write')
