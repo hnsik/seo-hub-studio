@@ -98,7 +98,23 @@ function sourceMeasurements(doc) {
     }
     if (node === heading) {
       if (preceding) declarations.push(['--studio-before', '1']);
-      if (leadBox) declarations.push(...leadPanel(leadBox, node));
+      if (leadBox) {
+        const panel = leadPanel(leadBox, node);
+        declarations.push(...panel);
+        const title = node.getBoundingClientRect();
+        const paragraph = intro && visible(intro) ? intro.getBoundingClientRect() : title;
+        const viewport = doc.documentElement.clientWidth;
+        // Only carry over an off-centre column with a shared edge. Keep panel grids independent.
+        const left = Math.min(title.left, paragraph.left);
+        const right = Math.max(title.right, paragraph.right);
+        const share = Math.round(100 * (right - left) / viewport);
+        if (!panel.length && title.width && Math.abs(title.left - paragraph.left) < 3 &&
+            left >= 0 && right <= viewport && share >= 30 && share <= 85 &&
+            Math.abs(viewport - right - left) > viewport * .1) {
+          declarations.push(['--studio-copy-width', share + '%'],
+            ['--studio-copy-inset', Math.min(100 - share, Math.round(100 * left / viewport)) + '%']);
+        }
+      }
       // Keep the first screen flexible when text wraps or the user changes a font.
       const height = (leadBox || node).getBoundingClientRect().height;
       if (height > 0) declarations.push(['min-height', Math.min(800, Math.ceil(height)) + 'px']);
@@ -107,13 +123,33 @@ function sourceMeasurements(doc) {
     }
     if (node === intro) declarations.push(['--studio-intro', '1']);
     if (node === label) declarations.push(['--studio-overline', '1']);
+    if (node.matches('header a') && !node.closest('nav') && visible(node)) {
+      const inset = Math.round(node.getBoundingClientRect().left);
+      if (inset > 0 && inset <= 64) declarations.push(['--studio-brand-inset', inset + 'px']);
+    }
+    if (node.matches('header small')) {
+      declarations.push(['display', visible(node) ? computed.display : 'none'], ['margin-top', computed.marginTop]);
+    }
     if (node.matches('a') && leadBox?.contains(node) && !node.closest('nav') && !before(node)) {
+      const rect = node.getBoundingClientRect();
+      const previous = intro && visible(intro) && (intro.compareDocumentPosition(node) & 4) ? intro : heading;
+      const anchor = previous.getBoundingClientRect();
       declarations.push(['--studio-action', '1'], ['background-color', measuredColor(computed.backgroundColor)],
-        ['border-radius', computed.borderTopLeftRadius], ['min-height', Math.round(node.getBoundingClientRect().height) + 'px']);
+        ['border-radius', computed.borderTopLeftRadius], ['min-height', Math.round(rect.height) + 'px']);
+      if (rect.width && rect.top >= anchor.bottom - 1) {
+        declarations.push(['--studio-button-gap', Math.max(0, Math.round(rect.top - anchor.bottom)) + 'px']);
+        if (anchor.width > 0 && Math.abs(rect.width - anchor.width) < 3) {
+          declarations.push(['--studio-button-wide', '1']);
+        } else {
+          declarations.push(['--studio-button-width', Math.round(rect.width) + 'px']);
+        }
+      }
     }
     if (node.matches('header')) {
       const height = Math.ceil(node.getBoundingClientRect().height);
       if (height > 0 && height <= 240) declarations.push(['min-height', height + 'px']);
+      const menus = [...node.querySelectorAll('nav')];
+      if (menus.length && !menus.some(visible)) declarations.push(['--studio-hide-nav', '1']);
     }
     if (computed.display === 'grid') {
       const tracks = computed.gridTemplateColumns.trim().split(/\s+/);

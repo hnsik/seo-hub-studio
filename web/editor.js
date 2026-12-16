@@ -117,9 +117,10 @@ window.addEventListener('message', ({source, origin, data}) => {
     rememberContext();
     return;
   }
-  const limit = {title: 240, body: 12000, overline: 160}[data.field];
-  if (data.type !== 'apply' || !['title', 'body', 'overline'].includes(data.field)
+  const limit = {title: 240, body: 12000, overline: 160, tagline: 160}[data.field];
+  if (data.type !== 'apply' || !['title', 'body', 'overline', 'tagline'].includes(data.field)
       || (data.field === 'overline' && block.kind !== 'hero')
+      || (data.field === 'tagline' && block.kind !== 'header')
       || typeof block[data.field] !== 'string' || typeof data.value !== 'string' || data.value.length > limit) return;
   if (block[data.field].replace(/\r\n?/g, '\n') !== data.before) {
     session.source = '';
@@ -1124,25 +1125,48 @@ function responsiveFields(box, page) {
       number('heading_line_height', 'Высота строки заголовка, %', 85, 240));
     appearance.append(title);
   }
+  function toggleSetting(key, label) {
+    const control = element('input');
+    control.type = 'checkbox';
+    control.checked = layout[key] ?? false;
+    control.onchange = () => update(key, control.checked);
+    return wrap(label, control);
+  }
+  if (block.kind === 'header') {
+    const brand = element('details');
+    const weights = {400: 'Обычная', 500: 'Средняя', 600: 'Полужирная', 700: 'Жирная', 800: 'Очень жирная', 900: 'Максимальная'};
+    brand.append(element('summary', 'Название и подпись в шапке'),
+      number('brand_size', 'Размер названия, px', 12, 64),
+      selection('brand_weight', 'Насыщенность названия', weights),
+      color('brand_color', 'Цвет названия', layout.text_color || theme.text_color || '#faf8ff'),
+      number('tagline_size', 'Размер подписи, px', 10, 36),
+      selection('tagline_weight', 'Насыщенность подписи', weights),
+      color('tagline_color', 'Цвет подписи', layout.text_color || theme.text_color || '#faf8ff'),
+      number('tagline_gap', 'Отступ над подписью, px', 0, 32),
+      toggleSetting('tagline_inline', 'Подпись в строке с названием'),
+      toggleSetting('tagline_hidden', 'Скрыть подпись'),
+      toggleSetting('auto_nav_hidden', 'Скрыть автоматическое меню одностраничного сайта'));
+    appearance.append(brand);
+  }
   if (block.kind === 'hero') {
-    function hide(key, label) {
-      const control = element('input');
-      control.type = 'checkbox';
-      control.checked = layout[key] ?? false;
-      control.onchange = () => update(key, control.checked);
-      return wrap(label, control);
-    }
     const details = element('details');
     details.append(element('summary', 'Надзаголовок и кнопка'),
-      hide('overline_hidden', 'Скрыть надзаголовок'),
+      toggleSetting('overline_hidden', 'Скрыть надзаголовок'),
       color('overline_color', 'Цвет надзаголовка', layout.text_color || theme.text_color || '#faf8ff'),
       number('overline_size', 'Размер надзаголовка, px', 10, 36),
       number('overline_spacing', 'Интервал букв надзаголовка, px', -2, 8),
       selection('overline_align', 'Выравнивание надзаголовка', {left: 'Слева', center: 'По центру', right: 'Справа'}),
-      hide('button_hidden', 'Скрыть кнопку баннера'),
+      toggleSetting('button_hidden', 'Скрыть кнопку баннера'),
       color('button_color', 'Фон кнопки баннера', state.project.accent),
       color('button_text_color', 'Цвет текста кнопки баннера', '#ffffff'),
-      number('button_radius', 'Радиус углов кнопки, px', 0, 64));
+      number('button_radius', 'Радиус углов кнопки, px', 0, 64),
+      number('button_size', 'Размер текста кнопки, px', 12, 32),
+      number('button_gap', 'Расстояние до кнопки, px', 0, 128),
+      number('button_width', 'Ширина кнопки, px', 44, 640),
+      toggleSetting('button_wide', 'На всю ширину текста'),
+      number('copy_width', 'Ширина колонки текста, %', 30, 100),
+      number('copy_inset', 'Положение колонки от левого края, %', 0, 70),
+      element('small', 'Положение ограничено шириной баннера. При включённой цветной области размер колонки определяется её границами.'));
     appearance.append(details);
     const panel = element('details');
     panel.append(element('summary', 'Цветная область баннера'),
@@ -2084,6 +2108,9 @@ function fields() {
     structureChanged();
   };
   controls.append(duplicate, remove);
+  if (block.kind === 'header') {
+    box.append(field('Подпись под названием', block, 'tagline', {limit: 160, placeholder: 'Например, Журнал о путешествиях'}));
+  }
   if (block.kind === 'hero') {
     box.append(field('Текст над заголовком', block, 'overline', {limit: 160, placeholder: 'Например, Новинка'}));
   }

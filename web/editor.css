@@ -135,6 +135,9 @@ dialog::backdrop{background:#05070bbb}
 .ai-image-composer summary{cursor:pointer}
 .ai-image-composer[open],.ai-image-review:not([hidden]){display:grid;gap:8px}
 .media-card summary{cursor:pointer}
+.media-usage>button{width:100%}
+.media-usage>div:not(:empty){margin-top:6px;max-height:260px;overflow:auto;padding:6px;background:var(--bg);border-radius:6px}
+.media-usage p{margin:8px 0 3px}
 .game-fields{align-items:start}
 .game-fields label{flex-basis:210px}
 .game-fields textarea{min-height:55px}

@@ -4766,6 +4766,106 @@ class BrowserTests(unittest.TestCase):
             expect(button).to_have_css('background-color', 'rgb(102, 51, 17)')
             browser.close()
 
+    def test_header_tagline_and_button_geometry_after_export(self):
+        sample = b"""<html><head><style>
+            body{margin:0} header{height:72px;display:flex;align-items:center;padding-inline:20px}
+            .brand{font-size:22px;font-weight:800;color:#354b5c}
+            small{display:block;font-size:12px;margin-top:5px;color:#576458}
+            section{padding:30px 0 30px 10%}h1,p{width:50vw;margin:0}
+            .cta{display:block;background:#163240;margin-top:20px;width:150px;height:52px}
+            @media(max-width:599px){header nav{display:none} h1,p,.cta{width:80vw}small{font-size:11px}}
+            </style></head><body><header><a class="brand" href="/">GreenWay<small>Walks and parks</small></a>
+            <nav><a href="#map">Trails</a></nav></header><section><h1>City routes</h1><p>Plan a day trip</p>
+            <a class="cta" href="#map">Route map</a></section><h2 id="map">Map</h2></body></html>"""
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1512, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Импорт HTML').click()
+            page.get_by_label('Локальный HTML-файл').set_input_files(
+                {'name': 'walks.html', 'mimeType': 'text/html', 'buffer': sample})
+            page.get_by_label('Измерить оформление в браузере').check()
+            page.get_by_role('button', name='Импортировать файл').click()
+            page.get_by_role('dialog', name='Результат импорта').get_by_role('button', name='Закрыть', exact=True).click()
+            page.get_by_role('button', name='Смартфон', exact=True).click()
+            frame = page.frame_locator('#preview')
+            expect(frame.locator('header strong')).to_have_text('GreenWay')
+            expect(frame.locator('header nav')).to_be_hidden()
+            subtitle = frame.locator('header small')
+            expect(subtitle).to_have_text('Walks and parks')
+            expect(subtitle).to_have_css('font-size', '11px')
+            mode = page.get_by_role('button', name='Править в предпросмотре')
+            mode.click()
+            subtitle.click()
+            control = frame.get_by_label('Подпись шапки в предпросмотре')
+            control.fill('New <routes>')
+            control.press('Enter')
+            expect(page.get_by_label('Подпись под названием')).to_have_value('New <routes>')
+            expect(page.locator('#status')).to_have_text('✓ Сохранено')
+            mode.click()
+            page.get_by_role('button', name='Адаптивность', exact=True).click()
+            page.get_by_text('Оформление блока', exact=True).click()
+            page.get_by_text('Название и подпись в шапке', exact=True).click()
+            page.get_by_label('Размер подписи, px').fill('15')
+            expect(subtitle).to_have_css('font-size', '15px')
+            expect(page.locator('#status')).to_have_text('✓ Сохранено')
+            page.reload()
+            page.locator('#projects').get_by_role('button', name='City routes', exact=True).click()
+            with page.expect_download() as download:
+                page.get_by_role('button', name='Экспорт ZIP').click()
+            exported = open_exported_page(browser, download.value.path(), 390)
+            label = exported.locator('header small')
+            expect(label).to_have_text('New <routes>')
+            expect(label).to_have_css('font-size', '15px')
+            expect(exported.locator('routes')).to_have_count(0)
+            expect(exported.locator('header nav')).to_be_hidden()
+            cta = exported.locator('.hero .cta')
+            self.assertAlmostEqual(cta.bounding_box()['width'], exported.locator('.hero p').bounding_box()['width'], delta=1)
+            exported.set_viewport_size({'width': 1366, 'height': 900})
+            expect(label).to_have_css('font-size', '12px')
+            expect(exported.locator('header nav')).to_be_visible()
+            expect(cta).to_have_css('width', '150px')
+            lead = exported.locator('.hero p').bounding_box()
+            self.assertAlmostEqual(lead['x'], 136.6, delta=1)
+            self.assertAlmostEqual(lead['width'], 683, delta=1)
+            self.assertAlmostEqual(cta.bounding_box()['y'] - lead['y'] - lead['height'], 20, delta=1)
+            browser.close()
+
+    def test_shared_media_lookup_and_project_csv(self):
+        import csv
+        from io import StringIO
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            base = next(row for row in server.store.list() if row['name'] == 'Aviamasters')
+            source = server.store.get(base['id'])
+            server.store.create(dict(source, name='Copy <marker>', organization={'archived': True}))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 900}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.locator('#projects').get_by_role('button', name='Aviamasters', exact=True).click()
+            page.get_by_role('button', name='Медиатека', exact=True).click()
+            modal = page.get_by_role('dialog', name='Медиатека')
+            scope = modal.get_by_role('combobox', name='Показать', exact=True)
+            scope.select_option('exclusive')
+            expect(modal).to_contain_text('Файлы не найдены.')
+            scope.select_option('shared')
+            card = modal.locator('.media-card')
+            expect(card).to_have_count(1)
+            card.get_by_role('button', name='Где используется').click()
+            expect(card).to_contain_text('Сохранённых проектов — 2')
+            expect(card).to_contain_text('Copy <marker> · версия 1 · архив')
+            expect(card).to_contain_text('index.html · блок 2')
+            expect(card.locator('marker')).to_have_count(0)
+            with page.expect_download() as downloaded:
+                modal.get_by_role('link', name='Файлы проекта и права · CSV').click()
+            rows = list(csv.DictReader(StringIO(downloaded.value.path().read_text('utf-8-sig'))))
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]['Проект'], 'Aviamasters')
+            self.assertEqual(rows[0]['Используется в проектах'], '2')
+            card.get_by_role('button', name='Скрыть список').click()
+            expect(card).not_to_contain_text('Copy <marker>')
+            browser.close()
+
     def test_restore_damaged_asset_from_link_report(self):
         from presets import block, project
         from render import WEB

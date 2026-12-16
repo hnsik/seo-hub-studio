@@ -69,6 +69,15 @@ def check_files(store, project, names):
             found.extend(row['filename'] for row in page['items'] if row['rights'] == 'Synthetic')
             require(all(row['rights'] == 'Synthetic' for row in page['items']), 'Rights metadata changed')
         require(found == sorted(names), 'Catalog sort or pagination error')
+        unused = media_library.catalog(db, project, store.assets, query='Fixture ', scope='unused')
+        require(unused['total'] == ASSETS - (PROJECTS - 3), 'Incorrect unused file count')
+        require(media_library.usage(db, names[0], 0)['total'] == 0, 'Unexpected project link')
+        report = media_library.usage(db, names[PROJECTS - 1], 0)
+        require(report['total'] == 1 and report['items'][0]['places'] == ['Favicon'], 'Favicon owner changed')
+        exclusive = media_library.catalog(db, project, store.assets, query='Fixture ', scope='exclusive')
+        require(exclusive['total'] == 1, 'Project must have its own favicon')
+        require(project['favicon'].encode() in media_library.project_csv(db, project, store.assets),
+                'Favicon missing from CSV')
     for name in names:
         require(sha256((store.assets / name).read_bytes()).hexdigest() == name[:-4], 'Corrupt asset')
 

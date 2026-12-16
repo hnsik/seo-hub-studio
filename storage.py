@@ -131,6 +131,8 @@ def clean(data):
             previous_path = path
             if path:
                 row['containers'] = path.copy()
+            if row['kind'] == 'header' and (tagline := field(raw, 'tagline', 160).strip()):
+                row['tagline'] = tagline
             if row['kind'] == 'hero' and (overline := field(raw, 'overline', 160).strip()):
                 row['overline'] = overline
             if row['kind'] == 'demo' and 'demo' in raw:
@@ -263,7 +265,11 @@ class Store:
 
     def get(self, ident):
         with self.connect() as db:
-            row = db.execute('SELECT body,revision FROM projects WHERE id=?', (ident,)).fetchone()
+            return self.get_in_transaction(db, ident)
+
+    @staticmethod
+    def get_in_transaction(db, ident):
+        row = db.execute('SELECT body,revision FROM projects WHERE id=?', (ident,)).fetchone()
         if not row:
             raise KeyError('Проект не найден.')
         return dict(id=ident, revision=row['revision'], **json.loads(row['body']))

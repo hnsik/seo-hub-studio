@@ -419,12 +419,24 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith('/api/media-library/thumbnail/'):
                 name = path.removeprefix('/api/media-library/thumbnail/')
                 return self.reply(image_processing.thumbnail(name, directory), 'image/webp')
+            if path == '/api/media-library/usage':
+                with store.connect() as db:
+                    return self.json(media_library.usage(db, query.get('file', [''])[0],
+                                                         int(query.get('offset', ['0'])[0])))
             if path.startswith('/api/media-library/'):
                 ident = path.removeprefix('/api/media-library/')
-                project = store.get(ident)
+                export_csv = query.get('export') == ['csv']
                 with store.connect() as db:
-                    return self.json(media_library.catalog(db, project, directory, query.get('query', [''])[0],
-                                                           query.get('scope', ['all'])[0], int(query.get('offset', ['0'])[0])))
+                    db.execute('BEGIN')
+                    project = store.get_in_transaction(db, ident)
+                    if export_csv:
+                        result = media_library.project_csv(db, project, directory)
+                    else:
+                        result = media_library.catalog(db, project, directory, query.get('query', [''])[0],
+                                                       query.get('scope', ['all'])[0], int(query.get('offset', ['0'])[0]))
+                if export_csv:
+                    return self.reply(result, 'text/csv; charset=utf-8', download='project-media.csv')
+                return self.json(result)
             if path == '/api/mcp/view':
                 html = mcp_proposals.preview(store, query.get('id', [''])[0], query.get('proposal', [''])[0])
                 return self.reply(html.encode(), 'text/html; charset=utf-8', preview=True)

@@ -28,7 +28,7 @@
 27 cluster_plans.py cluster_plans browser:saved_cluster browser:site_center
 28 block_catalog.py block_catalog browser:native_table
 29 site_wizard.py site_wizard browser:wizard_review
-30 media_library.py http:media_library browser:media_library_batch
+30 media_library.py http:media_library browser:media_library_batch media_usage browser:shared_media_lookup validation:load_profile
 31 themes.py themes browser:theme_and_local
 32 games.py games http:game_card
 33 publishing.py publishing cloudflare github_pages sftp_publish
@@ -39,15 +39,15 @@
 38 storage.py core:version_conflict browser:editor_undo
 39 bulk_updates.py bulk_updates browser:bulk_repairs
 40 render.py core:all_artwork pages:export_navigation http:edit_duplicate
-41 importer.py importer import_dynamic browser:import_edit import_frames browser:import_measured_banner browser:import_preserves_preamble validation:compare_imports
-42 web/preview-edit.js browser:edit_preview browser:import_measured_banner browser:import_preserves_preamble
+41 importer.py importer import_dynamic browser:import_edit import_frames browser:import_measured_banner browser:import_preserves_preamble validation:compare_imports browser:header_tagline
+42 web/preview-edit.js browser:edit_preview browser:import_measured_banner browser:import_preserves_preamble browser:header_tagline
 43 design_reconstruction.py browser:screenshot_reconstruction http:image_and_reconstruction
 44 design_assistant.py design_assistant browser:design_assistant
 45 responsive.py responsive browser:responsive_block browser:import_measured_banner
 46 page_code.py page_code browser:code_editor
 47 components.py components demo_components browser:imported_section
 48 bulk_styles.py activity_and_styles browser:revision_notes
-49 media_library.py http:media_thumbnail svg_media resource_integrity browser:restore_damaged_asset validation:check_resources
+49 media_library.py http:media_thumbnail svg_media resource_integrity browser:restore_damaged_asset validation:check_resources media_usage browser:shared_media_lookup validation:load_profile
 50 site_screenshots.py site_screenshots browser:screenshots_compare browser:imported_html_pngs
 51 theme_studio.py themes browser:theme_preview
 52 storage.py http:edit_duplicate

@@ -203,7 +203,8 @@ class SnapshotHTML(HTMLParser):
             allowed['href'] = '#'
         if tag == 'button':
             allowed['type'] = 'button'
-        probe = tag in PROBES or tag == 'a' and importer.action_link(attrs)
+        brand = self.open_tags['header'] and (tag == 'small' or tag == 'a' and importer.brand_link(attrs))
+        probe = tag in PROBES or brand or tag == 'a' and importer.action_link(attrs)
         key = probe_key(self.getpos()) if probe and len(self.probes) < NODE_LIMIT else ''
         if key:
             allowed['data-studio-probe'] = key

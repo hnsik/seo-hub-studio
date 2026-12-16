@@ -338,8 +338,16 @@ def render(project, directory, preview=False, slug='', version=None, edit_channe
                 nav = ''.join(f'<a href="{escape(page_links[ref])}">{escape(name)}</a>' for ref, name in entries)
             header_class = f' class="{b["kind"]}"' if variant else ''
             brand = logo or f'<strong{title_field}>{title}</strong>'
+            if b.get('tagline'):
+                edit = ' data-preview-field="tagline" tabindex="0"' if editable else ''
+                brand += f'<small{edit}>{escape(b["tagline"])}</small>'
+            if b.get('tagline') or any('brand_size' in profile or 'brand_color' in profile or 'brand_weight' in profile
+                                       for profile in b.get('layout', {}).values()):
+                brand = f'<span class="header-brand">{brand}</span>'
+            auto = ' data-auto-nav' if not extra and any(
+                row.get('auto_nav_hidden') for row in b.get('layout', {}).values()) else ''
             sections.append(f'<header{header_class}{block_attr}><div class="wrap">{brand}'
-                            f'<nav>{nav}</nav>{language_menu()}{button}</div></header>')
+                            f'<nav{auto}>{nav}</nav>{language_menu()}{button}</div></header>')
         elif kind == 'hero':
             overline = ''
             if b.get('overline'):

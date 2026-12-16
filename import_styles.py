@@ -199,6 +199,35 @@ def nested_box(parent, child):
     return merged
 
 
+def copy_layout(values):
+    width = values.get('--studio-copy-width', '')
+    inset = values.get('--studio-copy-inset', '')
+    if re.fullmatch(r'[0-9]{1,3}%', width) and re.fullmatch(r'[0-9]{1,3}%', inset):
+        width, inset = int(width[:-1]), int(inset[:-1])
+        if 30 <= width <= 100 and inset + width <= 100:
+            return dict(copy_width=width, copy_inset=inset)
+    return {}
+
+
+def brand_style(style, part='brand'):
+    values = declarations(style)
+    settings = {}
+    if foreground := color(values.get('color', '')):
+        settings[part + '_color'] = foreground
+    pixels(settings, values, 'font-size', part + '_size')
+    if values.get('font-weight') in {'400', '500', '600', '700', '800', '900'}:
+        settings[part + '_weight'] = values['font-weight']
+    if part == 'tagline':
+        if values.get('display') == 'none':
+            settings['tagline_hidden'] = True
+        elif values.get('display') == 'inline':
+            settings['tagline_inline'] = True
+        pixels(settings, values, 'margin-top', 'tagline_gap')
+    elif part == 'brand':
+        pixels(settings, values, '--studio-brand-inset', 'padding_inline')
+    return settings
+
+
 def hero_action(style):
     values = declarations(style)
     if values.get('--studio-action') != '1':
@@ -210,6 +239,11 @@ def hero_action(style):
             settings['button_text_color'] = foreground
     pixels(settings, values, 'min-height', 'button_height')
     pixels(settings, values, 'border-radius', 'button_radius')
+    pixels(settings, values, '--studio-button-gap', 'button_gap')
+    pixels(settings, values, '--studio-button-width', 'button_width')
+    pixels(settings, values, 'font-size', 'button_size')
+    if values.get('--studio-button-wide') == '1':
+        settings['button_wide'] = True
     return settings
 
 

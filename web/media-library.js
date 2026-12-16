@@ -29,9 +29,11 @@ $('media-library').onclick = action(async () => {
   let offset = 0;
   let busy = false;
   let listed = [];
+  let requestId = 0;
   const active = () => state.project === project && $('dialog').open && results.isConnected;
   for (const [key, name] of Object.entries({all: 'Все', project: 'Этот проект', image: 'Изображения',
-    video: 'Видео', missing: 'Отсутствуют в проекте'})) {
+    video: 'Видео', missing: 'Отсутствуют в проекте', exclusive: 'Только в этом проекте',
+    shared: 'Общие с другими проектами', unused: 'Вне сохранённых проектов'})) {
     scope.add(new Option(name, key));
   }
   function labelled(title, control) {
@@ -69,6 +71,47 @@ $('media-library').onclick = action(async () => {
   }
   format.onchange = ratio.onchange = updateBatch;
   clear.onclick = () => { marked.clear(); updateBatch(); };
+
+  function usagePanel(item) {
+    const panel = element('div', undefined, 'media-usage');
+    const inspect = element('button', 'Где используется');
+    const list = element('div');
+    list.setAttribute('aria-live', 'polite');
+    async function load(start, button) {
+      button.disabled = true;
+      try {
+        const params = new URLSearchParams({file: item.filename, offset: String(start)});
+        const data = await api('media-library/usage?' + params);
+        if (!active() || !panel.isConnected || !button.isConnected) return;
+        if (!start) {
+          list.replaceChildren(element('strong', data.total
+            ? 'Сохранённых проектов — ' + data.total : 'В сохранённых проектах не найдено.'));
+          inspect.textContent = 'Скрыть список';
+        } else button.remove();
+        for (const entry of data.items) {
+          const label = entry.name + ' · версия ' + entry.revision
+            + (entry.id === project.id ? ' · текущий' : '') + (entry.archived ? ' · архив' : '');
+          list.append(element('p', label), element('small', entry.places.join(' / ')
+            + (entry.total > entry.places.length ? ' и ещё ' + (entry.total - entry.places.length) : '')));
+        }
+        if (data.next_offset !== null) {
+          const more = element('button', 'Ещё проекты');
+          more.onclick = () => load(data.next_offset, more);
+          list.append(more);
+        }
+      } catch (error) {
+        info.textContent = error.message;
+      } finally { button.disabled = false; }
+    }
+    inspect.onclick = () => {
+      if (list.childElementCount) {
+        list.replaceChildren();
+        inspect.textContent = 'Где используется';
+      } else load(0, inspect);
+    };
+    panel.append(inspect, list);
+    return panel;
+  }
 
   function card(item) {
     const panel = element('div', undefined, 'media-card');
@@ -128,7 +171,7 @@ $('media-library').onclick = action(async () => {
       } catch (error) { info.textContent = error.message; }
     };
     details.append(saveMetadata);
-    panel.append(details);
+    panel.append(details, usagePanel(item));
     const assign = element('button', 'В выбранный блок');
     const media = selected && (catalog.variants[selected.kind]?.media ||
       ({hero: 'image', image: 'image', text: 'image', video: 'video'}[selected.kind]));
@@ -155,11 +198,13 @@ $('media-library').onclick = action(async () => {
     updateBatch();
   }
   async function refresh() {
+    const token = ++requestId;
     const params = new URLSearchParams({ query: query.value, scope: scope.value, offset: String(offset) });
     const result = await api('media-library/' + project.id + '?' + params);
-    if (!active()) return;
+    if (!active() || token !== requestId) return;
     show(result.items);
     info.textContent = result.total ? `Файлы ${offset + 1}–${offset + result.items.length} из ${result.total}` : 'Файлы не найдены.';
+    if (scope.value === 'unused') info.textContent += ' Файлы могут понадобиться для истории и черновиков.';
     navigation.replaceChildren();
     for (const [title, delta, disabled] of [['Назад', -24, !offset], ['Далее', 24, offset + 24 >= result.total]]) {
       const button = element('button', title);
@@ -178,6 +223,7 @@ $('media-library').onclick = action(async () => {
     try {
       const result = await api('media-library/transform', options);
       if (!active()) return;
+      ++requestId;
       marked.clear();
       navigation.replaceChildren();
       show(result.items);
@@ -207,7 +253,10 @@ $('media-library').onclick = action(async () => {
     finally { upload.disabled = false; }
   };
   const filters = element('div', undefined, 'geo-fields');
-  filters.append(labelled('Поиск', query), labelled('Показать', scope), search);
+  const csv = element('a', 'Файлы проекта и права · CSV');
+  csv.href = '/api/media-library/' + project.id + '?export=csv';
+  csv.download = 'project-media.csv';
+  filters.append(labelled('Поиск', query), labelled('Показать', scope), search, csv);
   const uploader = element('div', undefined, 'geo-fields');
   uploader.append(labelled('Файл с компьютера', file), upload);
   controls.append(labelled('Формат копии', format), labelled('Пропорции обрезки', ratio),
@@ -220,7 +269,8 @@ $('media-library').onclick = action(async () => {
     offset = 0;
     await refresh();
   }});
-  dialog('Медиатека', [filters, uploader, composition, batch, info, results, navigation]);
+  const hint = element('small', 'Поиск использования и CSV учитывают последние сохранённые версии, включая архивные проекты. Сведения об источнике и правах общие для всех проектов.');
+  dialog('Медиатека', [filters, hint, uploader, composition, batch, info, results, navigation]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => $('dialog').classList.remove('geo-dialog'), { once: true });
   await refresh();

@@ -16,7 +16,7 @@ from backup import media_type, write_asset
 from block_catalog import MAX_CONTAINER_DEPTH, shared_container_depth
 from block_markup import table_body, table_cell_attributes, table_rows
 from import_media import IMAGE_TYPES, Image, image_url, picture_image
-from import_styles import (box_appearance, container_appearance, declarations, hero_action, nested_box,
+from import_styles import (box_appearance, brand_style, container_appearance, copy_layout, declarations, hero_action, nested_box,
                            overline_style, page_appearance, panel_style,
                            pixels, probe_key, split_typography, text_appearance)
 from presets import block, project
@@ -189,6 +189,12 @@ def action_link(attrs):
         name in {'btn', 'button', 'cta', 'wp-block-button__link', 'elementor-button'} for name in classes)
 
 
+def brand_link(attrs):
+    classes = (attrs.get('class') or '').lower()
+    return bool(re.search(r'(?:^|[ _-])(brand|logo)(?:[ _-]|$)', classes)
+                or 'home' in (attrs.get('rel') or '').lower().split())
+
+
 def separate_containers(blocks, start, layouts):
     """A top-level hero interrupts a container. Give its continuation independent IDs."""
     if start <= 0 or start >= len(blocks):
@@ -232,6 +238,10 @@ class Document(HTMLParser):
         self.text_ids = {}
         self.header_profile = {}
         self.header_caption = ''
+        self.header_tagline = ''
+        self.brand_profiles = {}
+        self.tagline_profiles = {}
+        self.tagline_start = self.tagline_end = None
         self.header_link = False
         self.intro = None
         self.lead_profiles = {}
@@ -430,8 +440,11 @@ class Document(HTMLParser):
             action = action_link(attrs)
             if (not action and self.header_profile and not self.header_caption and not self.navigation_depth
                     and any(section.tag == 'header' for section in self.heading_containers)):
-                self.header_link = bool(re.search(r'(?:^|[ _-])(brand|logo)(?:[ _-]|$)', (attrs.get('class') or '').lower())
-                                        or 'home' in (attrs.get('rel') or '').lower().split())
+                self.header_link = brand_link(attrs)
+                if self.header_link:
+                    self.brand_profiles = self.profile_settings('', brand_style)
+                    self.tagline_profiles = {}
+                    self.tagline_start = self.tagline_end = None
             if action and self.computed and not self.navigation_depth:
                 measured = {device: self.measured(device, '') for device in DEVICES}
                 if any(values.get('--studio-action') == '1' and values.get('display') != 'none'
@@ -439,6 +452,9 @@ class Document(HTMLParser):
                     self.current_action = {device: hero_action(css) for device, css in measured.items()}
             self.link_kind = 'action' if action else 'navigation' if self.navigation_depth else 'reference'
             self.link_text = []
+        if tag == 'small' and self.header_link and not self.hidden and self.tagline_start is None:
+            self.tagline_start = len(self.link_text)
+            self.tagline_profiles = self.profile_settings('', lambda css: brand_style(css, 'tagline'))
         if not self.hidden and (self.table_depth or tag == 'table' and not self.details_depth):
             self.start_table(tag, attrs)
             return
@@ -475,6 +491,8 @@ class Document(HTMLParser):
                                 css = declarations(measured)
                                 self.preceding_content |= css.get('--studio-before') == '1'
                                 values = panel_style(css)
+                                if 'panel_edge' not in values:
+                                    values.update(copy_layout(css))
                                 pixels(values, css, 'min-height', 'min_height')
                                 self.lead_profiles[device] = values
                     if self.computed and tag == 'p':
@@ -510,6 +528,10 @@ class Document(HTMLParser):
             appearance = nested_box(parent.appearance, appearance)
         if tag == 'header' and self.computed and not self.header_profile:
             self.header_profile = appearance
+            for device in DEVICES:
+                css = declarations(self.measured(device, ''))
+                if css.get('--studio-hide-nav') == '1':
+                    self.header_profile.setdefault(device, {})['auto_nav_hidden'] = True
         self.sections_seen += 1
         self.heading_containers.append(Section(tag, appearance, path, self.sections_seen, bool(layout)))
         if anchor:
@@ -524,10 +546,22 @@ class Document(HTMLParser):
             self.hidden.pop()
         if not self.hidden and tag == 'picture':
             self.picture = None
+        if (not self.hidden and tag == 'small' and self.header_link and self.tagline_start is not None
+                and self.tagline_end is None):
+            self.tagline_end = len(self.link_text)
         if not self.hidden and tag == 'a':
             caption = ' '.join((''.join(self.link_text).strip() or self.link_label).split())[:180]
-            if self.header_link and 0 < len(caption) <= 100:
-                self.header_caption = caption
+            if self.header_link and caption:
+                # Only fold a trailing subtitle. Never reorder mixed text around an inline <small>.
+                if self.tagline_end is not None and not ''.join(self.link_text[self.tagline_end:]).strip():
+                    title = ' '.join(''.join(self.link_text[:self.tagline_start]).split())
+                    subtitle = ' '.join(''.join(self.link_text[self.tagline_start:self.tagline_end]).split())
+                    if 0 < len(title) <= 100 and 0 < len(subtitle) <= 160:
+                        self.header_caption = title
+                        self.header_tagline = subtitle
+                        caption = f'{title} {subtitle}'[:180]
+                if not self.header_caption and len(caption) <= 100:
+                    self.header_caption = caption
             self.header_link = False
             if caption and self.link_href and len(self.links) < 40:
                 if self.current_action is not None:
@@ -673,11 +707,15 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
     def apply_profile(item, device, settings):
         if item['kind'] == 'header':
             settings = {key: val for key, val in settings.items() if key in (
-                'background_color', 'text_color', 'font', 'min_height', 'max_width', 'padding_inline', 'hidden')}
+                'background_color', 'text_color', 'font', 'min_height', 'max_width', 'padding_inline', 'hidden',
+                'auto_nav_hidden') or key.startswith(('brand_', 'tagline_'))}
         if item['kind'] == 'hero':
             settings.pop('border_width', None)
             settings.pop('border_color', None)
-            if settings.get('padding_inline') == 0:
+            if 'copy_width' in settings:
+                settings.pop('padding_inline', None)
+                settings.pop('max_width', None)
+            elif settings.get('padding_inline') == 0:
                 del settings['padding_inline']
         if item['kind'] == 'hero' or 'gradient_middle' in settings:
             layer = None
@@ -706,9 +744,14 @@ def from_html(html, source, assets=None, include_gallery=False, report=None, *, 
     if measured_lead:
         header = blocks[0]
         if doc.header_profile:
+            profile = doc.header_profile
             if doc.header_caption:
                 header['title'] = doc.header_caption
-            apply_appearance(header, doc.header_profile)
+                profile = nested_box(profile, doc.brand_profiles)
+                if doc.header_tagline:
+                    header['tagline'] = doc.header_tagline
+                    profile = nested_box(profile, doc.tagline_profiles)
+            apply_appearance(header, profile)
         else:
             # Keep the generated header editable but avoid adding a second title to the source.
             header['layout'] = {device: {'hidden': True} for device in DEVICES}

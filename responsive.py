@@ -19,9 +19,10 @@ CROPS = ('center', 'top', 'bottom', 'left', 'right')
 CROP_RATIOS = {'square': '1/1', 'landscape': '16/9', 'portrait': '4/5', 'vertical': '9/16'}
 FONTS = {'system': 'system-ui,sans-serif', 'serif': 'Georgia,serif', 'mono': 'ui-monospace,monospace'}
 SHADOWS = {'none': 'none', 'soft': '0 4px 16px #0004', 'strong': '0 10px 28px #0008'}
-COLORS = ('overline_color', 'button_text_color', 'panel_from', 'panel_to', 'button_color', 'heading_color', 'text_color', 'background_color', 'border_color', 'gradient_from', 'gradient_to',
+COLORS = ('brand_color', 'tagline_color', 'overline_color', 'button_text_color', 'panel_from', 'panel_to', 'button_color', 'heading_color', 'text_color', 'background_color', 'border_color', 'gradient_from', 'gradient_to',
           'link_hover_color', 'link_focus_color')
-FLAGS = ('button_hidden', 'overline_hidden', 'hidden', 'calm', 'gradient', 'link_hover_underline', 'nav_stack', 'fit_media')
+FLAGS = ('auto_nav_hidden', 'tagline_hidden', 'tagline_inline', 'button_wide',
+         'button_hidden', 'overline_hidden', 'hidden', 'calm', 'gradient', 'link_hover_underline', 'nav_stack', 'fit_media')
 THEME_COLORS = ('text_color', 'paragraph_color', 'link_hover_color', 'link_focus_color')
 NUMERIC = {
     'padding': (0, 128),
@@ -34,6 +35,14 @@ NUMERIC = {
     'heading_spacing': (-4, 6),
     'button_height': (44, 80),
     'button_radius': (0, 64),
+    'button_gap': (0, 128),
+    'button_width': (44, 640),
+    'button_size': (12, 32),
+    'brand_size': (12, 64),
+    'tagline_size': (10, 36),
+    'tagline_gap': (0, 32),
+    'copy_width': (30, 100),
+    'copy_inset': (0, 70),
     'overline_size': (10, 36),
     'overline_spacing': (-2, 8),
     'columns': (1, 4),
@@ -113,7 +122,7 @@ def clean_layout(raw):
         raise ValueError('Некорректные настройки адаптивности.')
     result = {}
     keys = {*NUMERIC, *COLORS, *FLAGS, 'align', 'image', 'crop', 'crop_ratio', 'placement', 'font', 'shadow', 'weight',
-            'position', 'animation', 'background', 'table_phone', 'overline_align', 'heading_align', 'heading_font', 'heading_weight', 'panel_edge'}
+            'position', 'animation', 'background', 'table_phone', 'overline_align', 'heading_align', 'heading_font', 'heading_weight', 'brand_weight', 'tagline_weight', 'panel_edge'}
     for device, entry in raw.items():
         if not isinstance(entry, dict) or set(entry) - keys:
             raise ValueError('Некорректный параметр адаптивности.')
@@ -152,8 +161,9 @@ def clean_layout(raw):
             raise ValueError('Выберите режим мобильной таблицы.')
         if table_phone:
             settings['table_phone'] = table_phone
-        for key, choices in (('font', FONTS), ('heading_font', FONTS), ('shadow', SHADOWS),
-                             ('heading_weight', ('400', '500', '600', '700', '800', '900')), ('weight', ('400', '500', '600', '700')),
+        weights = ('400', '500', '600', '700', '800', '900')
+        for key, choices in (('brand_weight', weights), ('tagline_weight', weights), ('font', FONTS), ('heading_font', FONTS), ('shadow', SHADOWS),
+                             ('heading_weight', weights), ('weight', ('400', '500', '600', '700')),
                              ('position', ('relative', 'sticky'))):
             value = entry.get(key, '')
             if value not in ('', *choices):
@@ -314,24 +324,55 @@ def panel_styles(frame, settings):
     ]
 
 
+def header_detail_styles(frame, settings):
+    rules = []
+    brand = f'header{frame}>.wrap>.header-brand'
+    for part, target in [('brand', 'strong'), ('tagline', 'small')]:
+        css = []
+        for field, prop, unit in [('size', 'font-size', 'px'), ('weight', 'font-weight', ''), ('color', 'color', '')]:
+            key = f'{part}_{field}'
+            if key in settings:
+                css.append(f'{prop}:{settings[key]}{unit}')
+        if part == 'tagline':
+            if settings.get('tagline_hidden'):
+                css.append('display:none')
+            elif settings.get('tagline_inline'):
+                css.append('display:inline;margin-inline-start:.35em')
+            elif 'tagline_gap' in settings:
+                css.append(f'margin-top:{settings["tagline_gap"]}px')
+        if css:
+            rules.append(f'{brand}>{target}{{{";".join(css)}}}')
+    if settings.get('auto_nav_hidden'):
+        rules.append(f'header{frame}>.wrap>nav[data-auto-nav]{{display:none}}')
+    return rules
+
+
 def hero_detail_styles(frame, settings):
     rules = []
     for part, target, options in [
         ('overline', '.hero-overline', [('overline_color', 'color', ''), ('overline_size', 'font-size', 'px'),
                                        ('overline_spacing', 'letter-spacing', 'px'), ('overline_align', 'text-align', '')]),
         ('button', '.cta', [('button_color', 'background-color', ''), ('button_text_color', 'color', ''),
-                            ('button_radius', 'border-radius', 'px')]),
+                            ('button_radius', 'border-radius', 'px'), ('button_size', 'font-size', 'px')]),
     ]:
         css = [f'{prop}:{settings[name]}{unit}' for name, prop, unit in options if name in settings]
+        if part == 'button' and (settings.get('button_wide') or 'button_width' in settings):
+            width = '100%' if settings.get('button_wide') else f'{settings["button_width"]}px'
+            css.extend([f'width:{width}', 'max-width:100%', 'text-align:center', 'justify-content:center',
+                        'padding-inline:10px', 'overflow-wrap:anywhere'])
         if settings.get(part + '_hidden'):
             css.append('display:none')
         if css:
             rules.append(f'{frame}>.wrap>{target}{{{";".join(css)}}}')
+    if 'button_gap' in settings and not settings.get('button_hidden'):
+        rules.append(f'{frame}>.wrap>:is(h1,p):has(+.cta){{margin-bottom:{settings["button_gap"]}px}}')
     return rules
 
 
 def frame_styles(selector, settings, kind):
     rules = []
+    if kind == 'header':
+        rules.extend(header_detail_styles(selector, settings))
     if kind == 'header' and 'background_color' in settings:
         rules.append(f'header{selector}{{background:{settings["background_color"]}}}')
     frame = selector + ('.hero' if kind in HERO_TYPES else '')
@@ -343,6 +384,9 @@ def frame_styles(selector, settings, kind):
         lengths.append('width:100%')
         if 'max_width' not in settings:
             lengths.append('max-width:1160px')
+    if kind == 'hero' and not settings.get('panel_edge') and 'copy_width' in settings:
+        offset = min(settings.get('copy_inset', 0), 100 - settings['copy_width'])
+        lengths.extend([f'width:{settings["copy_width"]}%', f'margin-left:{offset}%', 'margin-right:auto'])
     if lengths:
         rules.append(f'{frame}>.wrap{{{";".join(lengths)}}}')
     if kind == 'hero' and not settings.get('hidden'):

@@ -115,7 +115,7 @@ def restore_original(store, ident, revision, name, confirmed, payload):
 
     with store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
-        project = store.get(ident)
+        project = store.get_in_transaction(db, ident)
         if project['revision'] != revision:
             raise Conflict('Проект изменился. Выполните проверку повторно.')
         if name not in project_assets(project):

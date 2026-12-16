@@ -191,3 +191,62 @@ class ImportFrameTests(TestCase):
         self.assertEqual(page['blocks'][0]['title'], 'Field & Stream')
         self.assertEqual(page['blocks'][1]['title'], 'First issue')
         self.assertEqual(page['title'], 'Search title')
+
+    def test_trailing_header_tagline_has_its_own_text_and_styles(self):
+        html = ('<title>SEO</title><header><a class="brand" href="/">Green &amp; Blue'
+                '<small>Water &lt;routes&gt;</small></a></header><section><h1>Guide</h1></section>')
+        profiles = {d: {'1:' + str(html.index('<header')): 'min-height:71px;--studio-hide-nav:1',
+                        '1:' + str(html.index('<a ')): 'font-size:20px;font-weight:800;--studio-brand-inset:20px',
+                        '1:' + str(html.index('<small')): 'font-size:11px;color:#123;margin-top:5px;display:block',
+                        '1:' + str(html.index('<h1')): '--studio-copy-width:45%;--studio-copy-inset:8%'}
+                    for d in DEVICES}
+        page = clean(from_html(html, 'https://example.org/', computed=profiles))
+        header, lead = page['blocks'][:2]
+        self.assertEqual((page['title'], lead['title']), ('SEO', 'Guide'))
+        self.assertEqual((header['title'], header['tagline']), ('Green & Blue', 'Water <routes>'))
+        settings = header['layout']['mobile']
+        self.assertEqual((settings['brand_weight'], settings['brand_size'], settings['padding_inline']), ('800', 20, 20))
+        self.assertEqual((settings['tagline_size'], settings['tagline_color'], settings['tagline_gap']), (11, '#112233', 5))
+        self.assertTrue(settings['auto_nav_hidden'])
+        self.assertEqual(lead['layout']['desktop']['copy_width'], 45)
+        with TemporaryDirectory() as src, TemporaryDirectory() as dst:
+            a, b = Store(src), Store(dst)
+            restored = restore_backup(make_backup(a.create(page), a.assets), b)
+            result = site_files(restored, b.assets)['index.html'].decode()
+            self.assertIn('<small>Water &lt;routes&gt;</small>', result)
+            self.assertIn('width:45%;margin-left:8%', result)
+            self.assertIn('nav[data-auto-nav]{display:none}', result)
+            self.assertNotIn('data-preview-field', result)
+
+    def test_inline_small_inside_name_is_not_moved_after_the_end(self):
+        html = '<header><a rel="home" href="/">News <small>for</small> families</a></header><h1>Stories</h1>'
+        data = {d: {'1:0': 'min-height:70px', '1:' + str(html.index('<h1')): 'min-height:270px'} for d in DEVICES}
+        header = from_html(html, 'https://example.org/', computed=data)['blocks'][0]
+        self.assertEqual(header['title'], 'News for families')
+        self.assertNotIn('tagline', header)
+
+    def test_hidden_synthetic_nav_does_not_suppress_real_pages(self):
+        from presets import block, project
+        header = block('header', 'Title')
+        header['layout'] = {'mobile': {'auto_nav_hidden': True}}
+        item = project('Example', 'Description', '#332211', '#fffaaa', [header, block('hero', 'Test')])
+        item['pages'] = [dict(name='Second', slug='second', lang='en', blocks=[block('hero', 'Second')])]
+        with TemporaryDirectory() as directory:
+            store = Store(directory)
+            output = site_files(store.create(item), store.assets)['index.html'].decode()
+            self.assertIn('href="second.html"', output)
+            self.assertNotIn('<nav data-auto-nav', output)
+
+    def test_banner_and_brand_fields_reject_unsafe_values(self):
+        from import_styles import copy_layout
+        for key, value in [('tagline_gap', -3), ('tagline_color', 'var(--attack)'), ('tagline_weight', '900;'),
+                           ('button_width', 42), ('button_size', 11), ('brand_size', True), ('copy_width', 101),
+                           ('button_wide', 'true'), ('auto_nav_hidden', 0), ('copy_inset', 71)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                clean_layout({'tablet': {key: value}})
+        for width in ('71%', '48px', 'calc(100%)', '0%'):
+            self.assertEqual(copy_layout({'--studio-copy-width': width, '--studio-copy-inset': '30%'}), {})
+        page = from_html('<h1>Test</h1>', '')
+        page['blocks'][0]['tagline'] = 'T' * 161
+        with self.assertRaises(ValueError):
+            clean(page)

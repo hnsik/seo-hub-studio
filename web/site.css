@@ -18,6 +18,10 @@ a{color:inherit;text-underline-offset:.24em}
 header{position:relative;background:color-mix(in srgb,var(--bg),black 13%);border-bottom:1px solid #ffffff15}
 header .wrap{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:12px;min-height:61px}
 header strong{font-size:1.25rem}
+.header-brand{min-width:0;max-width:100%;line-height:1.1}
+.header-brand>small{display:block;line-height:1.1;font-size:.8rem;margin-top:4px}
+.header-brand>small[hidden]{display:none}
+.hero .cta{max-width:100%;overflow-wrap:anywhere}
 .site-logo{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;flex-wrap:wrap}
 .site-logo img{width:auto;height:var(--logo-height);max-width:min(42vw,240px);object-fit:contain}
 .site-logo strong{font-size:clamp(1rem,calc(var(--logo-height) * .55),2.5rem)}
