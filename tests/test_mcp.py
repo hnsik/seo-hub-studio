@@ -28,13 +28,23 @@ class MCPTests(unittest.TestCase):
         async def check(allow):
             args = [str(ROOT / 'mcp_server.py'), '--data', self.root, '--project', self.project['id']]
             if allow:
-                args.append('--allow-proposals')
+                args.extend(['--allow-proposals','--allow-expenses'])
             params = StdioServerParameters(command=sys.executable, args=args, cwd=str(ROOT))
             async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as session:
                 await session.initialize()
                 tools = {item.name for item in (await session.list_tools()).tools}
                 self.assertIn('run_seo_audit', tools)
                 self.assertEqual('propose_content_change' in tools, allow)
+                self.assertEqual('get_expenses' in tools, allow)
+                extra = ['get_site_structure','list_blocks','run_mobile_audit','get_audit_results','analyze_competitors']
+                if allow:
+                    extra.append('get_expenses')
+                for name in extra:
+                    self.assertIn(name, tools)
+                    reply = await session.call_tool(name, {'project_id': self.project['id']})
+                    self.assertFalse(reply.isError, str(reply.content))
+                    denied = await session.call_tool(name, {'project_id': self.items[1]['id']})
+                    self.assertTrue(denied.isError)
                 result = await session.call_tool('list_projects', {})
                 self.assertFalse(result.isError, str(result.content))
                 self.assertEqual((result.structuredContent or json.loads(result.content[0].text))['total'], 1)

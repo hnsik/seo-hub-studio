@@ -1,0 +1,106 @@
+# ID  Primary source  Related test module[:method prefix] ... validation:script
+1 research.py research research_providers browser:geo_live
+2 trends.py trends:interest_periods trends:recurring_peaks
+3 keyword_research.py keyword_research search_intent:xlsx http:structure_plan
+4 cluster_plans.py cluster_plans keywords:clusters_variants browser:saved_cluster
+5 competitors.py competitors seo_reviews:reference_summary
+6 serp_archive.py serp_archive:persist serp_archive:comparison
+7 content_gap.py seo_reviews:topic
+8 domain_finder.py domain_finder browser:domain_finder
+9 domain_archive.py domain_archive
+10 web/editor.js core browser:editor_and_mobile
+11 user_templates.py user_templates browser:template_library
+12 ai_content.py ai_content http:ai_draft
+13 ai_images.py ai_images http:ai_image
+14 pages.py pages:language_versions pages:removing_source
+15 internal_links.py internal_links
+16 site_audit.py site_audit http:new_page_preview
+17 indexing.py indexing browser:excluding_page
+18 rank_tracker.py rank_tracker browser:rank_history
+19 backlinks.py backlinks browser:backlink_reports
+20 content_refresh.py content_analysis:refresh
+21 link_manager.py link_manager browser:link_manager
+22 analytics.py analytics traffic_analytics browser:ga4_traffic
+23 finance.py finance api_spend browser:finance_budget
+24 studio_agent.py studio_agent browser:agent_
+25 compliance.py compliance browser:compliance_review
+26 import_capture.py import_capture seo_reviews:reference_summary browser:imported_html_pngs import_frames
+27 cluster_plans.py cluster_plans browser:saved_cluster browser:site_center
+28 block_catalog.py block_catalog browser:native_table validation:check_block_library
+29 site_wizard.py site_wizard browser:wizard_review validation:check_mobile_first
+30 media_library.py http:media_library browser:media_library_batch media_usage browser:shared_media_lookup validation:load_profile
+31 themes.py themes browser:theme_and_local
+32 games.py games http:game_card
+33 publishing.py publishing cloudflare github_pages sftp_publish
+34 editorial.py editorial:detects_shared
+35 duplicate_content.py content_analysis:duplicate_scope browser:content_analysis
+36 serp_archive.py serp_archive:comparison
+37 site_health.py site_health health_scheduler
+38 storage.py core:version_conflict browser:editor_undo
+39 bulk_updates.py bulk_updates browser:bulk_repairs
+40 render.py core:all_artwork pages:export_navigation http:edit_duplicate
+41 importer.py importer import_dynamic browser:import_edit import_frames browser:import_measured_banner browser:import_preserves_preamble validation:compare_imports browser:header_tagline
+42 web/preview-edit.js browser:edit_preview browser:import_measured_banner browser:import_preserves_preamble browser:header_tagline
+43 design_reconstruction.py browser:screenshot_reconstruction http:image_and_reconstruction
+44 design_assistant.py design_assistant browser:design_assistant
+45 responsive.py responsive browser:responsive_block browser:import_measured_banner validation:check_mobile_first
+46 page_code.py page_code browser:code_editor
+47 components.py components demo_components browser:imported_section
+48 bulk_styles.py activity_and_styles browser:revision_notes
+49 media_library.py http:media_thumbnail svg_media resource_integrity browser:restore_damaged_asset validation:check_resources media_usage browser:shared_media_lookup validation:load_profile validation:check_video_inventory
+50 site_screenshots.py site_screenshots browser:screenshots_compare browser:imported_html_pngs
+51 theme_studio.py themes browser:theme_preview
+52 storage.py http:edit_duplicate
+53 import_queue.py import_queue browser:import_queue
+54 image_processing.py image_processing browser:image_optimizer
+55 link_checks.py link_checks browser:link_checks resource_integrity browser:restore_damaged_asset validation:check_resources validation:check_video_inventory
+56 mcp_server.py mcp mcp_roles:real_stdio browser:mcp_screenshots browser:mcp_archive browser:mcp_forwards access_gateway:real_sdk validation:check_mcp
+57 access_gateway.py access_gateway:disabled access_gateway:rate_limits access_gateway:timed_out
+58 web/phone.js browser:mobile_panel browser:phone_read access_gateway:mobile_can
+59 mcp_tools.py mcp_roles:grants mcp_roles:concurrent mcp_roles:stale_requests browser:mcp_roles access_gateway:scope_readonly access_gateway:short_lived validation:check_mcp
+60 activity.py activity_and_styles:journal browser:revision_notes
+61 profile_archive.py profile_archive profile_schedule browser:portable_profile
+62 github_sync.py github_sync browser:github_sync
+63 desktop_updates.py desktop_updates browser:signed_update
+64 user_templates.py user_templates browser:template_library validation:check_block_library
+65 connection_diagnostics.py connection_diagnostics browser:connection_diagnostics
+66 auto_responsive.py auto_responsive browser:imported_page_shows_mobile
+67 web/site.css browser:editor_and_mobile browser:mobile_audit validation:check_exports validation:check_mobile_first
+68 web/mobile-audit.js browser:mobile_audit access_gateway:scope_readonly
+69 web/site.css browser:mobile_audit browser:editor_and_mobile validation:check_touch
+70 render.py responsive:mobile_cta responsive:sticky_ browser:mobile_action validation:check_touch
+71 render.py responsive:adaptive_media browser:mobile_video
+72 mobile_load.py responsive:mobile_performance browser:mobile_performance validation:check_video_inventory
+73 web/editor.js browser:device_preview browser:preview_profiles
+74 web/site.css browser:export_respects_asymmetric validation:check_touch
+75 web/editor.js browser:device_preview
+76 game_discovery.py game_discovery browser:game_discovery
+77 game_monitor.py game_discovery:monitor game_discovery:follow_new
+78 research.py research:comparison_survives browser:geo_comparison
+79 keyword_research.py keyword_research:threshold browser:keyword_research
+80 competitors.py competitors:reports_changes
+81 serp_archive.py serp_archive:persists browser:serp_archive
+82 search_intent.py search_intent browser:search_intent
+83 trends.py trends:click_scenarios browser:period_trends
+84 cannibalization.py seo_reviews:peer_urls seo_reviews:csv_validation browser:offline_content_plan
+85 indexing.py indexing browser:excluding_page
+86 pages.py pages browser:editor_and_mobile validation:check_mobile_first
+87 theme_studio.py theme_studio browser:theme_preview
+88 animations.py animations browser:animation_profiles
+89 backgrounds.py backgrounds browser:background_layers browser:background_video
+90 logos.py logos browser:site_logo
+91 favicons.py social:imported_png_icon browser:social_profiles
+92 render.py social browser:social_profiles
+93 site_fonts.py site_fonts browser:local_font browser:google_font
+94 pages.py pages:copy_unique block_catalog:page_copy
+95 editorial.py editorial:preview_is_read
+96 dns_manager.py dns browser:dns_checks
+97 domain_expiration.py domain_expiration browser:domain_registration
+98 site_health.py site_health:collects_expiration browser:ssl_notification
+99 web/hosting-comparison.js browser:hosting_comparison
+100 deployment_checks.py deployment_checks publishing browser:batch_preview
+101 scheduled_publish.py scheduled_publish browser:scheduled_publication
+102 site_migration.py site_migration browser:migration_flow
+103 health_scheduler.py health_scheduler browser:automatic_site
+104 telegram_notifications.py telegram_notifications browser:telegram_settings
+105 experiments.py experiments experiment_sites browser:local_trial browser:experiment_report

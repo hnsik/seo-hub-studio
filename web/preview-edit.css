@@ -1,0 +1,17 @@
+[data-block]{cursor:default}
+[data-block].preview-selected{outline:2px solid #50a8ff;outline-offset:-2px}
+[data-block]:focus-visible,[data-preview-field]:focus-visible,[data-preview-field]:hover{
+  outline:2px dashed #50a8ff;outline-offset:2px
+}
+[data-preview-field]{cursor:text}
+[data-preview-field][hidden]{display:none}
+[data-block] iframe{pointer-events:none}
+.preview-text-editor{display:flex;flex-wrap:wrap;gap:6px;margin-block:8px}
+.preview-text-editor input,.preview-text-editor textarea{
+  flex:1 0 100%;width:100%;padding:8px;color:#182033;background:#fff;border:2px solid #287bce;
+  border-radius:6px;font:inherit
+}
+.preview-text-editor textarea{min-height:5em;resize:vertical}
+.preview-text-editor button{
+  padding:5px 10px;color:#fff;background:#183354;border:1px solid #50a8ff;border-radius:5px;cursor:pointer
+}
