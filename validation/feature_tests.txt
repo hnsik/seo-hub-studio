@@ -26,7 +26,7 @@
 25 compliance.py compliance browser:compliance_review
 26 import_capture.py import_capture seo_reviews:reference_summary browser:imported_html_pngs import_frames
 27 cluster_plans.py cluster_plans browser:saved_cluster browser:site_center
-28 block_catalog.py block_catalog browser:native_table
+28 block_catalog.py block_catalog browser:native_table validation:check_block_library
 29 site_wizard.py site_wizard browser:wizard_review
 30 media_library.py http:media_library browser:media_library_batch media_usage browser:shared_media_lookup validation:load_profile
 31 themes.py themes browser:theme_and_local
@@ -47,13 +47,13 @@
 46 page_code.py page_code browser:code_editor
 47 components.py components demo_components browser:imported_section
 48 bulk_styles.py activity_and_styles browser:revision_notes
-49 media_library.py http:media_thumbnail svg_media resource_integrity browser:restore_damaged_asset validation:check_resources media_usage browser:shared_media_lookup validation:load_profile
+49 media_library.py http:media_thumbnail svg_media resource_integrity browser:restore_damaged_asset validation:check_resources media_usage browser:shared_media_lookup validation:load_profile validation:check_video_inventory
 50 site_screenshots.py site_screenshots browser:screenshots_compare browser:imported_html_pngs
 51 theme_studio.py themes browser:theme_preview
 52 storage.py http:edit_duplicate
 53 import_queue.py import_queue browser:import_queue
 54 image_processing.py image_processing browser:image_optimizer
-55 link_checks.py link_checks browser:link_checks resource_integrity browser:restore_damaged_asset validation:check_resources
+55 link_checks.py link_checks browser:link_checks resource_integrity browser:restore_damaged_asset validation:check_resources validation:check_video_inventory
 56 mcp_server.py mcp mcp_roles:real_stdio browser:mcp_screenshots browser:mcp_archive browser:mcp_forwards access_gateway:real_sdk validation:check_mcp
 57 access_gateway.py access_gateway:disabled access_gateway:rate_limits access_gateway:timed_out
 58 web/phone.js browser:mobile_panel browser:phone_read access_gateway:mobile_can
@@ -62,7 +62,7 @@
 61 profile_archive.py profile_archive profile_schedule browser:portable_profile
 62 github_sync.py github_sync browser:github_sync
 63 desktop_updates.py desktop_updates browser:signed_update
-64 user_templates.py user_templates browser:template_library
+64 user_templates.py user_templates browser:template_library validation:check_block_library
 65 connection_diagnostics.py connection_diagnostics browser:connection_diagnostics
 66 auto_responsive.py auto_responsive browser:imported_page_shows_mobile
 67 web/site.css browser:editor_and_mobile browser:mobile_audit validation:check_exports
@@ -70,7 +70,7 @@
 69 web/site.css browser:mobile_audit browser:editor_and_mobile validation:check_touch
 70 render.py responsive:mobile_cta responsive:sticky_ browser:mobile_action validation:check_touch
 71 render.py responsive:adaptive_media browser:mobile_video
-72 mobile_load.py responsive:mobile_performance browser:mobile_performance
+72 mobile_load.py responsive:mobile_performance browser:mobile_performance validation:check_video_inventory
 73 web/editor.js browser:device_preview browser:preview_profiles
 74 web/site.css browser:export_respects_asymmetric validation:check_touch
 75 web/editor.js browser:device_preview
