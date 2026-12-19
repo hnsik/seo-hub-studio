@@ -29,6 +29,52 @@ def custom_file(name):
             and bool(ASSET.fullmatch(name) or FONT_FILE.fullmatch(name)))
 
 
+def verify_mp4(payload):
+    """Check the local box structure, without a codec, an external process or a URL."""
+    remaining = 20000
+
+    def boxes(start, end):
+        nonlocal remaining
+        while start < end:
+            remaining -= 1
+            if remaining < 0:
+                raise OverflowError('Слишком много секций MP4.')
+            if end - start < 8:
+                raise ValueError('Оборван заголовок секции MP4.')
+            size = int.from_bytes(payload[start:start+4], 'big')
+            kind = payload[start+4:start+8]
+            header = 8
+            if size == 1:
+                header = 16
+                size = int.from_bytes(payload[start+8:start+16], 'big')
+            elif not size:
+                size = end - start
+            if not header <= size <= end - start:
+                raise ValueError('Неверная длина секции MP4.')
+            yield kind, start + header, start + size
+            start += size
+
+    movie = video = media = False
+    for kind, start, end in boxes(0, len(payload)):
+        if kind == b'ftyp' and end - start < 8:
+            raise ValueError('Оборвана секция типа MP4.')
+        if kind == b'mdat' and end > start:
+            media = True
+        if kind != b'moov':
+            continue
+        movie = True
+        for tag, a, b in boxes(start, end):
+            if tag != b'trak':
+                continue
+            for section, x, y in boxes(a, b):
+                if section == b'mdia':
+                    for entry, i, j in boxes(x, y):
+                        if entry == b'hdlr' and j - i >= 12 and payload[i+8:i+12] == b'vide':
+                            video = True
+    if not movie or not video or not media:
+        raise ValueError('В MP4 не найдены видеодорожка или данные ролика.')
+
+
 def verify_format(name, payload):
     """Check the declared format independently of the filename digest."""
     extension = name.rsplit('.', 1)[-1]
@@ -40,6 +86,8 @@ def verify_format(name, payload):
             raise ValueError('SVG не соответствует сохранённому формату Studio.')
     elif media_type(payload) != extension:
         raise ValueError('Расширение файла не совпадает с его форматом.')
+    elif extension == 'mp4':
+        verify_mp4(payload)
     elif extension in RASTER:
         from PIL import Image
         try:
@@ -79,7 +127,8 @@ class ResourceCheck:
         if size > file_limit(name):
             return dict(status='broken', problem='size', message='Размер превышает лимит Studio.')
         if size > self.remaining:
-            return dict(status='unknown', message='Достигнут предел проверки в 256 МиБ. Проверьте проект отдельно.')
+            return dict(status='unknown', deferred=True,
+                        message='Достигнут предел 256 МиБ. Продолжите проверку оставшихся файлов.')
         with path.open('rb') as stream:
             payload = stream.read(size + 1)
         self.remaining -= size

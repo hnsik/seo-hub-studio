@@ -19,7 +19,7 @@
 18 rank_tracker.py rank_tracker browser:rank_history
 19 backlinks.py backlinks browser:backlink_reports
 20 content_refresh.py content_analysis:refresh
-21 link_manager.py link_manager browser:link_manager
+21 link_manager.py link_manager link_library browser:link_manager browser:link_library
 22 analytics.py analytics traffic_analytics browser:ga4_traffic
 23 finance.py finance api_spend browser:finance_budget
 24 studio_agent.py studio_agent browser:agent_
@@ -53,7 +53,7 @@
 52 storage.py http:edit_duplicate
 53 import_queue.py import_queue browser:import_queue
 54 image_processing.py image_processing browser:image_optimizer
-55 link_checks.py link_checks browser:link_checks resource_integrity browser:restore_damaged_asset validation:check_resources validation:check_video_inventory
+55 link_checks.py link_checks resource_resume browser:continue_local_files browser:link_checks resource_integrity browser:restore_damaged_asset validation:check_resources validation:check_video_inventory
 56 mcp_server.py mcp mcp_roles:real_stdio browser:mcp_screenshots browser:mcp_archive browser:mcp_forwards access_gateway:real_sdk validation:check_mcp
 57 access_gateway.py access_gateway:disabled access_gateway:rate_limits access_gateway:timed_out
 58 web/phone.js browser:mobile_panel browser:phone_read access_gateway:mobile_can

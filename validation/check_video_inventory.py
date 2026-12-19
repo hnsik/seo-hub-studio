@@ -108,8 +108,9 @@ def budget(store, source):
         blocks = [block('video', 'Test', image=name) for name in files]
         sites.append(store.create(project(title, '', '#112233', '#117766', blocks)))
 
-    def check(selected):
-        return link_checks.run(store, {'projects': [{'id': s['id'], 'revision': s['revision']} for s in selected]})['projects']
+    def check(selected, resume=None):
+        refs = [{'id': s['id'], 'revision': s['revision']} for s in selected]
+        return link_checks.run(store, dict(projects=refs, resume=resume))['projects']
 
     full, shared = check(sites)
     for report in (full, shared):
@@ -120,12 +121,18 @@ def budget(store, source):
     broken = {item['target']: item['problem'] for item in full['findings'] if item['status'] == 'broken'}
     require(broken == {damaged: 'checksum', missing: 'missing'}, 'Incorrect corruption report')
     require(full['finding_count'] == 4 and shared['finding_count'] == 2, 'Shared check changed the results')
+    resumed, common = check(sites, full['resources']['resume'])
+    require(resumed['finding_count'] == 2 and not resumed['resources']['remaining'] and
+            {item['target'] for item in resumed['findings']} == {damaged, missing}, 'Resumed report incorrect')
+    require(common['finding_count'] == 0 and common['resources']['resume'] is None, 'Shared resume incomplete')
     retry, = check(sites[1:])
     require(retry['kinds']['media'] == 3 and retry['finding_count'] == 0, 'Independent retry failed')
     with store.connect() as db:
-        require(link_checks.history(db, sites[1]['id']) == [retry, shared], 'Report history lost')
+        history = link_checks.history(db, sites[1]['id'])
+        require(len(history) == 3 and history[:2] == [retry, common] and not history[2]['resources']['resume']
+                and history[2]['finding_count'] == 2, 'Report history lost')
     print(f'{len(names) * MEDIA_LIMIT // 2**20} MiB inventory. Two unverified, one missing, one corrupt. '
-          'Independent retry and history verified.')
+          'Resume on original selection, independent retry and history verified.')
 
 
 if __name__ == '__main__':

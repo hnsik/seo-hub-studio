@@ -41,7 +41,7 @@ function restoreResource(report, row) {
   return panel;
 }
 
-function renderLinkCheck(report, open = false) {
+function renderLinkCheck(report, open = false, resume = null) {
   const wrapper = element('details');
   wrapper.open = open;
   const counts = report.counts;
@@ -54,6 +54,15 @@ function renderLinkCheck(report, open = false) {
   const totals = Object.entries(kinds).map(([key, title]) => `${title} ${report.kinds[key] ?? 0}`);
   wrapper.append(element('p', [`Страниц ${report.pages}`, ...totals].join(' · ')));
   wrapper.append(element('p', Object.entries(statuses).map(([key, title]) => `${title} ${counts[key] ?? 0}`).join(' · ')));
+  const files = report.resources;
+  if (files) {
+    wrapper.append(element('p', `Файлы во всей проверке · обработано ${files.total - files.remaining} из ${files.total}`));
+    if (files.remaining && files.single && files.resume && resume) {
+      const more = element('button', 'Продолжить проверку файлов');
+      more.onclick = () => resume(report);
+      wrapper.append(more);
+    }
+  }
   if (report.findings.length) {
     const list = element('ul');
     for (const row of report.findings) {
@@ -79,30 +88,43 @@ function linkCheckControls(projects, panel, feedback, caption) {
   label.append(network, element('span', 'Проверить внешние URL по сети'));
   const run = element('button', caption);
   const next = element('button', 'Следующие внешние ссылки');
+  const moreFiles = element('button', 'Продолжить проверку файлов');
+  let files = null;
   let pending = false;
   let continuation = null;
 
   function sync() {
     const selection = projects();
     if (continuation && (!network.checked || continuation.key !== JSON.stringify(selection))) continuation = null;
+    if (files && files.key !== JSON.stringify(selection)) files = null;
+    moreFiles.disabled = pending || !files;
+    moreFiles.style.display = files ? '' : 'none';
     network.disabled = pending;
     run.disabled = pending || !selection.length;
-    next.disabled = pending || !continuation;
+    next.disabled = pending || !!files || !continuation;
     next.style.display = continuation ? '' : 'none';
   }
 
-  async function check(offset) {
+  async function check(offset, resume = null) {
     if (pending) return;
     const selection = projects();
     if (!selection.length) return;
-    const external = network.checked;
+    const external = !resume && network.checked;
     pending = true;
     sync();
-    feedback.textContent = external ? 'Запрашиваем HTTP-статусы выбранных адресов…' : 'Проверяем локальные ссылки и файлы…';
+    feedback.textContent = resume ? 'Проверяем оставшиеся файлы…' : external ? 'Запрашиваем HTTP-статусы выбранных адресов…' : 'Проверяем локальные ссылки и файлы…';
     try {
-      const data = await api('link-checks/run', {projects: selection, external, offset});
+      const data = await api('link-checks/run', {projects: selection, external, offset, resume});
+      const key = JSON.stringify(selection);
+      if (key !== JSON.stringify(projects())) {
+        feedback.textContent = 'Выбор проектов изменился. Результаты сохранены в истории.';
+        return;
+      }
+      files = data.resume ? {key, token: data.resume} : null;
       panel.replaceChildren(...data.projects.map((report) => renderLinkCheck(report, true)));
       feedback.textContent = `Проверка сохранена · сайтов ${data.projects.length}`;
+      if (data.resume) feedback.textContent += ' · остались непроверенные файлы';
+      if (resume && data.external_checked) feedback.textContent += ' · сетевые результаты из предыдущей части';
       if (external) {
         const range = data.external_checked ? `${offset + 1}–${offset + data.external_checked}` : '0';
         feedback.textContent += ` · внешние адреса ${range} из ${data.external_count}`;
@@ -117,9 +139,18 @@ function linkCheckControls(projects, panel, feedback, caption) {
     }
   }
 
+  moreFiles.onclick = () => { if (files) check(0, files.token); };
+  function resumeHistory(report) {
+    const selection = projects();
+    if (selection.length !== 1 || report.id !== selection[0].id || report.revision !== selection[0].revision) {
+      feedback.textContent = 'Проект изменился. Запустите проверку заново.';
+      return;
+    }
+    return check(0, report.resources.resume);
+  }
   network.onchange = sync;
   run.onclick = () => check(0);
   next.onclick = () => { if (continuation) check(continuation.offset); };
   sync();
-  return {elements: [label, run, next], sync};
+  return {elements: [label, run, moreFiles, next], sync, resumeHistory};
 }

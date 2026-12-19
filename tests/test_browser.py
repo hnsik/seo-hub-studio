@@ -4553,6 +4553,104 @@ class BrowserTests(unittest.TestCase):
             self.assertIn('unconfirmed', Path(result.value.path()).read_text(encoding='utf-8-sig'))
             browser.close()
 
+    def test_link_library_preview_apply_and_reopen_history(self):
+        from backup import read_backup
+        from presets import block, project
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            sites = [server.store.create(project(name, '', '#102030', '#009977', [
+                block('hero', name, button='Event', url='https://trip.example/old'),
+                block('links', 'Links', 'Other|https://other.example/')])) for name in ('Valley', 'River')]
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.locator('#projects').get_by_role('button', name='Valley', exact=True).click()
+            page.get_by_role('button', name='Менеджер ссылок', exact=True).click()
+            manager = page.get_by_role('dialog', name='Менеджер ссылок')
+            manager.get_by_role('button', name='Библиотека всех проектов').click()
+            manager.get_by_label('Проект, страница, текст или адрес').fill('trip.example')
+            manager.get_by_role('button', name='Искать по проектам').click()
+            expect(manager).to_contain_text('Найдено ссылок · 2. Проектов · 2')
+            for site in sites:
+                manager.get_by_label(site['name'] + ' · index.html · Event').check()
+            manager.get_by_label('Новый адрес для всех проектов').fill('https://next.example/#entry')
+            manager.get_by_text('Метки UTM для нового адреса', exact=True).click()
+            manager.get_by_label('utm_source', exact=True).fill('hike')
+            manager.get_by_label('Партнёрская ссылка', exact=True).check()
+            manager.get_by_label('Текст раскрытия на затронутых страницах').fill('Partner note')
+            preview = manager.get_by_role('button', name='Показать план замены')
+            apply = manager.get_by_role('button', name='Создать копии и заменить ссылки')
+            preview.click()
+            expect(apply).to_be_visible()
+            expect(apply).to_be_disabled()
+            manager.get_by_label('utm_source', exact=True).fill('outing')
+            expect(apply).to_be_hidden()
+            preview.click()
+            result = 'https://next.example/?utm_source=outing#entry'
+            expect(manager).to_contain_text('Новый адрес · ' + result)
+            self.assertEqual(server.store.get(sites[0]['id']), sites[0])
+            manager.get_by_label('Подтверждаю изменения во всех перечисленных проектах').check()
+            apply.click()
+            expect(manager.get_by_role('status')).to_have_text('Обновлено проектов · 2')
+            with page.expect_download() as download:
+                manager.get_by_role('link', name='Копия до замены · Valley').click()
+            saved, _, _ = read_backup(Path(download.value.path()).read_bytes())
+            self.assertEqual(saved['blocks'], sites[0]['blocks'])
+            manager.get_by_label('Проект, страница, текст или адрес').fill('next.example')
+            manager.get_by_role('combobox', name='Тип адреса').select_option('utm')
+            expect(manager).to_contain_text('Найдено ссылок · 2. Проектов · 2')
+            with page.expect_download() as download:
+                manager.get_by_role('button', name='Выгрузить найденные ссылки · CSV').click()
+            self.assertEqual(Path(download.value.path()).read_text('utf-8-sig').count(result), 2)
+            for site in sites:
+                saved = server.store.get(site['id'])
+                self.assertEqual(saved['blocks'][0]['url'], result)
+                self.assertEqual(saved['blocks'][-1]['body'], 'Partner note')
+            manager.get_by_role('button', name='Ссылки проекта', exact=True).click()
+            manager.get_by_role('button', name='История изменения адресов').click()
+            expect(manager).to_contain_text('Было · Event — https://trip.example/old')
+            page.reload()
+            page.locator('#projects').get_by_role('button', name='River', exact=True).click()
+            page.get_by_role('button', name='Менеджер ссылок', exact=True).click()
+            manager.get_by_role('button', name='История изменения адресов').click()
+            expect(manager).to_contain_text('Стало · Event — ' + result)
+            browser.close()
+
+    def test_continue_local_files_after_reopening_history(self):
+        from presets import block, project
+        from render import WEB
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            files = ['avia.webp', 'crash.webp', 'pickaxe.webp']
+            size = max((WEB / 'assets' / name).stat().st_size for name in files)
+            site = server.store.create(project('Large inventory', '', '#102030', '#009977', [
+                block('hero', 'Gallery'), *[block('image', image=name) for name in files]]))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            manager = page.get_by_role('dialog', name='Менеджер ссылок')
+
+            def enter():
+                page.locator('#projects').get_by_role('button', name='Large inventory', exact=True).click()
+                page.get_by_role('button', name='Менеджер ссылок', exact=True).click()
+                expect(manager.get_by_role('status')).to_contain_text('Ссылок не найдено')
+
+            with patch('resource_integrity.BATCH_LIMIT', size):
+                enter()
+                manager.get_by_role('button', name='Проверить ссылки проекта').click()
+                more = manager.get_by_role('button', name='Продолжить проверку файлов')
+                expect(more).to_be_visible()
+                page.reload()
+                enter()
+                manager.get_by_role('button', name='История проверок ссылок').click()
+                manager.locator('summary').filter(has_text='недоступны 0').click()
+                more.click()
+                if sum((WEB / 'assets' / name).stat().st_size for name in files) > 2 * size:
+                    expect(manager).to_contain_text('обработано 2 из 3')
+                    more.click()
+                expect(manager).to_contain_text('обработано 3 из 3')
+                expect(more).to_be_hidden()
+                self.assertEqual(server.store.get(site['id']), site)
+            browser.close()
+
     def test_link_manager_replaces_only_selected_addresses(self):
         from presets import block, project
 

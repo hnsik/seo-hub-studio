@@ -38,12 +38,14 @@ $('link-manager').onclick = action(async () => {
     checkHistory.disabled = true;
     try {
       const reports = await api('link-checks/history', {id: project.id});
-      reportPanel.replaceChildren(...reports.map((report) => renderLinkCheck(report)));
+      reportPanel.replaceChildren(...reports.map((report) => renderLinkCheck(report, false, checks.resumeHistory)));
       message.textContent = reports.length ? `Проверок в истории ${reports.length}` : 'История проверок пока пуста.';
     } catch (error) { failure(error); }
     finally { checkHistory.disabled = false; }
   };
-  reportControls.append(...checks.elements, checkHistory);
+  const changes = element('button', 'История изменения адресов');
+  changes.onclick = () => linkChangeHistory(project.id, reportPanel, message).catch(failure);
+  reportControls.append(...checks.elements, checkHistory, changes);
   function showSelection() {
     replace.disabled = clear.disabled = replacing || !selected.size;
     selection.textContent = 'Выбрано: ' + selected.size;
@@ -135,6 +137,36 @@ $('link-manager').onclick = action(async () => {
   search.onclick = () => { offset = 0; refresh().catch(failure); };
   query.onkeydown = (event) => { if (event.key === 'Enter') search.click(); };
   showSelection();
-  dialog('Менеджер ссылок', [query, search, bulk, reportControls, message, reportPanel, results, nav]);
+  const local = element('div', undefined, 'link-local');
+  local.append(query, search, bulk, reportControls, message, reportPanel, results, nav);
+  const library = linkLibrary(async (updated) => {
+    if (updated.includes(project.id) && state.project?.id === project.id) {
+      const saved = await api('project/' + project.id);
+      if (state.project?.id !== project.id || state.dirty) return;
+      project = saved;
+      selected.clear();
+      showSelection();
+      open(saved, slug);
+      reportPanel.replaceChildren();
+      await refresh();
+    }
+  });
+  const tabs = element('div', undefined, 'segments');
+  const here = element('button', 'Ссылки проекта');
+  const all = element('button', 'Библиотека всех проектов');
+  async function showLibrary(visible) {
+    here.setAttribute('aria-pressed', String(!visible));
+    all.setAttribute('aria-pressed', String(visible));
+    local.hidden = visible;
+    library.panel.hidden = !visible;
+    $('dialog').classList.toggle('links-wide', visible);
+    if (visible) await library.refresh();
+  }
+  tabs.append(here, all);
+  here.onclick = () => showLibrary(false);
+  all.onclick = () => showLibrary(true);
+  dialog('Менеджер ссылок', [tabs, local, library.panel]);
+  $('dialog').addEventListener('close', () => $('dialog').classList.remove('links-wide'), {once: true});
+  await showLibrary(false);
   await refresh();
 });

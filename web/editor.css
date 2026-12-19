@@ -242,3 +242,13 @@ dialog::backdrop{background:#05070bbb}
 .studio-flow .flow-report li+li{margin-top:6px}
 .studio-flow .flow-note{border-inline-start:3px solid var(--violet);padding:8px 12px;background:#1e1a31}
 .studio-flow fieldset{border:0;min-width:0;margin:0;padding:0}
+
+dialog.links-wide{width:min(920px,94vw);max-height:92vh}
+.link-local:not([hidden]),.link-library:not([hidden]),.link-replace{display:grid;gap:10px;min-width:0}
+.link-library [hidden]{display:none}
+.link-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:10px;align-items:end}
+.link-entry{display:grid;gap:4px;padding:10px;border:1px solid var(--line);border-radius:8px;overflow-wrap:anywhere;min-width:0}
+.link-library .deployments{max-height:25vh;overflow-wrap:anywhere}
+.link-library .deployments:empty,.link-library p:empty{display:none}
+.link-replace{border:1px solid var(--line);border-radius:10px;padding:12px}
+.link-replace legend{padding-inline:6px}
