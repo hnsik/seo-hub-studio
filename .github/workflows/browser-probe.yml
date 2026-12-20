@@ -20,8 +20,12 @@ jobs:
           python -m pip install playwright -r requirements-mcp.txt -r requirements-cloudflare.txt -r requirements-fonts.txt -r requirements-media.txt -r requirements-code.txt
           python -m playwright install chromium --no-shell
           $browser = python -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()'
+          "STUDIO_CHROMIUM=$browser" >> $env:GITHUB_ENV
           "STUDIO_CAPTURE_CHROMIUM=$browser" >> $env:GITHUB_ENV
           "PYTHONIOENCODING=utf-8" >> $env:GITHUB_ENV
           "PYTHONPATH=.;tests" >> $env:GITHUB_ENV
       - name: Exercise document transports
-        run: python -u validation/measure_windows.py
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -u validation/check_performance_audit.py
+          python -m unittest -v test_performance_audit test_site_screenshots test_browser.BrowserTests.test_performance_audit_keeps_crux_separate_from_local_observations test_browser.BrowserTests.test_seo_report_matches_filtered_csv_and_keeps_project_intact

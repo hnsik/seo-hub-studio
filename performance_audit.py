@@ -1,6 +1,7 @@
 """Measure generated HTML in an isolated browser and import URL-level CrUX records."""
 from base64 import b64encode
 from datetime import date, datetime, UTC
+from html import escape
 import json
 from math import isfinite
 from pathlib import Path
@@ -18,8 +19,6 @@ from storage import Conflict
 
 METRICS = {'lcp': 'largest_contentful_paint', 'inp': 'interaction_to_next_paint',
            'cls': 'cumulative_layout_shift'}
-POLICY = (capture.REBUILT_POLICY + "; script-src 'self'; frame-src 'none'; "
-          "media-src 'none'; object-src 'none'; worker-src 'none'")
 SCRIPTS = {'site-motion.js', 'site-demo.js', 'site-order.js'}
 OBSERVERS = """(() => {
   const metrics = window.__studioMeasurement = {
@@ -125,30 +124,66 @@ def crux(content, url):
                 start=start.isoformat(), end=end.isoformat(), **scores)
 
 
-def intercept(browser, resources):
-    """Fulfil only exact local resource URLs in the private Chromium session."""
-    remaining = capture.TOTAL_RESOURCES
-
-    def respond(event):
-        nonlocal remaining
-        request = event['request']
-        key = event['requestId']
-        resource = resources.get(request['url'])
-        if resource is None or request['method'] != 'GET':
-            browser.send('Fetch.failRequest', requestId=key, errorReason='BlockedByClient')
-            return
+def offline_page(files, name):
+    """Embed only the local resources referenced by the generated document."""
+    def read(path):
+        resource = capture.Resource(files[path], content_type(Path(path)))
         body = resource.payload()
-        if len(body) > min(remaining, capture.MAX_RESOURCE):
-            raise ValueError('Лимит замера — 16 МиБ на файл и 40 МиБ для всей страницы.')
-        remaining -= len(body)
-        headers = {'Content-Type': resource.mime, 'Content-Security-Policy': POLICY,
-                   'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}
-        browser.send('Fetch.fulfillRequest', requestId=key, responseCode=200,
-                     responseHeaders=[dict(name=k, value=v) for k, v in headers.items()],
-                     body=b64encode(body).decode('ascii'))
+        if len(body) > capture.MAX_RESOURCE:
+            raise ValueError('Размер файла для замера превышает 16 МиБ.')
+        return body, resource.mime
 
-    browser.fetch_handler = respond
-    browser.call('Fetch.enable', patterns=[dict(urlPattern='*', requestStage='Request')])
+    source, _ = read(name)
+    remaining = capture.TOTAL_RESOURCES - len(source)
+    nonce = token_hex(16)
+    policy = capture.EMBEDDED_POLICY + f"; script-src 'nonce-{nonce}'; worker-src 'none'"
+    meta = f'<meta http-equiv="Content-Security-Policy" content="{escape(policy)}">'
+    encoded = {}
+
+    def replace(match):
+        nonlocal remaining
+        prefix, path = match.groups()
+        if path not in files:
+            return match[0]
+        if prefix.startswith('<script'):
+            if path not in SCRIPTS:
+                return match[0]
+            prefix = prefix.replace('<script', f'<script nonce="{nonce}"')
+        elif path != 'site.css' and Path(path).suffix.lower() not in {
+                '.png', '.jpg', '.jpeg', '.svg', '.webp', '.gif', '.avif', '.ico', '.woff2', '.woff', '.ttf'}:
+            return match[0]
+        if path not in encoded:
+            body, mime = read(path)
+            encoded[path] = f'data:{mime};base64,' + b64encode(body).decode('ascii')
+        remaining -= len(encoded[path])
+        return prefix + encoded[path] if remaining >= 0 else fail_limit()
+
+    def fail_limit():
+        raise ValueError('Размер встроенных файлов для замера превышает 40 МиБ.')
+
+    if remaining < 0:
+        fail_limit()
+    html = re.sub(r'(<script(?: defer)? src="|(?:src|srcset|href|poster)="|url\(")'
+                  r'((?:assets/)?[a-zA-Z0-9_.-]+)(?=")', replace, source.decode('utf-8'))
+    # Install the policy before the first resource, keeping standards mode and the language on <html>.
+    head = re.match(r'(?is)\s*<!doctype\s+html\s*>\s*<html\b[^>]*>\s*<head>', html)
+    if head:
+        return html[:head.end()] + meta + html[head.end():]
+    return '<!doctype html>' + meta + re.sub(r'(?is)^\s*<!doctype\s+html\s*>', '', html)
+
+
+def document_url(browser, html):
+    # Creating a local Blob keeps Chromium's navigation timings, including a fresh paint timeline.
+    parts = browser.transfer_parts(html)
+    browser.phase = 'подготовка автономной страницы'
+    result = browser.call('Runtime.callFunctionOn', objectId=parts, returnByValue=True,
+                          functionDeclaration="""function() {
+                              return URL.createObjectURL(new Blob(this, {type:'text/html;charset=utf-8'}));
+                          }""")
+    url = result.get('result', {}).get('value')
+    if not isinstance(url, str) or not url.startswith('blob:'):
+        raise ValueError('Chromium не создал автономную страницу для замера.')
+    return url
 
 
 def measure(files, name, width):
@@ -157,15 +192,10 @@ def measure(files, name, width):
     program = capture.browser_program()
     if not program:
         raise ValueError('Для локальной проверки нужен установленный Chrome или Edge.')
-    prefix = 'https://studio.invalid/' + token_hex(16) + '/'
-    resources = {}
-    for path, body in files.items():
-        if path == name or path in SCRIPTS or path == 'site.css' or Path(path).suffix.lower() in {
-                '.png', '.jpg', '.jpeg', '.svg', '.webp', '.gif', '.avif', '.ico', '.woff2', '.woff', '.ttf'}:
-            resources[prefix + path] = capture.Resource(body, content_type(Path(path)), POLICY)
     if not capture.WORKER.acquire(blocking=False):
         raise ValueError('Дождитесь завершения предыдущей проверки в браузере.')
     try:
+        html = offline_page(files, name)
         with capture.isolated_chromium(program) as browser:
             height = capture.PROFILES[width]
             browser.phase = 'измерение производительности'
@@ -175,13 +205,14 @@ def measure(files, name, width):
             browser.call('Emulation.setDeviceMetricsOverride', width=width, height=height,
                          deviceScaleFactor=1, mobile=width < 1000)
             browser.call('Page.addScriptToEvaluateOnNewDocument', source=OBSERVERS)
-            intercept(browser, resources)
-            url = prefix + name
+            url = document_url(browser, html)
+            browser.phase = 'открытие автономной страницы'
             result = browser.call('Page.navigate', url=url)
             if result.get('errorText') or not result.get('loaderId'):
                 error = result.get('errorText', '')
                 reason = error if re.fullmatch(r'net::ERR_[A-Z_]+', error) else ''
                 raise ValueError('Не удалось открыть локальную страницу для замера. ' + reason)
+            browser.phase = 'сбор показателей отрисовки'
             deadline = monotonic() + 12
             wait_for_paint = None
             while monotonic() < deadline:
