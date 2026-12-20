@@ -1,4 +1,5 @@
 """Measure generated HTML in an isolated browser and import URL-level CrUX records."""
+from base64 import b64encode
 from datetime import date, datetime, UTC
 import json
 from math import isfinite
@@ -124,13 +125,39 @@ def crux(content, url):
                 start=start.isoformat(), end=end.isoformat(), **scores)
 
 
+def intercept(browser, resources):
+    """Fulfil only exact local resource URLs in the private Chromium session."""
+    remaining = capture.TOTAL_RESOURCES
+
+    def respond(event):
+        nonlocal remaining
+        request = event['request']
+        key = event['requestId']
+        resource = resources.get(request['url'])
+        if resource is None or request['method'] != 'GET':
+            browser.send('Fetch.failRequest', requestId=key, errorReason='BlockedByClient')
+            return
+        body = resource.payload()
+        if len(body) > min(remaining, capture.MAX_RESOURCE):
+            raise ValueError('Лимит замера — 16 МиБ на файл и 40 МиБ для всей страницы.')
+        remaining -= len(body)
+        headers = {'Content-Type': resource.mime, 'Content-Security-Policy': POLICY,
+                   'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'}
+        browser.send('Fetch.fulfillRequest', requestId=key, responseCode=200,
+                     responseHeaders=[dict(name=k, value=v) for k, v in headers.items()],
+                     body=b64encode(body).decode('ascii'))
+
+    browser.fetch_handler = respond
+    browser.call('Fetch.enable', patterns=[dict(urlPattern='*', requestStage='Request')])
+
+
 def measure(files, name, width):
     if type(width) is not int or width not in capture.PROFILES:
         raise ValueError('Выберите ширину 390, 768 или 1366 пикселей.')
     program = capture.browser_program()
     if not program:
         raise ValueError('Для локальной проверки нужен установленный Chrome или Edge.')
-    prefix = '/' + token_hex(16) + '/'
+    prefix = 'https://studio.invalid/' + token_hex(16) + '/'
     resources = {}
     for path, body in files.items():
         if path == name or path in SCRIPTS or path == 'site.css' or Path(path).suffix.lower() in {
@@ -139,7 +166,7 @@ def measure(files, name, width):
     if not capture.WORKER.acquire(blocking=False):
         raise ValueError('Дождитесь завершения предыдущей проверки в браузере.')
     try:
-        with capture.snapshot_origin(resources) as origin, capture.isolated_chromium(program) as browser:
+        with capture.isolated_chromium(program) as browser:
             height = capture.PROFILES[width]
             browser.phase = 'измерение производительности'
             browser.call('Page.enable')
@@ -148,10 +175,13 @@ def measure(files, name, width):
             browser.call('Emulation.setDeviceMetricsOverride', width=width, height=height,
                          deviceScaleFactor=1, mobile=width < 1000)
             browser.call('Page.addScriptToEvaluateOnNewDocument', source=OBSERVERS)
-            url = origin + prefix + name
+            intercept(browser, resources)
+            url = prefix + name
             result = browser.call('Page.navigate', url=url)
             if result.get('errorText') or not result.get('loaderId'):
-                raise ValueError('Не удалось открыть локальную страницу для замера.')
+                error = result.get('errorText', '')
+                reason = error if re.fullmatch(r'net::ERR_[A-Z_]+', error) else ''
+                raise ValueError('Не удалось открыть локальную страницу для замера. ' + reason)
             deadline = monotonic() + 12
             wait_for_paint = None
             while monotonic() < deadline:

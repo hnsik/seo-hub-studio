@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from app import make_server
 import index_diagnostics
@@ -112,3 +112,35 @@ class PerformanceTests(TestCase):
         self.assertIn('1366', errors(self.ctx)[0]['message'])
         changed = self.store.save(self.site['id'], dict(self.site, title='Changed'), self.site['revision'])
         self.assertEqual(errors(changed), [])
+
+    def test_only_known_get_requests_are_served_with_limits_and_policy(self):
+        browser = Mock()
+        address = 'https://studio.invalid/one/site.css'
+        with patch.object(audit.capture, 'TOTAL_RESOURCES', 4):
+            audit.intercept(browser, {address: audit.capture.Resource(b'body', 'text/css')})
+        def request(url, method='GET'):
+            browser.fetch_handler(dict(requestId='pending', request=dict(url=url, method=method)))
+            return browser.send.call_args
+        for target, method in [(address + '?new', 'GET'), (address, 'POST'),
+                               ('https://external.example/', 'GET'), ('http://127.0.0.1/', 'GET')]:
+            refused = request(target, method)
+            self.assertEqual(refused.args, ('Fetch.failRequest',))
+            self.assertEqual(refused.kwargs['errorReason'], 'BlockedByClient')
+        ok = request(address)
+        self.assertEqual(ok.args, ('Fetch.fulfillRequest',))
+        self.assertEqual(ok.kwargs['body'], 'Ym9keQ==')
+        self.assertIn(dict(name='Content-Security-Policy', value=audit.POLICY), ok.kwargs['responseHeaders'])
+        with self.assertRaises(ValueError):
+            request(address)
+
+    def test_fetch_events_during_navigation_do_not_swallow_command_result(self):
+        socket = Mock()
+        session = audit.capture.BrowserSession(socket)
+        paused = dict(method='Fetch.requestPaused',
+                      params=dict(requestId='load', request=dict(url='https://studio.invalid/unknown', method='GET')))
+        socket.recv.side_effect = [json.dumps(dict(id=1, result={})), json.dumps(paused),
+                                   json.dumps(dict(id=3, result={})), json.dumps(dict(id=2, result=dict(loaderId='a')))]
+        audit.intercept(session, {})
+        result = session.call('Page.navigate', url='https://studio.invalid/unknown')
+        self.assertEqual(result['loaderId'], 'a')
+        self.assertEqual(json.loads(socket.send.call_args.args[0])['method'], 'Fetch.failRequest')

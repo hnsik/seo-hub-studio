@@ -270,6 +270,7 @@ class BrowserSession:
     def __init__(self, socket):
         self.socket = socket
         self.serial = 0
+        self.fetch_handler = None
         self.deadline = monotonic() + 24
         self.phase = 'настройка браузера'
 
@@ -282,6 +283,10 @@ class BrowserSession:
         request = self.send(method, **parameters)
         while True:
             reply = json.loads(self.socket.recv(timeout=max(0, self.deadline - monotonic())))
+            # A paused request must be answered even during Page.navigate, before its reply arrives.
+            if self.fetch_handler and reply.get('method') == 'Fetch.requestPaused':
+                self.fetch_handler(reply['params'])
+                continue
             if reply.get('id') == request:
                 if 'error' in reply:
                     raise ValueError('Chromium не смог подготовить страницу для снимка.')
