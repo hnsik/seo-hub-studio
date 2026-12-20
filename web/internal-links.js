@@ -5,7 +5,7 @@ $('internal-links').onclick = action(async () => {
   const project = state.project;
   const slug = state.slug;
   if (!project) return;
-  const context = { id: project.id, page: slug, revision: project.revision };
+  const context = { id: project.id, page: slug, revision: project.revision, manual: true };
   const candidates = await api('internal-links', context);
   const checks = new Map();
   const statusLine = element('p');
@@ -16,16 +16,34 @@ $('internal-links').onclick = action(async () => {
   function selected() {
     return [...checks].filter(([, checkbox]) => checkbox.checked).map(([page]) => page);
   }
+  const other = element('details');
+  const more = element('summary');
+  other.append(more);
+  function updateSelection() {
+    const count = selected().length;
+    statusLine.textContent = count ? 'Выбрано ' + count + ' из 20 возможных' : '';
+    apply.disabled = !count;
+    for (const box of checks.values()) box.disabled = !box.checked && count >= 20;
+  }
   for (const candidate of candidates) {
     const row = element('label');
     const checkbox = element('input');
     checkbox.type = 'checkbox';
-    checkbox.onchange = () => { apply.disabled = !selected().length; };
+    checkbox.onchange = updateSelection;
     checks.set(candidate.slug, checkbox);
-    row.append(element('strong', candidate.name), element('small', candidate.common.join(', ')), checkbox);
-    list.append(row);
+    const evidence = candidate.incoming.length
+      ? 'Ссылаются · ' + candidate.incoming.join(', ') : 'Нет входящих ссылок в кнопках и списках';
+    checkbox.setAttribute('aria-label', candidate.name);
+    row.append(element('strong', candidate.name + ' · ' + candidate.url),
+      element('small', candidate.common.join(', ') || 'Нет общих слов. Проверьте связь по смыслу.'), element('small', evidence), checkbox);
+    if (candidate.matches && list.childElementCount < 20) list.append(row);
+    else other.append(row);
   }
-  if (!candidates.length) list.append(element('p', 'Подходящих страниц пока нет. Добавьте страницы на том же языке с общей тематикой.'));
+  if (other.childElementCount > 1) {
+    more.textContent = 'Выбрать вручную из остальных страниц · ' + (other.childElementCount - 1);
+    list.append(other);
+  }
+  if (!candidates.length) list.append(element('p', 'Нет новых адресов для ссылки. Проверьте язык, настройки индексации и уже добавленные адреса.'));
   apply.onclick = async () => {
     apply.disabled = true;
     try {
@@ -39,7 +57,7 @@ $('internal-links').onclick = action(async () => {
     }
   };
   dialog('Внутренние ссылки', [
-    element('small', 'Кандидаты подобраны по общим словам в контенте. Отметьте подходящие страницы для блока «Читайте также».'),
+    element('small', 'Первыми показаны совпадения по словам. Другие страницы на том же языке можно выбрать вручную. Страницы с запретом индексации исключены. Учтены кнопки и списки на открытых для индексации страницах. Автоматическое меню не учитывается. Отметьте страницы для блока «Читайте также».'),
     list, apply, statusLine
   ]);
 });

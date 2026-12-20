@@ -61,6 +61,16 @@ function Test-InstalledEditor {
     $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
     $headers = @{ Origin = $origin; 'X-Studio' = '1' }
     $page = $library.projects[0]
+    $indexEditor = Invoke-WebRequest -Uri "$origin/indexing.js" -TimeoutSec 10
+    if ($indexEditor.Content -notmatch 'function openIndexDiagnostics') { throw 'Missing index diagnostics.' }
+    $indexOptions = @{ id=$page.id; revision=[int]$page.revision } | ConvertTo-Json -Compress
+    $diagnostics = Invoke-RestMethod -Method Post -Uri "$origin/api/indexing/diagnostics" -Headers $headers `
+        -Body $indexOptions -ContentType 'application/json' -TimeoutSec 10
+    if ($diagnostics.pages[0].page -ne 'index.html' -or !$diagnostics.pages[0].reachable -or
+        $diagnostics.revision -ne $page.revision) { throw 'Incorrect diagnostics for the current revision.' }
+    $indexExport = Invoke-WebRequest -Method Post -Uri "$origin/api/indexing/diagnostics-csv" -Headers $headers `
+        -Body $indexOptions -ContentType 'application/json' -TimeoutSec 10
+    if ($indexExport.Content -notmatch 'index.html') { throw 'Missing home page in diagnostics CSV.' }
     $analyticsScript = Invoke-WebRequest -Uri "$origin/traffic-segments.js" -TimeoutSec 10
     if ($analyticsScript.Content -notmatch 'function trafficSegments') { throw 'Missing analytics panel.' }
     $trafficOptions = @{ id=$page.id; provider='csv'; group='source'; start='2026-01-01'; end='2026-01-31'

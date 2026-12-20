@@ -5660,6 +5660,47 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_role('dialog', name='Аналитика сайта')).to_be_visible()
             browser.close()
 
+    def test_index_diagnostics_fix_contextual_link_and_reopen(self):
+        from presets import project, block
+        from pages import change_page
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            store = server.store
+            site = store.create(dict(project('Route guide', '', '#112233', '#223344',
+                                             [block('hero', 'Lake trail'), block('footer', 'Contact')]),
+                                     base='https://walk.example/'))
+            site = change_page(store, dict(id=site['id'], revision=1, action='create', name='Lake map', slug='map'))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Route guide', exact=True).click()
+            page.get_by_role('button', name='Проверить весь сайт').click()
+            page.get_by_role('button', name='Диагностика индексации').click()
+            panel = page.get_by_role('dialog', name='Диагностика индексации')
+            panel.get_by_label('Тип наблюдения').select_option('risk')
+            panel.get_by_label('Название или URL').fill('map.html')
+            expect(panel.get_by_text('В экспортированных страницах не найдены входящие ссылки.')).to_be_visible()
+            with page.expect_download() as download:
+                panel.get_by_role('button', name='Скачать все наблюдения CSV').click()
+            self.assertIn('unreachable', download.value.path().read_text(encoding='utf-8-sig'))
+            page.keyboard.press('Escape')
+            page.get_by_role('button', name='Внутренние ссылки', exact=True).click()
+            choices = page.get_by_role('dialog', name='Внутренние ссылки')
+            choices.get_by_label('Lake map').check()
+            choices.get_by_role('button', name='Добавить выбранные ссылки').click()
+            expect(choices).not_to_be_visible()
+            self.assertEqual(store.get(site['id'])['revision'], site['revision'] + 1)
+            page.reload()
+            page.get_by_role('button', name='Route guide', exact=True).click()
+            page.get_by_role('button', name='Проверить индекс Google', exact=True).click()
+            page.get_by_role('button', name='Диагностика индексации').click()
+            panel.get_by_label('Название или URL').fill('map.html')
+            expect(panel.get_by_text('Доступна с главной', exact=True)).to_be_visible()
+            expect(panel.get_by_text('Входящие страницы · index.html', exact=False)).to_be_visible()
+            panel.get_by_role('button', name='Открыть map.html').click()
+            expect(panel).not_to_be_visible()
+            browser.close()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -62,6 +62,7 @@ import telegram_events
 import telegram_notifications
 import desktop_updates
 import indexing
+import index_diagnostics
 import editorial
 import duplicate_content
 import content_refresh
@@ -1152,10 +1153,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(competitors.search(db, project['id'], data.get('url', '')))
         if path == '/api/internal-links':
             project = store.get(data.get('id'))
+            if 'revision' in data and (type(data['revision']) is not int or data['revision'] != project['revision']):
+                raise Conflict('Версия проекта изменилась. Обновите список ссылок.')
             slug = data.get('page', '')
             if not isinstance(slug, str):
                 raise ValueError('Некорректная страница.')
-            return self.json(internal_links.suggestions(project, slug))
+            return self.json(internal_links.suggestions(project, slug, manual=data.get('manual') is True))
         if path == '/api/internal-links/apply':
             return self.json(internal_links.apply(store, data))
         if path == '/api/site-health/check':
@@ -1219,6 +1222,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/connection-diagnostics/run':
             project = store.get(data.get('id'))
             return self.json(connection_diagnostics.run(store, project['id'], data))
+        if path in ('/api/indexing/diagnostics', '/api/indexing/diagnostics-csv'):
+            report = index_diagnostics.report(store, data)
+            if path.endswith('-csv'):
+                return self.reply(index_diagnostics.export_csv(report), 'text/csv; charset=utf-8',
+                                  download='index-diagnostics.csv')
+            return self.json(report)
         if path == '/api/indexing/inspect':
             project = store.get(data.get('id'))
             report = indexing.inspect(data)

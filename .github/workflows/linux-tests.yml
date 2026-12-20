@@ -34,9 +34,11 @@ jobs:
           }
           cat "$RUNNER_TEMP/tests.log"
           python validation/check_features.py --logs "$RUNNER_TEMP/tests.log"
-      - name: Check links, video playback and concurrent requests
+      - name: Check indexing, traffic, links, video playback and concurrent requests
         run: |
           python validation/check_link_library.py
+          python validation/check_index_diagnostics.py
+          python validation/check_traffic_segments.py
           python validation/check_video_inventory.py
           python validation/check_long_video.py
           python validation/check_media_concurrency.py

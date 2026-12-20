@@ -2630,7 +2630,9 @@ $('audit-site').onclick = action(async () => {
     $('dialog').close();
     await openBulkUpdates(true);
   });
-  dialog('SEO-аудит всего сайта', [summary, indexing, fixes, list]);
+  const diagnostics = element('button', 'Диагностика индексации');
+  diagnostics.onclick = action(openIndexDiagnostics);
+  dialog('SEO-аудит всего сайта', [summary, indexing, diagnostics, fixes, list]);
 });
 async function download(endpoint, suffix) {
   await save();
