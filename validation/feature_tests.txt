@@ -13,13 +13,13 @@
 12 ai_content.py ai_content http:ai_draft
 13 ai_images.py ai_images http:ai_image
 14 pages.py pages:language_versions pages:removing_source
-15 internal_links.py internal_links
-16 site_audit.py site_audit http:new_page_preview
+15 internal_links.py internal_links validation:check_link_library
+16 site_audit.py site_audit http:new_page_preview validation:check_link_library
 17 indexing.py indexing browser:excluding_page
 18 rank_tracker.py rank_tracker browser:rank_history
 19 backlinks.py backlinks browser:backlink_reports
 20 content_refresh.py content_analysis:refresh
-21 link_manager.py link_manager link_library browser:link_manager browser:link_library
+21 link_manager.py link_manager link_library browser:link_manager browser:link_library validation:check_link_library
 22 analytics.py analytics traffic_analytics browser:ga4_traffic
 23 finance.py finance api_spend browser:finance_budget
 24 studio_agent.py studio_agent browser:agent_
@@ -47,13 +47,13 @@
 46 page_code.py page_code browser:code_editor
 47 components.py components demo_components browser:imported_section
 48 bulk_styles.py activity_and_styles browser:revision_notes
-49 media_library.py http:media_thumbnail svg_media resource_integrity browser:restore_damaged_asset validation:check_resources media_usage browser:shared_media_lookup validation:load_profile validation:check_video_inventory
+49 media_library.py http:media_thumbnail svg_media resource_integrity browser:restore_damaged_asset validation:check_resources media_usage browser:shared_media_lookup validation:load_profile validation:check_video_inventory validation:check_long_video
 50 site_screenshots.py site_screenshots browser:screenshots_compare browser:imported_html_pngs
 51 theme_studio.py themes browser:theme_preview
 52 storage.py http:edit_duplicate
 53 import_queue.py import_queue browser:import_queue
 54 image_processing.py image_processing browser:image_optimizer
-55 link_checks.py link_checks resource_resume browser:continue_local_files browser:link_checks resource_integrity browser:restore_damaged_asset validation:check_resources validation:check_video_inventory
+55 link_checks.py link_checks resource_resume browser:continue_local_files browser:link_checks resource_integrity browser:restore_damaged_asset validation:check_resources validation:check_video_inventory validation:check_long_video validation:check_media_concurrency
 56 mcp_server.py mcp mcp_roles:real_stdio browser:mcp_screenshots browser:mcp_archive browser:mcp_forwards access_gateway:real_sdk validation:check_mcp
 57 access_gateway.py access_gateway:disabled access_gateway:rate_limits access_gateway:timed_out
 58 web/phone.js browser:mobile_panel browser:phone_read access_gateway:mobile_can
@@ -83,7 +83,7 @@
 82 search_intent.py search_intent browser:search_intent
 83 trends.py trends:click_scenarios browser:period_trends
 84 cannibalization.py seo_reviews:peer_urls seo_reviews:csv_validation browser:offline_content_plan
-85 indexing.py indexing browser:excluding_page
+85 indexing.py indexing browser:excluding_page validation:check_link_library
 86 pages.py pages browser:editor_and_mobile validation:check_mobile_first
 87 theme_studio.py theme_studio browser:theme_preview
 88 animations.py animations browser:animation_profiles
