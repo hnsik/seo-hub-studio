@@ -252,3 +252,12 @@ dialog.links-wide{width:min(920px,94vw);max-height:92vh}
 .link-library .deployments:empty,.link-library p:empty{display:none}
 .link-replace{border:1px solid var(--line);border-radius:10px;padding:12px}
 .link-replace legend{padding-inline:6px}
+.traffic-panel,.traffic-result:not([hidden]){display:grid;gap:12px;min-width:0}
+.traffic-panel>*{min-width:0}
+.traffic-panel p,.traffic-panel h3{margin:0}
+.traffic-panel label>select,.traffic-panel input[type=file]{max-width:100%;width:100%}
+.traffic-panel>.segments,.traffic-result>.segments{flex-wrap:wrap}
+.traffic-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.traffic-totals>div{display:grid;gap:4px;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--panel)}
+.traffic-totals strong{font-size:20px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.traffic-result .geo-table{max-height:34vh;font-variant-numeric:tabular-nums}

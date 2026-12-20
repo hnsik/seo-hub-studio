@@ -396,6 +396,33 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b'term,1,2,50,7', data)
 
+    def test_traffic_group_routes_and_stale_project_export(self):
+        _, catalog = self.request('/api/library')
+        first, second = catalog['projects'][:2]
+        url = '/api/analytics/segments/'
+        opts = dict(id=first['id'], provider='csv', group='outbound', start='2026-01-01', end='2026-01-31')
+        status, sample = self.request(url + 'sample', opts)
+        self.assertEqual(status, 200)
+        opts['content'] = sample.decode()
+        self.assertEqual(self.request(url + 'load', opts, origin='https://bad.example')[0], 403)
+        with patch('analytics.request') as network:
+            status, report = self.request(url + 'load', opts)
+        network.assert_not_called()
+        self.assertEqual(status, 200)
+        key = dict(id=opts['id'], report=report['id'], revision=report['revision'])
+        self.assertEqual(self.request(url + 'open', key), (200, report))
+        status, rows = self.request(url + 'export', key)
+        self.assertIn(b'utm_campaign', rows)
+        self.assertIn(b'guide,referral,summer,,,14', rows)
+        self.assertEqual(self.request(url + 'delete', dict(key, id=second['id'], confirmed=True))[0], 404)
+        project = self.server.store.get(opts['id'])
+        self.server.store.save(project['id'], dict(project, title='Updated'), project['revision'])
+        self.assertEqual(self.request(url + 'export', key)[0], 409)
+        self.assertEqual(self.request(url + 'open', key)[1]['revision'], project['revision'] + 1)
+        self.assertEqual(self.request(url + 'delete', key)[0], 400)
+        self.assertEqual(self.request(url + 'delete', dict(key, confirmed=True)), (200, []))
+        self.assertEqual(self.request(url + 'history', key), (200, []))
+
     def test_traffic_reports_keep_history_and_record_a_failed_api_request(self):
         from analytics import ProviderError
         from test_traffic_analytics import ga4_report

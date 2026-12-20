@@ -20,7 +20,7 @@
 19 backlinks.py backlinks browser:backlink_reports
 20 content_refresh.py content_analysis:refresh
 21 link_manager.py link_manager link_library browser:link_manager browser:link_library validation:check_link_library
-22 analytics.py analytics traffic_analytics browser:ga4_traffic
+22 traffic_segments.py analytics traffic_analytics traffic_segments http:traffic_group browser:ga4_traffic browser:traffic_segments_offline browser:traffic_segments_ga4
 23 finance.py finance api_spend browser:finance_budget
 24 studio_agent.py studio_agent browser:agent_
 25 compliance.py compliance browser:compliance_review

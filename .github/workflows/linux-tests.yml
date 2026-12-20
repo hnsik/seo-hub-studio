@@ -1,0 +1,42 @@
+name: Linux tests
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare media codecs and Python dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends ffmpeg
+          python -m pip install playwright -r requirements-mcp.txt -r requirements-cloudflare.txt -r requirements-fonts.txt -r requirements-media.txt -r requirements-code.txt
+          chrome=$(command -v google-chrome)
+          echo "STUDIO_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+          echo "STUDIO_CAPTURE_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+      - name: Run all tests and check the FINAL V2.0 register
+        run: |
+          python -m unittest discover -s tests -v > "$RUNNER_TEMP/tests.log" 2>&1 || {
+            cat "$RUNNER_TEMP/tests.log"
+            exit 1
+          }
+          cat "$RUNNER_TEMP/tests.log"
+          python validation/check_features.py --logs "$RUNNER_TEMP/tests.log"
+      - name: Check links, video playback and concurrent requests
+        run: |
+          python validation/check_link_library.py
+          python validation/check_video_inventory.py
+          python validation/check_long_video.py
+          python validation/check_media_concurrency.py

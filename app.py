@@ -47,6 +47,7 @@ import experiments
 import experiment_sites
 import cannibalization
 import traffic_analytics
+import traffic_segments
 import cloudflare_pages
 import cloudflare_production
 import github_pages
@@ -468,7 +469,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/research':
                 with store.connect() as db:
                     return self.json(research.list_datasets(db))
-            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/experiments.js', '/compliance.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/desktop-updates.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/api-spend.js', '/link-manager.js', '/link-library.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
+            if path in {'/', '/editor.css', '/editor.js', '/custom-code.js', '/code-lab.js', '/research.js', '/publishing.js', '/vercel-rollbacks.js', '/deployment-checks.js', '/scheduled-publish.js', '/analytics.js', '/traffic-segments.js', '/experiments.js', '/compliance.js', '/ai-content.js', '/mcp-editor.js', '/cloudflare.js', '/github-pages.js', '/sftp-publish.js', '/media-library.js', '/games.js', '/competitors.js', '/internal-links.js', '/editorial.js', '/site-health.js', '/telegram-notifications.js', '/desktop-updates.js', '/connection-diagnostics.js', '/domain-registration.js', '/dns.js', '/domain-finder.js', '/indexing.js', '/finance.js', '/api-spend.js', '/link-manager.js', '/link-library.js', '/link-checks.js', '/site.css', '/site-order.js', '/visual-comparison.js', '/rank-tracker.js', '/cluster-plans.js', '/serp-archive.js', '/backlinks.js', '/project-activity.js', '/bulk-styles.js', '/site-center.js', '/hosting-comparison.js', '/batch-publish.js', '/site-dashboard.js', '/site-migration.js'}:
                 return self.file(WEB / ('index.html' if path == '/' else path[1:]))
             if path in {'/preview-edit.js', '/preview-edit.css', '/site-motion.js', '/ai-images.js', '/research-sources.js',
                         '/site-wizard.js', '/studio-agent.js', '/github-sync.js', '/access-control.js', '/theme-studio.js', '/design-assistant.js', '/auto-responsive.js', '/mobile-audit.js', '/mobile-performance.js', '/mobile-video.js',
@@ -857,6 +858,31 @@ class Handler(BaseHTTPRequestHandler):
             project = store.get(data.get('id'))
             with store.connect() as db:
                 return self.json(experiments.history(db, project['id']))
+        if path.startswith('/api/analytics/segments/'):
+            action = path.removeprefix('/api/analytics/segments/')
+            project = store.get(data.get('id'))
+            if action == 'sample':
+                return self.reply(traffic_segments.csv_data(data.get('group')), 'text/csv; charset=utf-8',
+                                  download='traffic-sample.csv')
+            if action == 'load':
+                report = traffic_segments.load(data)
+                return self.json(traffic_segments.save(store, project, report))
+            with store.connect() as db:
+                if action == 'history':
+                    return self.json(traffic_segments.history(db, project['id']))
+                if action == 'delete':
+                    traffic_segments.remove(db, project['id'], data.get('report'), data.get('confirmed'))
+                    result = traffic_segments.history(db, project['id'])
+                elif action in ('open', 'export'):
+                    result = traffic_segments.saved(db, project, data.get('report'))
+                    if action == 'export':
+                        if result.get('revision') != data.get('revision'):
+                            raise Conflict('Изменилась версия проекта. Откройте отчёт заново.')
+                        return self.reply(traffic_segments.csv_data(result['group'], result),
+                                          'text/csv; charset=utf-8', download='traffic-segments.csv')
+                else:
+                    raise KeyError('Неизвестный запрос аналитики.')
+            return self.json(result)
         if path == '/api/analytics/load':
             ident = store.get(data.get('id'))['id']
             provider = analytics.field(data, 'provider')
@@ -1576,6 +1602,7 @@ def make_server(root, port=0, open_profile=None):
         site_wizard.create_tables(db)
         studio_agent.create_tables(db)
         traffic_analytics.create_tables(db)
+        traffic_segments.create_tables(db)
         ai_content.create_tables(db)
         mcp_proposals.create_tables(db)
         cloudflare_pages.create_tables(db)

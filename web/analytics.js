@@ -159,7 +159,13 @@ $('analytics').onclick = action(async () => {
   form.append(fieldLabel('Провайдер', selector), fieldLabel('Ресурс', target),
     fieldLabel('OAuth Access Token', token), fieldLabel('Начало', start), fieldLabel('Конец', end),
     dimensionField, deviceField);
-  controls.append(submit, download);
+  const groups = element('button', 'Источники, просмотры и UTM');
+  groups.onclick = () => {
+    if (busy) return;
+    token.value = '';
+    trafficSegments(projectId, start.value, end.value);
+  };
+  controls.append(submit, download, groups);
   dialog('Аналитика сайта', [element('small', 'До 366 строк для дневного отчёта и до 250 для остальных. Токен используется только для запроса.'), form, controls, info, output]);
   $('dialog').classList.add('geo-dialog');
   $('dialog').addEventListener('close', () => { token.value = ''; $('dialog').classList.remove('geo-dialog'); }, { once: true });

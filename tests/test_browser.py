@@ -5580,6 +5580,86 @@ class BrowserTests(unittest.TestCase):
                 self.assertEqual(image[:8],b'\x89PNG\r\n\x1a\n')
                 self.assertEqual(unpack('>II',image[16:24]),(width,height))
 
+    def test_traffic_segments_offline_csv_link_comparison_and_history(self):
+        from presets import block
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            store = server.store
+            site = next(store.get(s['id']) for s in store.list() if s['name'] == 'Aviamasters')
+            site['blocks'].append(block('links', 'List', 'Guide|https://walk.example/map?utm_source=guide'
+                                        '&utm_campaign=summer&utm_medium=referral&private=omit'))
+            store.save(site['id'], site, site['revision'])
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+
+            def open_groups():
+                expect(page.locator('#name')).to_have_text('Aviamasters')
+                page.get_by_role('button', name='Аналитика сайта', exact=True).click()
+                page.get_by_role('button', name='Источники, просмотры и UTM').click()
+                return page.get_by_role('dialog', name='Источники, просмотры и UTM')
+
+            panel = open_groups()
+            panel.get_by_label('Группировка трафика').select_option('outbound')
+            with page.expect_download() as download:
+                panel.get_by_role('button', name='Скачать образец').click()
+            sample = download.value.path().read_bytes()
+            self.assertIn(b'utm_campaign', sample)
+            panel.get_by_label('Агрегированные данные CSV').set_input_files(
+                dict(name='visits.csv', mimeType='text/csv', buffer=sample))
+            with patch('analytics.request') as network:
+                panel.get_by_role('button', name='Импортировать CSV').click()
+                expect(panel.get_by_role('cell', name='index.html')).to_be_visible()
+                network.assert_not_called()
+            page.reload()
+            panel = open_groups()
+            expect(panel.get_by_role('cell', name='summer')).to_be_visible()
+            panel.get_by_label('Поиск в отчёте').fill('missing')
+            expect(panel.get_by_text('Совпадений нет.')).to_be_visible()
+            panel.get_by_label('Поиск в отчёте').fill('')
+            with page.expect_download() as download:
+                panel.get_by_role('button', name='Скачать отчёт CSV').click()
+            exported = download.value.path().read_text(encoding='utf-8-sig')
+            self.assertIn('guide,referral,summer,,,14,1,index.html', exported)
+            self.assertNotIn('private', exported)
+            page.once('dialog', lambda prompt: prompt.accept())
+            panel.get_by_role('button', name='Удалить отчёт').click()
+            expect(panel.get_by_text('Отчёт удалён.')).to_be_visible()
+            expect(panel.get_by_role('table')).to_have_count(0)
+            browser.close()
+
+    def test_traffic_segments_ga4_and_failure_retains_report(self):
+        from test_traffic_segments import ga_row
+
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 920})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            page.get_by_role('button', name='Аналитика сайта', exact=True).click()
+            page.get_by_role('button', name='Источники, просмотры и UTM').click()
+            panel = page.get_by_role('dialog', name='Источники, просмотры и UTM')
+            panel.get_by_label('Источник данных').select_option('ga4')
+            panel.get_by_label('Группировка трафика').select_option('device')
+            panel.get_by_label('ID ресурса GA4').fill('1234')
+            token = panel.get_by_label('OAuth Access Token')
+            token.fill('sample-token')
+            reports = [dict(rows=[ga_row(['desktop'], 9, 18)]), dict(rows=[ga_row(['desktop'], 2)]), {}]
+            with patch('analytics.request', return_value=dict(reports=reports)):
+                panel.get_by_role('button', name='Загрузить из GA4').click()
+                expect(panel.get_by_role('cell', name='18')).to_be_visible()
+            expect(token).to_have_value('')
+            token.fill('sample-token')
+            reports[0]['rowCount'] = 15
+            with patch('analytics.request', return_value=dict(reports=reports)):
+                panel.get_by_role('button', name='Загрузить из GA4').click()
+                expect(panel.get_by_role('status')).to_contain_text('ограниченную выборку')
+            expect(token).to_have_value('')
+            expect(panel.get_by_role('cell', name='desktop')).to_be_visible()
+            panel.get_by_role('button', name='К дневным отчётам').click()
+            expect(page.get_by_role('dialog', name='Аналитика сайта')).to_be_visible()
+            browser.close()
+
 
 if __name__ == '__main__':
     unittest.main()

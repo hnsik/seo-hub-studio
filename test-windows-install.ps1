@@ -61,6 +61,19 @@ function Test-InstalledEditor {
     $library = Invoke-RestMethod -Uri "$origin/api/library" -TimeoutSec 10
     $headers = @{ Origin = $origin; 'X-Studio' = '1' }
     $page = $library.projects[0]
+    $analyticsScript = Invoke-WebRequest -Uri "$origin/traffic-segments.js" -TimeoutSec 10
+    if ($analyticsScript.Content -notmatch 'function trafficSegments') { throw 'Missing analytics panel.' }
+    $trafficOptions = @{ id=$page.id; provider='csv'; group='source'; start='2026-01-01'; end='2026-01-31'
+        content="sessionSource,sessionMedium,sessions,organic_sessions,views,outbound_clicks`nnewsletter,email,35,0,69,7" }
+    $trafficReport = Invoke-RestMethod -Method Post -Uri "$origin/api/analytics/segments/load" -Headers $headers `
+        -Body ($trafficOptions | ConvertTo-Json -Compress) -ContentType 'application/json' -TimeoutSec 10
+    if ($trafficReport.totals.views -ne 69 -or $trafficReport.rows[0].outbound_clicks -ne 7) {
+        throw 'The installed editor did not parse the aggregate traffic report.'
+    }
+    $trafficKey = @{ id=$page.id; report=$trafficReport.id } | ConvertTo-Json -Compress
+    $trafficExport = Invoke-WebRequest -Method Post -Uri "$origin/api/analytics/segments/export" -Headers $headers `
+        -Body $trafficKey -ContentType 'application/json' -TimeoutSec 10
+    if ($trafficExport.Content -notmatch 'newsletter,email,35,0,69,7') { throw 'Incomplete traffic CSV.' }
     $complianceBody = @{id=$page.id; country='GB'} | ConvertTo-Json -Compress
     $review = Invoke-RestMethod -Method Post -Uri "$origin/api/compliance" -Headers $headers -Body $complianceBody -ContentType 'application/json'
     if ($review.categories.Count -ne 9) { throw 'The compliance categories are incomplete.' }
@@ -394,6 +407,12 @@ Path(sys.argv[1]).write_bytes(example_font())
         }
         if (!$connection) { throw 'The restored Studio profile did not start listening on loopback.' }
         $restoredOrigin = 'http://127.0.0.1:' + $connection.LocalPort
+        $copyHeaders = @{ Origin=$restoredOrigin; 'X-Studio'='1' }
+        $copyTraffic = Invoke-RestMethod -Method Post -Uri "$restoredOrigin/api/analytics/segments/open" `
+            -Headers $copyHeaders -Body $trafficKey -ContentType 'application/json' -TimeoutSec 10
+        if ($copyTraffic.id -ne $trafficReport.id -or $copyTraffic.totals.views -ne 69) {
+            throw 'The restored profile lost its saved traffic report.'
+        }
         $copyMonitor = Invoke-RestMethod -Uri "$restoredOrigin/api/games/trends?game=$($game.id)" -TimeoutSec 10
         if ($copyMonitor.report.history[0].value -ne 56) { throw 'The restored profile lost its saved game research.' }
     } finally {
