@@ -1,6 +1,6 @@
 # Референсы и ресурсы
 
-[Windows dd7cdd6](windows-comparison-dd7cdd6.md) · [Windows 6cdc96f](windows-comparison-6cdc96f.md) · [Локальные макеты 2564328](import-benchmark-2564328.md) · [Windows 2564328](windows-comparison-2564328.md) · [Локальные макеты 9cbf81e](import-benchmark-9cbf81e.md) · [Windows 9cbf81e](windows-comparison-9cbf81e.md) · [Локальные макеты 4da5ec3](import-benchmark-4da5ec3.md) · [Windows 4da5ec3](windows-comparison-4da5ec3.md) · [Windows 4150021](windows-comparison-4150021.md) · [Предыдущая сборка 7969224](windows-comparison-7969224.md) · [Сборка 5c6f7c3](windows-comparison-2026-12-14.md)
+[Windows 288f654](windows-comparison-288f654.md) · [Windows dd7cdd6](windows-comparison-dd7cdd6.md) · [Windows 6cdc96f](windows-comparison-6cdc96f.md) · [Локальные макеты 2564328](import-benchmark-2564328.md) · [Windows 2564328](windows-comparison-2564328.md) · [Локальные макеты 9cbf81e](import-benchmark-9cbf81e.md) · [Windows 9cbf81e](windows-comparison-9cbf81e.md) · [Локальные макеты 4da5ec3](import-benchmark-4da5ec3.md) · [Windows 4da5ec3](windows-comparison-4da5ec3.md) · [Windows 4150021](windows-comparison-4150021.md) · [Предыдущая сборка 7969224](windows-comparison-7969224.md) · [Сборка 5c6f7c3](windows-comparison-2026-12-14.md)
 
 | Материал | Файл | Назначение |
 | --- | --- | --- |
