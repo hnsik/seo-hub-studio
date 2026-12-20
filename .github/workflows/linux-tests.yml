@@ -38,6 +38,7 @@ jobs:
         run: |
           python validation/check_link_library.py
           python validation/check_index_diagnostics.py
+          python validation/check_performance_audit.py
           python validation/check_traffic_segments.py
           python validation/check_video_inventory.py
           python validation/check_long_video.py

@@ -14,7 +14,7 @@
 13 ai_images.py ai_images http:ai_image
 14 pages.py pages:language_versions pages:removing_source
 15 internal_links.py internal_links validation:check_link_library index_diagnostics browser:index_diagnostics validation:check_index_diagnostics
-16 site_audit.py site_audit http:new_page_preview validation:check_link_library index_diagnostics validation:check_index_diagnostics
+16 site_audit.py site_audit http:new_page_preview validation:check_link_library index_diagnostics validation:check_index_diagnostics performance_audit browser:performance_audit validation:check_performance_audit
 17 indexing.py indexing browser:excluding_page
 18 rank_tracker.py rank_tracker browser:rank_history
 19 backlinks.py backlinks browser:backlink_reports
@@ -83,7 +83,7 @@
 82 search_intent.py search_intent browser:search_intent
 83 trends.py trends:click_scenarios browser:period_trends
 84 cannibalization.py seo_reviews:peer_urls seo_reviews:csv_validation browser:offline_content_plan
-85 index_diagnostics.py index_diagnostics browser:index_diagnostics validation:check_index_diagnostics indexing browser:excluding_page validation:check_link_library
+85 index_diagnostics.py index_diagnostics browser:index_diagnostics validation:check_index_diagnostics indexing browser:excluding_page validation:check_link_library performance_audit:runtime_errors validation:check_performance_audit
 86 pages.py pages browser:editor_and_mobile validation:check_mobile_first
 87 theme_studio.py theme_studio browser:theme_preview
 88 animations.py animations browser:animation_profiles

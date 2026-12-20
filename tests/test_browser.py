@@ -5701,6 +5701,47 @@ class BrowserTests(unittest.TestCase):
             expect(panel).not_to_be_visible()
             browser.close()
 
+    def test_performance_audit_keeps_crux_separate_from_local_observations(self):
+        from test_performance_audit import record
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            launcher = os.environ.get('STUDIO_CHROMIUM')
+            worker = os.environ.get('STUDIO_CAPTURE_CHROMIUM') or launcher or tools.chromium.executable_path
+            store = server.store
+            original = store.get(store.list()[0]['id'])
+            site = store.save(original['id'], dict(original, base='https://walk.example/'), original['revision'])
+            browser = tools.chromium.launch(executable_path=launcher)
+            page = browser.new_page(viewport={'width': 1440, 'height': 950})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+
+            def enter():
+                page.locator('#projects').get_by_role('button', name=site['name'], exact=True).click()
+                page.get_by_role('button', name='Проверить весь сайт').click()
+                page.get_by_role('button', name='Скорость и Core Web Vitals', exact=True).click()
+                return page.get_by_role('dialog', name='Скорость и Core Web Vitals')
+
+            panel = enter()
+            expect(panel.get_by_role('status')).to_contain_text('0 из 30')
+            response = dict(record=record())
+            panel.get_by_label('Ответ CrUX API').set_input_files(
+                dict(name='crux.json', mimeType='application/json', buffer=json.dumps(response).encode()))
+            panel.get_by_role('button', name='Импортировать CrUX').click()
+            expect(panel.get_by_text('295 мс', exact=True)).to_be_visible()
+            expect(panel.get_by_text('Требует улучшения', exact=True)).to_be_visible()
+            with patch.dict(os.environ, STUDIO_CAPTURE_CHROMIUM=worker):
+                panel.get_by_role('button', name='Измерить в браузере').click()
+                expect(panel.get_by_role('status')).to_contain_text('2 из 30', timeout=40000)
+            expect(panel.get_by_text('Без взаимодействий')).to_be_visible()
+            expect(panel.get_by_text('Ошибки JavaScript · 0', exact=False)).to_be_visible()
+            page.reload()
+            panel = enter()
+            expect(panel.locator('details')).to_have_count(2)
+            page.once('dialog', lambda prompt: prompt.accept())
+            panel.get_by_role('button', name='Удалить замер').first.click()
+            expect(panel.locator('details')).to_have_count(1)
+            expect(panel.get_by_text('295 мс', exact=True)).to_be_visible()
+            self.assertEqual(store.get(site['id']), site)
+            browser.close()
+
 
 if __name__ == '__main__':
     unittest.main()

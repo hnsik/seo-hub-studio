@@ -14,6 +14,7 @@ from import_modules import javascript_parser
 import indexing
 from internal_links import authored_graph, filename, local_page
 from keywords import tokens
+import performance_audit
 from render import canonical, indexable, site_files
 from research import spreadsheet_cell
 import site_health
@@ -230,7 +231,17 @@ def report(store, data):
             raise Conflict('Проект изменился. Откройте диагностику заново.')
         health = site_health.history(db, project['id'])
         google = indexing.history(db, project['id'])
-    return analyze(project, site_files(project, store.assets), health, google)
+        labs = performance_audit.latest_labs(db, project)
+    result = analyze(project, site_files(project, store.assets), health, google)
+    for row in result['pages']:
+        for width, sample in sorted(labs.get(row['page'], {}).items()):
+            failures = sample['exceptions'] + sample['rejections'] + sample['brokenScripts']
+            if failures:
+                evidence(row, 'runtime', f'Ошибки JavaScript при загрузке в браузере ({width} px) · {failures}.',
+                         'Проверьте в консоли браузера загрузку скриптов и ошибки выполнения.',
+                         source='Локальный замер', date=sample['created'])
+                result['totals']['fact'] = result['totals'].get('fact', 0) + 1
+    return result
 
 
 def export_csv(data):

@@ -71,6 +71,17 @@ function Test-InstalledEditor {
     $indexExport = Invoke-WebRequest -Method Post -Uri "$origin/api/indexing/diagnostics-csv" -Headers $headers `
         -Body $indexOptions -ContentType 'application/json' -TimeoutSec 10
     if ($indexExport.Content -notmatch 'index.html') { throw 'Missing home page in diagnostics CSV.' }
+    $performanceScript = Invoke-WebRequest -Uri "$origin/performance-audit.js" -TimeoutSec 10
+    if ($performanceScript.Content -notmatch 'function openPerformanceAudit') { throw 'Missing performance panel.' }
+    $perfRequest = @{ id=$page.id; revision=[int]$page.revision; action='lab'; width=390 } | ConvertTo-Json -Compress
+    $lab = Invoke-RestMethod -Method Post -Uri "$origin/api/audit-performance" -Headers $headers `
+        -Body $perfRequest -ContentType 'application/json' -TimeoutSec 55
+    $sample = $lab.history[0]
+    if (!$sample.id -or $sample.source -ne 'lab' -or $sample.width -ne 390 -or $sample.duration -lt 1499 -or
+        $null -ne $sample.inp -or $sample.exceptions -or $sample.brokenScripts -or $sample.rejections) {
+        throw 'Invalid local measurement or JavaScript error.'
+    }
+    Write-Output "Local audit at 390 px, load $($sample.loaded) ms, FCP $($sample.fcp), LCP $($sample.lcp), CLS $($sample.cls)."
     $analyticsScript = Invoke-WebRequest -Uri "$origin/traffic-segments.js" -TimeoutSec 10
     if ($analyticsScript.Content -notmatch 'function trafficSegments') { throw 'Missing analytics panel.' }
     $trafficOptions = @{ id=$page.id; provider='csv'; group='source'; start='2026-01-01'; end='2026-01-31'

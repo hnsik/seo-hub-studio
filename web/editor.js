@@ -2632,7 +2632,9 @@ $('audit-site').onclick = action(async () => {
   });
   const diagnostics = element('button', 'Диагностика индексации');
   diagnostics.onclick = action(openIndexDiagnostics);
-  dialog('SEO-аудит всего сайта', [summary, indexing, diagnostics, fixes, list]);
+  const perf = element('button', 'Скорость и Core Web Vitals');
+  perf.onclick = action(openPerformanceAudit);
+  dialog('SEO-аудит всего сайта', [summary, indexing, diagnostics, perf, fixes, list]);
 });
 async function download(endpoint, suffix) {
   await save();
