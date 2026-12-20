@@ -270,7 +270,6 @@ class BrowserSession:
     def __init__(self, socket):
         self.socket = socket
         self.serial = 0
-        self.fetch_handler = None
         self.deadline = monotonic() + 24
         self.phase = 'настройка браузера'
 
@@ -283,10 +282,6 @@ class BrowserSession:
         request = self.send(method, **parameters)
         while True:
             reply = json.loads(self.socket.recv(timeout=max(0, self.deadline - monotonic())))
-            # A paused request must be answered even during Page.navigate, before its reply arrives.
-            if self.fetch_handler and reply.get('method') == 'Fetch.requestPaused':
-                self.fetch_handler(reply['params'])
-                continue
             if reply.get('id') == request:
                 if 'error' in reply:
                     raise ValueError('Chromium не смог подготовить страницу для снимка.')
@@ -342,20 +337,24 @@ class BrowserSession:
         # Keep document data out of single large DevTools messages. Parse once so
         # chunk boundaries cannot split HTML tokens or change stylesheet order.
         context = self.call('Page.createIsolatedWorld', frameId=frame, worldName='studio-capture')['executionContextId']
-        parts = self.call('Runtime.evaluate', expression='[]', contextId=context)['result']['objectId']
-        self.phase = 'передача частей встроенного документа'
-        for start in range(0, len(html), 64 * 1024):
-            result = self.call('Runtime.callFunctionOn', objectId=parts,
-                               functionDeclaration='function(part) { this.push(part); }',
-                               arguments=[{'value': html[start:start + 64 * 1024]}])
-            if 'exceptionDetails' in result:
-                raise ValueError('Не удалось передать часть документа для снимка.')
+        parts = self.transfer_parts(html, contextId=context)
         self.phase = 'подготовка встроенной страницы'
         install = ("function() { const html = this.join(''); this.length = 0; "
                    "document.open(); document.write(html); document.close(); }")
         result = self.call('Runtime.callFunctionOn', objectId=parts, functionDeclaration=install)
         if 'exceptionDetails' in result:
             raise ValueError('Не удалось подготовить встроенную страницу для снимка.')
+
+    def transfer_parts(self, html, **context):
+        parts = self.call('Runtime.evaluate', expression='[]', **context)['result']['objectId']
+        self.phase = 'передача частей встроенного документа'
+        for start in range(0, len(html), 64 * 1024):
+            result = self.call('Runtime.callFunctionOn', objectId=parts,
+                               functionDeclaration='function(part) { this.push(part); }',
+                               arguments=[{'value': html[start:start + 64 * 1024]}])
+            if 'exceptionDetails' in result:
+                raise ValueError('Не удалось передать часть документа в браузер.')
+        return parts
 
     def capture_when_ready(self, expression, expected, width, height):
         self.phase = 'ожидание документа'

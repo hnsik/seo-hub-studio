@@ -113,34 +113,40 @@ class PerformanceTests(TestCase):
         changed = self.store.save(self.site['id'], dict(self.site, title='Changed'), self.site['revision'])
         self.assertEqual(errors(changed), [])
 
-    def test_only_known_get_requests_are_served_with_limits_and_policy(self):
-        browser = Mock()
-        address = 'https://studio.invalid/one/site.css'
-        with patch.object(audit.capture, 'TOTAL_RESOURCES', 4):
-            audit.intercept(browser, {address: audit.capture.Resource(b'body', 'text/css')})
-        def request(url, method='GET'):
-            browser.fetch_handler(dict(requestId='pending', request=dict(url=url, method=method)))
-            return browser.send.call_args
-        for target, method in [(address + '?new', 'GET'), (address, 'POST'),
-                               ('https://external.example/', 'GET'), ('http://127.0.0.1/', 'GET')]:
-            refused = request(target, method)
-            self.assertEqual(refused.args, ('Fetch.failRequest',))
-            self.assertEqual(refused.kwargs['errorReason'], 'BlockedByClient')
-        ok = request(address)
-        self.assertEqual(ok.args, ('Fetch.fulfillRequest',))
-        self.assertEqual(ok.kwargs['body'], 'Ym9keQ==')
-        self.assertIn(dict(name='Content-Security-Policy', value=audit.POLICY), ok.kwargs['responseHeaders'])
-        with self.assertRaises(ValueError):
-            request(address)
+    def test_offline_page_limits_only_allow_listed_scripts_and_local_assets(self):
+        files = {'index.html': (b'<!doctype html><html lang="ru"><head><link href="site.css">'
+                                b'<script defer src="site-order.js"></script><script src="unknown.js"></script>'
+                                b'<style>i{background:url("assets/i.png")}</style></head>'
+                                b'<body>site.css <img src="assets/i.png"><img src="assets/absent.png"></body>'),
+                 'site.css': b'body{}', 'assets/i.png': b'image', 'site-order.js': b'approved',
+                 'unknown.js': b'bad', 'assets/unused.jpg': b'x' * 500}
+        with patch.object(audit.capture, 'MAX_RESOURCE', 420):
+            html = audit.offline_page(files, 'index.html')
+        self.assertTrue(html.startswith('<!doctype html><html lang="ru"><head><meta http-equiv="Content-Security-Policy"'))
+        self.assertEqual(html.count('data:image/png;base64,'), 2)
+        self.assertIn('href="data:text/css;base64,', html)
+        self.assertIn('<body>site.css ', html)
+        self.assertIn('src="assets/absent.png"', html)
+        self.assertIn('<script src="unknown.js">', html)
+        self.assertIn('defer src="data:application/javascript;base64,', html)
+        self.assertEqual(html.count('<script nonce='), 1)
+        self.assertNotEqual(html, audit.offline_page(files, 'index.html'))
+        for limit, size in [('MAX_RESOURCE', 8), ('TOTAL_RESOURCES', len(files['index.html']) + 2)]:
+            with patch.object(audit.capture, limit, size), self.assertRaises(ValueError):
+                audit.offline_page(files, 'index.html')
 
-    def test_fetch_events_during_navigation_do_not_swallow_command_result(self):
-        socket = Mock()
-        session = audit.capture.BrowserSession(socket)
-        paused = dict(method='Fetch.requestPaused',
-                      params=dict(requestId='load', request=dict(url='https://studio.invalid/unknown', method='GET')))
-        socket.recv.side_effect = [json.dumps(dict(id=1, result={})), json.dumps(paused),
-                                   json.dumps(dict(id=3, result={})), json.dumps(dict(id=2, result=dict(loaderId='a')))]
-        audit.intercept(session, {})
-        result = session.call('Page.navigate', url='https://studio.invalid/unknown')
-        self.assertEqual(result['loaderId'], 'a')
-        self.assertEqual(json.loads(socket.send.call_args.args[0])['method'], 'Fetch.failRequest')
+    def test_document_transport_preserves_unicode_chunks_and_requires_blob(self):
+        browser = audit.capture.BrowserSession(Mock())
+        html = 'я' * 65535 + '🌍' + 'финиш'
+        for url in ('blob:null/fixture', 'https://external.example/', None):
+            with patch.object(browser, 'call', side_effect=[
+                dict(result=dict(objectId='parts')), {}, {}, dict(result=dict(value=url))
+            ]) as call:
+                if url == 'blob:null/fixture':
+                    self.assertEqual(audit.document_url(browser, html), url)
+                else:
+                    with self.assertRaises(ValueError):
+                        audit.document_url(browser, html)
+                chunks = [args.kwargs['arguments'][0]['value'] for args in call.call_args_list[1:-1]]
+                self.assertEqual(''.join(chunks), html)
+                self.assertTrue(all(len(chunk) <= 65536 for chunk in chunks))
