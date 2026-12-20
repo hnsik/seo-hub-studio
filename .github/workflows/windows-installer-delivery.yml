@@ -13,9 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '50625815936'
-      SOURCE_REVISION: 288f6542bd19f7f2f5f7c41c61ade9817c284aed
-      DRAFT_TAG: windows-validation-50625815936-delivery
+      SOURCE_RUN: '50654349187'
+      SOURCE_REVISION: 70b6900077435d23657cfe062f0fdb80a3f7e35a
+      DRAFT_TAG: windows-validation-50654349187-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -28,7 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GH_REPO/actions/runs/50625815933" |
+          gh api "repos/$GH_REPO/actions/runs/50654349173" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Archive the exact sources from the validated revision
         uses: actions/checkout@v4
@@ -57,7 +57,7 @@ jobs:
           git -C source archive --format=zip --prefix=SEOHubStudio/ HEAD > installer/SEOHubStudio-Source.zip
           cp validation/.github/validation/SEOHubStudio-Guide-RU.pdf installer/
           cd installer
-          echo "3e4b7a29826e0d7d2608e3cb200f15623d08a2cc80b302e69c84a4179bf68a89  SEOHubStudio-Guide-RU.pdf" > SEOHubStudio-Guide-RU.pdf.sha256
+          echo "f0db89b9781b30c3ad55906e79ef5568b5082d6c95a84e3d79a9b8579f7f5f57  SEOHubStudio-Guide-RU.pdf" > SEOHubStudio-Guide-RU.pdf.sha256
           sha256sum --check SEOHubStudio-Guide-RU.pdf.sha256
           unzip -tqq SEOHubStudio-Source.zip
           sha256sum SEOHubStudio-Source.zip > SEOHubStudio-Source.zip.sha256
@@ -67,8 +67,8 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'SEO Hub Studio 0.1.1 · Windows x64 · 288f654' \
-              --notes "Проверочная сборка с диагностикой индексации, выгрузкой наблюдений в CSV и ручным выбором внутренних ссылок. Перед обновлением сохраните резервную копию профиля. Для установки скачайте SEOHubStudio-Setup-x64.exe. Для запуска без установки распакуйте Portable и откройте Start-Portable.cmd. Прочитайте руководство SEOHubStudio-Guide-RU.pdf. Проверены исходники $SOURCE_REVISION, запуск Windows $SOURCE_RUN. SHA-256 установщика $sha."
+              --title 'SEO Hub Studio 0.1.1 · Windows x64 · 70b6900' \
+              --notes "Проверочная сборка с измерением скорости загрузки в браузере, импортом CrUX и диагностикой скриптов. Перед обновлением сохраните резервную копию профиля. Для установки скачайте SEOHubStudio-Setup-x64.exe. Для запуска без установки распакуйте Portable и откройте Start-Portable.cmd. Прочитайте руководство SEOHubStudio-Guide-RU.pdf. Проверены исходники $SOURCE_REVISION, запуск Windows $SOURCE_RUN. SHA-256 установщика $sha."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
           gh release upload "$DRAFT_TAG" SEOHubStudio-Setup-x64.exe SEOHubStudio-Setup-x64.exe.sha256 SEOHubStudio-Source.zip SEOHubStudio-Source.zip.sha256 SEOHubStudio-Guide-RU.pdf SEOHubStudio-Guide-RU.pdf.sha256 --clobber
@@ -84,7 +84,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '50625815936'
+          run-id: '50654349187'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -222,7 +222,7 @@ jobs:
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         uses: actions/checkout@v4
         with:
-          ref: 288f6542bd19f7f2f5f7c41c61ade9817c284aed
+          ref: 70b6900077435d23657cfe062f0fdb80a3f7e35a
           path: requirements
           persist-credentials: false
           sparse-checkout: |
@@ -244,6 +244,11 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
         run: python validation/.github/validation/installed-indexing.py
+      - name: Verify Web Vitals, local performance history and CrUX import in the installed editor
+        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python validation/.github/validation/installed-performance.py
       - name: Reopen and export every approved public reference in the installed app
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         env:
@@ -280,7 +285,7 @@ jobs:
           }
           Write-Output "$($references.Count - $failed.Count)/17 references compared at three sizes."
           [PSCustomObject]@{
-            tested_commit = '288f6542bd19f7f2f5f7c41c61ade9817c284aed'
+            tested_commit = '70b6900077435d23657cfe062f0fdb80a3f7e35a'
             references = $references
             failed_after_retry = $failed
           } | ConvertTo-Json -Depth 3 | Set-Content (Join-Path $evidence 'summary.json') -Encoding utf8
@@ -303,7 +308,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '50625815936'
+          run-id: '50654349187'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -319,11 +324,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: hnsik/seo-hub-studio
-          TAG: windows-validation-50625815936-delivery
+          TAG: windows-validation-50654349187-delivery
         shell: pwsh
         run: |
           $release = gh release view $env:TAG --json isDraft,targetCommitish | ConvertFrom-Json
-          if (!$release.isDraft -or $release.targetCommitish -ne '288f6542bd19f7f2f5f7c41c61ade9817c284aed') {
+          if (!$release.isDraft -or $release.targetCommitish -ne '70b6900077435d23657cfe062f0fdb80a3f7e35a') {
               throw 'Expected an owner-only draft for the exact verified commit.'
           }
           gh release upload $env:TAG portable/SEOHubStudio-Portable-x64.zip portable/SEOHubStudio-Portable-x64.zip.sha256 --clobber
@@ -336,7 +341,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 288f6542bd19f7f2f5f7c41c61ade9817c284aed
+          ref: 70b6900077435d23657cfe062f0fdb80a3f7e35a
           path: source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -366,12 +371,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 288f6542bd19f7f2f5f7c41c61ade9817c284aed
+          ref: 70b6900077435d23657cfe062f0fdb80a3f7e35a
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '50625815936'
+          run-id: '50654349187'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/setup-python@v5
@@ -387,16 +392,16 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $base = Join-Path $env:RUNNER_TEMP 'PreviousStudio'
-          gh release download windows-validation-50623410370-delivery --repo hnsik/seo-hub-studio --pattern SEOHubStudio-Setup-x64.exe --dir $base
+          gh release download windows-validation-50625815936-delivery --repo hnsik/seo-hub-studio --pattern SEOHubStudio-Setup-x64.exe --dir $base
           $earlier = Join-Path $base 'SEOHubStudio-Setup-x64.exe'
-          if ((Get-FileHash $earlier -Algorithm SHA256).Hash -ne '5d078d6da823ba9ab531f9d80f99a53c3fb7040b1bad0467c7cbad92ef8c620c') {
-            throw 'Previous dd7cdd6 installer digest mismatch.'
+          if ((Get-FileHash $earlier -Algorithm SHA256).Hash -ne '591044ccc0a0cfce58bf1e92204f842e068bc6da27f8d0bbab9aea0ab8104a0c') {
+            throw 'Previous 288f654 installer digest mismatch.'
           }
           $current = (Resolve-Path installer/SEOHubStudio-Setup-x64.exe).Path
           $expected = (Get-Content "$current.sha256").Split(' ')[0]
           if ((Get-FileHash $current -Algorithm SHA256).Hash -ne $expected) { throw 'Candidate installer digest mismatch.' }
           "STUDIO_BASELINE_INSTALLER=$earlier" >> $env:GITHUB_ENV
-      - name: Upgrade from dd7cdd6 to 288f654 and verify preservation after uninstall
+      - name: Upgrade from 288f654 to 70b6900 and verify preservation after uninstall
         shell: pwsh
         run: |
           if (!$env:STUDIO_BASELINE_INSTALLER) { throw 'Missing verified baseline' }
@@ -409,70 +414,3 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python validation/check_mcp.py
           python validation/load_profile.py
-
-  installed-retest:
-    if: ${{ contains(github.event.head_commit.message, '[connections only]') }}
-    runs-on: windows-2022
-    timeout-minutes: 35
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: '50625815936'
-          name: SEOHubStudio-Setup-x64
-          path: installer
-      - uses: actions/checkout@v4
-        with:
-          path: validation
-          persist-credentials: false
-          sparse-checkout: .github/validation
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Prepare the local Qt UI test driver
-        run: python -m pip install playwright==1.65.2 mcp==1.29.0
-      - name: Open the installed desktop editor with an empty profile
-        shell: pwsh
-        run: |
-          $binary = (Resolve-Path installer/SEOHubStudio-Setup-x64.exe).Path
-          $expected = (Get-Content "$binary.sha256").Split(' ')[0]
-          if ((Get-FileHash $binary -Algorithm SHA256).Hash -ne $expected) { throw 'Installer digest mismatch.' }
-          $folder = Join-Path $env:RUNNER_TEMP 'Studio'
-          $setup = Start-Process $binary -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES',('/DIR="' + $folder + '"')) -Wait -PassThru
-          if ($setup.ExitCode -ne 0) { throw 'Install failed.' }
-          $profile = Join-Path $env:RUNNER_TEMP 'StudioLiveProfile'
-          $chrome = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
-          if (Test-Path $chrome) { $env:STUDIO_CAPTURE_CHROMIUM = $chrome }
-          $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-          $probe.Start()
-          $debugPort = $probe.LocalEndpoint.Port
-          $probe.Stop()
-          $env:QTWEBENGINE_REMOTE_DEBUGGING = "127.0.0.1:$debugPort"
-          "QT_TEST_PORT=$debugPort" >> $env:GITHUB_ENV
-          $app = Start-Process (Join-Path $folder 'SEOHubStudio.exe') -ArgumentList @('--data', $profile) -PassThru
-          $until = [DateTime]::UtcNow.AddSeconds(45)
-          do {
-            Start-Sleep -Milliseconds 500
-            $app.Refresh()
-            $debugReady = $false
-            try {
-              $version = Invoke-RestMethod "http://127.0.0.1:$debugPort/json/version" -TimeoutSec 2
-              $debugReady = [bool]$version.webSocketDebuggerUrl
-            } catch { }
-            if ($app.HasExited) { throw 'Desktop editor closed.' }
-            $listener = Get-NetTCPConnection -State Listen -OwningProcess $app.Id -ErrorAction SilentlyContinue |
-              Where-Object { $_.LocalAddress -eq '127.0.0.1' -and $_.LocalPort -ne $debugPort } | Select-Object -First 1
-          } until (($debugReady -and $listener -and $app.MainWindowHandle -ne 0) -or [DateTime]::UtcNow -ge $until)
-          if (!$listener -or !$app.MainWindowHandle) { throw 'Desktop editor failed to open.' }
-          "STUDIO_TEST_ORIGIN=http://127.0.0.1:$($listener.LocalPort)" >> $env:GITHUB_ENV
-      - name: Check local recovery with the installed editor and a generated PNG
-        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
-        run: python validation/.github/validation/installed-resources.py
-      - name: Verify indexing diagnostics, CSV, manual links and reopening in the installed editor
-        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
-        env:
-          PYTHONIOENCODING: utf-8
-        run: python validation/.github/validation/installed-indexing.py
