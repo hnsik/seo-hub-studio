@@ -1,0 +1,27 @@
+name: Windows page measurements
+on:
+  push:
+    branches: [ci/isolated-page-metrics]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-2022
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare test browser
+        run: |
+          python -m pip install playwright -r requirements-mcp.txt -r requirements-cloudflare.txt -r requirements-fonts.txt -r requirements-media.txt -r requirements-code.txt
+          python -m playwright install chromium --no-shell
+          $browser = python -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()'
+          "STUDIO_CAPTURE_CHROMIUM=$browser" >> $env:GITHUB_ENV
+          "PYTHONIOENCODING=utf-8" >> $env:GITHUB_ENV
+          "PYTHONPATH=.;tests" >> $env:GITHUB_ENV
+      - name: Exercise document transports
+        run: python -u validation/measure_windows.py
