@@ -227,3 +227,23 @@ def latest_labs(db, project):
         if sample['source'] == 'lab' and sample['revision'] == project['revision']:
             by_page.setdefault(name, {}).setdefault(sample['width'], sample)
     return by_page
+
+
+def latest_fields(db, project):
+    """Most recent observation period per URL, device and connection, regardless of import order."""
+    result = {}
+    base = canonical(project)
+    if not base:
+        return result
+    pages = {filename(slug): base + (filename(slug) if slug else '')
+             for slug in ['', *(p['slug'] for p in project.get('pages', []))]}
+    for name, raw in db.execute(
+            'SELECT page,body FROM performance_samples WHERE project_id=? ORDER BY rowid DESC', (project['id'],)):
+        sample = json.loads(raw)
+        if sample['source'] != 'crux' or sample['url'] != pages.get(name):
+            continue
+        values = result.setdefault(name, {})
+        key = (sample['device'], sample['connection'])
+        if key not in values or sample['end'] > values[key]['end']:
+            values[key] = sample
+    return result

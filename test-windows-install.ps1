@@ -82,6 +82,14 @@ function Test-InstalledEditor {
         throw 'Invalid local measurement or JavaScript error.'
     }
     Write-Output "Local audit at 390 px, load $($sample.loaded) ms, FCP $($sample.fcp), LCP $($sample.lcp), CLS $($sample.cls)."
+    $seoPanel = Invoke-WebRequest -Uri "$origin/seo-report.js" -TimeoutSec 10
+    if ($seoPanel.Content -notmatch 'function openSeoReport') { throw 'Missing SEO report.' }
+    $seoSummary = Invoke-RestMethod -Method Post -Uri "$origin/api/seo-report" -Headers $headers `
+        -Body $indexOptions -ContentType 'application/json' -TimeoutSec 20
+    $tally = $seoSummary.counts
+    if ($seoSummary.revision -ne $page.revision -or $tally.pass -le 0 -or
+        $seoSummary.rows.Count -ne ($tally.error + $tally.warning + $tally.pass + $tally.advice) -or
+        !($seoSummary.rows | Where-Object { $_.title -eq 'LCP' })) { throw 'Invalid SEO summary.' }
     $analyticsScript = Invoke-WebRequest -Uri "$origin/traffic-segments.js" -TimeoutSec 10
     if ($analyticsScript.Content -notmatch 'function trafficSegments') { throw 'Missing analytics panel.' }
     $trafficOptions = @{ id=$page.id; provider='csv'; group='source'; start='2026-01-01'; end='2026-01-31'

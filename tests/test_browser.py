@@ -5742,6 +5742,37 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(store.get(site['id']), site)
             browser.close()
 
+    def test_seo_report_matches_filtered_csv_and_keeps_project_intact(self):
+        import csv
+        from pages import change_page
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            original = server.store.get(server.store.list()[0]['id'])
+            site = change_page(server.store, dict(id=original['id'], revision=original['revision'],
+                                                 action='duplicate', slug='copy', name='Copy'))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 950}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.locator('#projects').get_by_role('button', name=site['name'], exact=True).click()
+            page.get_by_role('button', name='Проверить весь сайт').click()
+            page.get_by_role('button', name='Сводный отчёт SEO и CSV').click()
+            panel = page.get_by_role('dialog', name='Сводный отчёт SEO')
+            panel.get_by_label('Страница отчёта').select_option('copy.html')
+            panel.get_by_label('Важность').select_option('warning')
+            panel.get_by_label('Проверка или источник').fill('Повторяется заголовок')
+            expect(panel.locator('article')).to_have_count(1)
+            with page.expect_download() as downloaded:
+                panel.get_by_role('button', name='Скачать выборку CSV').click()
+            with downloaded.value.path().open(encoding='utf-8-sig', newline='') as stream:
+                row, = list(csv.DictReader(stream))
+            self.assertEqual(row['Страница'], 'copy.html')
+            self.assertEqual(row['Важность'], 'Предупреждения')
+            self.assertIn('Повторяется заголовок', row['Результат'])
+            panel.get_by_role('button', name='Подготовить безопасные исправления').click()
+            fixes = page.get_by_role('dialog', name='Массовые исправления')
+            expect(fixes.get_by_label(site['name'], exact=True)).to_be_checked()
+            self.assertEqual(server.store.get(site['id']), site)
+            browser.close()
+
 
 if __name__ == '__main__':
     unittest.main()

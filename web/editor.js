@@ -2634,7 +2634,9 @@ $('audit-site').onclick = action(async () => {
   diagnostics.onclick = action(openIndexDiagnostics);
   const perf = element('button', 'Скорость и Core Web Vitals');
   perf.onclick = action(openPerformanceAudit);
-  dialog('SEO-аудит всего сайта', [summary, indexing, diagnostics, perf, fixes, list]);
+  const full = element('button', 'Сводный отчёт SEO и CSV', 'primary');
+  full.onclick = action(openSeoReport);
+  dialog('SEO-аудит всего сайта', [summary, indexing, full, diagnostics, perf, fixes, list]);
 });
 async function download(endpoint, suffix) {
   await save();
