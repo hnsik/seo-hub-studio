@@ -17,7 +17,7 @@ def verify(origin, browser, captures=None):
         with urlopen(request, timeout=40) as response:
             return json.load(response)
 
-    title = 'Путеводитель по маршрутам'
+    title = 'Пешие маршруты вокруг озера'
     site = api('import-file', f'<h1>{title}</h1><p>Маршрут вдоль озера</p>'.encode())
     hero = next(row for row in site['blocks'] if row['kind'] == 'hero')
     site = api('save', dict(site, base='https://walk.example/', blocks=[hero]))
@@ -26,7 +26,7 @@ def verify(origin, browser, captures=None):
     page = browser.new_page(viewport={'width': 1440, 'height': 1060}, accept_downloads=True)
     page.set_default_timeout(25000)
     page.goto(origin)
-    page.get_by_role('button', name=title, exact=True).click()
+    page.locator('#projects').get_by_role('button', name=title, exact=True).click()
     page.get_by_role('button', name='Проверить весь сайт').click()
     page.get_by_role('button', name='Диагностика индексации').click()
     panel = page.get_by_role('dialog', name='Диагностика индексации')
@@ -52,7 +52,7 @@ def verify(origin, browser, captures=None):
     assert current['pages'][1]['contextual'] == ['index.html']
     assert not api('internal-links', dict(context, page='', manual=True))
     page.reload()
-    page.get_by_role('button', name=title, exact=True).click()
+    page.locator('#projects').get_by_role('button', name=title, exact=True).click()
     page.get_by_role('button', name='Проверить индекс Google', exact=True).click()
     page.get_by_role('button', name='Диагностика индексации').click()
     panel.get_by_label('Название или URL').fill('map.html')
