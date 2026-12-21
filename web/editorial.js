@@ -1,8 +1,61 @@
 'use strict';
 
 $('content-review').onclick = action(async () => {
-  const result = await api('content-review', state.project);
+  const project = state.project;
+  const result = await api('content-review', project);
   const areas = element('div', undefined, 'deployments');
+  const query = element('input');
+  query.maxLength = 300;
+  query.placeholder = 'Необязательно';
+  const label = element('label', 'Целевой поисковый запрос');
+  label.append(query);
+  const submit = element('button', 'Проверить по запросу', 'primary');
+  const filter = element('select');
+  filter.setAttribute('aria-label', 'Категория замечания');
+  const statusLine = element('p');
+  statusLine.setAttribute('role', 'status');
+  const categories = {structure: 'Структура', conflict: 'Расхождения', review: 'Отзывы',
+    claim: 'Утверждения', age: 'Актуальность', repetition: 'Повторы абзацев', language: 'Язык',
+    readability: 'Читаемость', translation: 'Перевод', sources: 'Источники',
+    density: 'Частые слова', intent: 'Поисковое намерение'};
+  const list = element('div', undefined, 'deployments');
+  let quality = result.quality;
+  function show() {
+    list.replaceChildren();
+    for (const row of quality.items) {
+      if (filter.value && row.code !== filter.value) continue;
+      const card = element('article', undefined, 'link-entry');
+      const open = element('button', row.block ? 'Открыть блок' : 'Открыть страницу');
+      open.onclick = () => {
+        $('dialog').close();
+        state.tab = 'content';
+        selectPage(row.slug, row.block);
+      };
+      card.append(element('strong', [categories[row.code], row.page, row.title].filter(Boolean).join(' · ')),
+        element('div', row.evidence), element('small', row.action), open);
+      list.append(card);
+    }
+    statusLine.textContent = 'Показано замечаний — ' + list.childElementCount + '. Всего — ' + quality.total +
+      (quality.items.length < quality.total ? '. Доступны первые 200.' : '.');
+  }
+  function refresh() {
+    filter.replaceChildren(new Option('Все категории', ''));
+    for (const [code, name] of Object.entries(categories)) {
+      const count = quality.items.filter(row => row.code === code).length;
+      if (count) filter.add(new Option(name + ' · ' + count, code));
+    }
+    show();
+  }
+  filter.onchange = show;
+  submit.onclick = async () => {
+    submit.disabled = true;
+    try {
+      quality = (await api('content-review', {...project, quality_query: query.value})).quality;
+      refresh();
+    } catch (error) { statusLine.textContent = error.message; }
+    finally { submit.disabled = false; }
+  };
+  refresh();
   for (const warning of result.warnings) areas.append(element('p', warning.page + ' · ' + warning.message, 'warn'));
   for (const group of result.duplicates) {
     const item = element('details');
@@ -12,8 +65,10 @@ $('content-review').onclick = action(async () => {
     item.append(list);
     areas.append(item);
   }
-  if (!result.warnings.length && !result.duplicates.length) areas.append(element('p', 'Проблем в этих проверках не найдено.'));
-  dialog('Аудит текста', [element('small', `Проверено страниц: ${result.pages}. Сравниваются совпадающие тексты блоков на одном языке.`), areas]);
+  dialog('Аудит текста', [
+    element('small', 'Проверено страниц — ' + result.pages + '. Подсказки основаны на формулировках и структуре текста. Достоверность, грамматику и качество перевода проверяет редактор.'),
+    label, submit, filter, statusLine, list, areas
+  ]);
 });
 
 $('content-replace').onclick = action(async () => {
@@ -180,7 +235,7 @@ $('content-refresh').onclick = action(async () => {
     output.replaceChildren();
     statusLine.textContent = 'Проверка…';
     try {
-      const report = await api('content-refresh', {id: project.id, max_age: Number(age.value)});
+      const report = await api('content-refresh', {id: project.id, revision: project.revision, max_age: Number(age.value)});
       statusLine.textContent = `Рекомендаций по страницам: ${report.total}`;
       if (report.search) {
         const trend = report.search;
@@ -195,6 +250,36 @@ $('content-refresh').onclick = action(async () => {
         }
       } else {
         output.append(element('p', 'Для сравнения показателей сохраните отчёт Search Console по 28 последовательным датам.'));
+      }
+      if (report.sources.length) {
+        const sources = element('details');
+        sources.append(element('summary', 'Первоисточники · ' + report.source_count),
+          element('small', 'В списке адреса из блоков «Источники». Сверьте, что они официальные. Здесь сравниваются только два последних снимка одного типа. Проверка контента работает без сети. Для чтения каждого URL требуется отдельное подтверждение.'));
+        for (const source of report.sources) {
+          const card = element('article', undefined, 'link-entry');
+          card.append(element('strong', source.name + ' · ' + source.caption), element('div', source.url));
+          for (const entry of source.observations) {
+            const mode = entry.mode === 'html' ? 'Файл HTML' : 'Загрузка URL';
+            const change = !entry.previous ? 'Первый снимок' : entry.changes.join(', ') || 'Без изменений в проверенных полях';
+            card.append(element('p', mode + ' · ' + new Date(entry.current).toLocaleString('ru') + ' · ' + change));
+          }
+          const capture = element('button', 'Сохранить снимок источника');
+          capture.onclick = async () => {
+            if (!confirm('Прочитать публичный адрес и сохранить снимок в разделе «Сравнение страниц»?\n' + source.url)) return;
+            run.disabled = true;
+            capture.disabled = true;
+            statusLine.textContent = 'Загружаем источник…';
+            try {
+              await api('competitors/scan', {id: project.id, page: source.slug, url: source.url});
+              await run.onclick();
+            } catch (error) { statusLine.textContent = error.message; }
+            finally { run.disabled = false; capture.disabled = false; }
+          };
+          card.append(capture);
+          sources.append(card);
+        }
+        if (report.source_count > report.sources.length) sources.append(element('small', 'Показаны первые 100 адресов.'));
+        output.append(sources);
       }
       for (const item of report.findings) {
         const row = element('details');

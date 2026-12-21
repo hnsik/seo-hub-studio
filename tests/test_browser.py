@@ -5660,6 +5660,108 @@ class BrowserTests(unittest.TestCase):
             expect(page.get_by_role('dialog', name='Аналитика сайта')).to_be_visible()
             browser.close()
 
+    def test_quality_report_filters_intent_and_opens_selected_block(self):
+        from presets import project, block
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            site = server.store.create(project('Text sample', '', '#112233', '#223344', [
+                block('hero', 'Trail'), block('text', 'Description', 'The the trail follows the river upstream.')]))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1280, 'height': 900})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Text sample', exact=True).click()
+            page.get_by_role('button', name='Аудит текста').click()
+            panel = page.get_by_role('dialog', name='Аудит текста')
+            panel.get_by_label('Целевой поисковый запрос').fill('Морские прогулки')
+            panel.get_by_role('button', name='Проверить по запросу').click()
+            expect(panel.get_by_text('Ключевые слова запроса', exact=False)).to_be_visible()
+            panel.get_by_label('Категория замечания').select_option('language')
+            expect(panel.get_by_text('Ключевые слова запроса', exact=False)).to_have_count(0)
+            expect(panel.get_by_text('The the', exact=True)).to_be_visible()
+            panel.get_by_role('button', name='Открыть блок').click()
+            expect(panel).not_to_be_visible()
+            self.assertEqual(page.evaluate('state.selected'), site['blocks'][1]['id'])
+            self.assertEqual(server.store.get(site['id']), site)
+            browser.close()
+
+    def test_refresh_official_sources_are_read_only_until_confirmed(self):
+        from presets import project, block
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            site = server.store.create(project('Refresh test', '', '#112233', '#223344', [
+                block('hero', 'Trail'), block('sources', 'Sources', 'Public manual|https://walk.example/help')]))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1280, 'height': 900})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.get_by_role('button', name='Refresh test', exact=True).click()
+            page.get_by_role('button', name='Обновление контента').click()
+            panel = page.get_by_role('dialog', name='Обновление контента')
+            with patch('competitors.fetch_html', side_effect=[
+                ('<h1>First</h1>', 'https://walk.example/help'), ('<h1>Second</h1>', 'https://walk.example/help')
+            ]) as request:
+                panel.get_by_role('button', name='Проверить контент').click()
+                sources = panel.get_by_text('Первоисточники · 1', exact=True)
+                sources.click()
+                snapshot = panel.get_by_role('button', name='Сохранить снимок источника')
+                page.once('dialog', lambda prompt: prompt.dismiss())
+                snapshot.click()
+                request.assert_not_called()
+                page.once('dialog', lambda prompt: prompt.accept())
+                snapshot.click()
+                expect(panel.get_by_text('Первый снимок', exact=False)).to_have_count(1)
+                sources.click()
+                page.once('dialog', lambda prompt: prompt.accept())
+                snapshot.click()
+                expect(panel.get_by_text('Снимок URL · Public manual', exact=False)).to_be_visible()
+                self.assertEqual(request.call_count, 2)
+            self.assertEqual(server.store.get(site['id']), site)
+            browser.close()
+
+    def test_index_monitor_batch_stops_on_quota_and_preserves_results(self):
+        from presets import project, block
+        from pages import change_page
+        from provider_errors import QuotaExhausted
+        from indexing import save as store_observation
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            store = server.store
+            site = store.create(dict(project('Map collection', '', '#112233', '#223344', [block('hero', 'Trail')]),
+                                     base='https://walk.example/'))
+            for slug in ['east', 'west']:
+                site = change_page(store, dict(id=site['id'], revision=site['revision'], action='create',
+                                               name=slug.title(), slug=slug))
+            with store.connect() as db:
+                store_observation(db, site['id'], dict(url=site['base'], property=site['base'],
+                    created='2023-02-12T00:00:00+00:00', report=dict(verdict='PASS')))
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1280, 'height': 900})
+
+            def open_panel():
+                page.goto(f'http://127.0.0.1:{server.server_port}')
+                page.get_by_role('button', name='Map collection', exact=True).click()
+                page.get_by_role('button', name='Проверить индекс Google').click()
+                return page.get_by_role('dialog', name='Индекс Google')
+
+            panel = open_panel()
+            expect(panel.get_by_text('Устарело', exact=False)).to_be_visible()
+            replies = [dict(inspectionResult=dict(indexStatusResult=dict(verdict='FAIL'))), QuotaExhausted('google')]
+            with patch('indexing.request', side_effect=replies) as request:
+                panel.get_by_role('button', name='Выбрать доступные').click()
+                expect(panel.get_by_text('Выбрано страниц — 3.', exact=False)).to_be_visible()
+                panel.get_by_label('OAuth Access Token').fill('fixture-token')
+                batch = panel.get_by_role('button', name='Проверить выбранные')
+                page.once('dialog', lambda prompt: prompt.dismiss())
+                batch.click()
+                request.assert_not_called()
+                page.once('dialog', lambda prompt: prompt.accept())
+                batch.click()
+                expect(panel.get_by_role('status')).to_contain_text('Сохранено результатов — 1 из 3.')
+                expect(panel.get_by_text('Квота исчерпана', exact=False)).to_be_visible()
+                expect(panel.get_by_label('OAuth Access Token')).to_have_value('')
+                self.assertEqual(request.call_count, 2)
+            panel = open_panel()
+            expect(panel.get_by_text('Новая проблема · Оценка Google · FAIL')).to_be_visible()
+            expect(panel.get_by_text('Квота исчерпана', exact=False)).to_be_visible()
+            expect(panel.get_by_label('OAuth Access Token')).to_have_value('')
+            browser.close()
+
     def test_index_diagnostics_fix_contextual_link_and_reopen(self):
         from presets import project, block
         from pages import change_page

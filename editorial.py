@@ -4,6 +4,7 @@ import re
 
 from block_catalog import IMAGE_LIST_TYPES, LINK_LIST_TYPES, PAIR_TYPES, VARIANTS
 from block_markup import table_rows
+import content_quality
 from keywords import tokens
 from render import ASSET, pairs
 from storage import Conflict, clean
@@ -17,7 +18,7 @@ def text_kind(kind):
 def pages(project):
     return [project, *project.get('pages', [])]
 
-def review(project):
+def review(project, query=''):
     warnings = []
     repetitions = defaultdict(list)
     for page in pages(project):
@@ -52,7 +53,8 @@ def review(project):
     for locations in repetitions.values():
         if len({slug for slug, _, _ in locations}) >= 2:
             duplicate_groups.append([dict(page=label, block=title) for _, label, title in locations][:20])
-    return dict(pages=len(pages(project)), warnings=warnings[:100], duplicates=duplicate_groups[:50])
+    return dict(pages=len(pages(project)), warnings=warnings[:100], duplicates=duplicate_groups[:50],
+                quality=content_quality.audit(project, query))
 
 def replace_text(project, options):
     search = options.get('find')

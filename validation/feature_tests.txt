@@ -15,10 +15,10 @@
 14 pages.py pages:language_versions pages:removing_source
 15 internal_links.py internal_links validation:check_link_library index_diagnostics browser:index_diagnostics validation:check_index_diagnostics
 16 site_audit.py site_audit http:new_page_preview validation:check_link_library index_diagnostics validation:check_index_diagnostics performance_audit browser:performance_audit validation:check_performance_audit seo_report browser:seo_report validation:check_seo_report validation:check_seo_profile
-17 indexing.py indexing browser:excluding_page
+17 indexing.py indexing browser:excluding_page browser:index_monitor
 18 rank_tracker.py rank_tracker browser:rank_history
 19 backlinks.py backlinks browser:backlink_reports
-20 content_refresh.py content_analysis:refresh
+20 content_refresh.py content_analysis:refresh browser:refresh_official_sources
 21 link_manager.py link_manager link_library browser:link_manager browser:link_library validation:check_link_library
 22 traffic_segments.py analytics traffic_analytics traffic_segments http:traffic_group browser:ga4_traffic browser:traffic_segments_offline browser:traffic_segments_ga4 validation:check_traffic_segments validation:check_ga4_contract
 23 finance.py finance api_spend browser:finance_budget
@@ -32,7 +32,7 @@
 31 themes.py themes browser:theme_and_local
 32 games.py games http:game_card
 33 publishing.py publishing cloudflare github_pages sftp_publish
-34 editorial.py editorial:detects_shared
+34 content_quality.py editorial:detects_shared editorial:quality browser:quality_report
 35 duplicate_content.py content_analysis:duplicate_scope browser:content_analysis
 36 serp_archive.py serp_archive:comparison
 37 site_health.py site_health health_scheduler

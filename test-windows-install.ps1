@@ -71,6 +71,19 @@ function Test-InstalledEditor {
     $indexExport = Invoke-WebRequest -Method Post -Uri "$origin/api/indexing/diagnostics-csv" -Headers $headers `
         -Body $indexOptions -ContentType 'application/json' -TimeoutSec 10
     if ($indexExport.Content -notmatch 'index.html') { throw 'Missing home page in diagnostics CSV.' }
+    $monitor = Invoke-RestMethod -Method Post -Uri "$origin/api/indexing/monitor" -Headers $headers `
+        -Body $indexOptions -ContentType 'application/json' -TimeoutSec 10
+    if ($monitor.revision -ne $page.revision -or $monitor.pages[0].page -ne 'index.html' -or
+        $monitor.pages[0].created) { throw 'The new profile has unexpected URL inspection results.' }
+    $refresh = Invoke-RestMethod -Method Post -Uri "$origin/api/content-refresh" -Headers $headers `
+        -Body $indexOptions -ContentType 'application/json' -TimeoutSec 10
+    if ($refresh.revision -ne $page.revision -or $null -eq $refresh.source_count) {
+        throw 'The installed content refresh report is incomplete.'
+    }
+    $projectBody = (Invoke-WebRequest -Uri "$origin/api/project/$($page.id)" -TimeoutSec 10).Content
+    $quality = Invoke-RestMethod -Method Post -Uri "$origin/api/content-review" -Headers $headers `
+        -Body $projectBody -ContentType 'application/json; charset=utf-8' -TimeoutSec 10
+    if ($quality.pages -lt 1 -or $null -eq $quality.quality.total) { throw 'Missing text review.' }
     $performanceScript = Invoke-WebRequest -Uri "$origin/performance-audit.js" -TimeoutSec 10
     if ($performanceScript.Content -notmatch 'function openPerformanceAudit') { throw 'Missing performance panel.' }
     $perfRequest = @{ id=$page.id; revision=[int]$page.revision; action='lab'; width=390 } | ConvertTo-Json -Compress

@@ -1230,11 +1230,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(index_diagnostics.export_csv(report), 'text/csv; charset=utf-8',
                                   download='index-diagnostics.csv')
             return self.json(report)
+        if path == '/api/indexing/monitor':
+            return self.json(indexing.monitor(store, data))
         if path == '/api/indexing/inspect':
-            project = store.get(data.get('id'))
-            report = indexing.inspect(data)
-            with store.connect() as db:
-                return self.json(indexing.save(db, project['id'], report))
+            return self.json(indexing.run(store, data))
         if path == '/api/research/trends':
             with store.connect() as db:
                 dataset = research.get_dataset(db, data.get('id'))
@@ -1478,17 +1477,12 @@ class Handler(BaseHTTPRequestHandler):
             self.server.open_profile(profile_archive.restored_profile(store.root, data.get('profile')))
             return self.json({'opened': True})
         if path == '/api/content-refresh':
-            project = store.get(data.get('id'))
-            with store.connect() as db:
-                daily = analytics.latest_daily(db, project['id'])
-                reports = [daily] if daily else analytics.saved_reports(db, project['id'])
-                health = site_health.history(db, project['id'])
-            return self.json(content_refresh.review(project, directory, reports, health, data.get('max_age', 180)))
+            return self.json(content_refresh.build(store, data))
         if path == '/api/content-duplicates':
             selected = duplicate_content.identifiers(data.get('projects'))
             return self.json(duplicate_content.compare([store.get(ident) for ident in selected]))
         if path == '/api/content-review':
-            return self.json(editorial.review(clean(data)))
+            return self.json(editorial.review(clean(data), data.get('quality_query', '')))
         if path == '/api/content-replace':
             return self.json(editorial.edit(store, data))
         if path in ('/api/links/library', '/api/links/csv', '/api/links/history'):

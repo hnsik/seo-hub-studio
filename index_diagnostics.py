@@ -230,7 +230,7 @@ def report(store, data):
         if type(data.get('revision')) is not int or project['revision'] != data['revision']:
             raise Conflict('Проект изменился. Откройте диагностику заново.')
         health = site_health.history(db, project['id'])
-        google = indexing.history(db, project['id'])
+        google = indexing.history(db, project['id'], limit=250)
         labs = performance_audit.latest_labs(db, project)
     result = analyze(project, site_files(project, store.assets), health, google)
     for row in result['pages']:

@@ -60,3 +60,51 @@ class ContentAnalysisTests(TestCase):
         self.assertEqual(report['metrics'][0],
                          {'field': 'clicks', 'recent': 700, 'previous': 1400, 'change': -50.0})
         self.assertIsNone(search_change([dict(data, rows=rows[1:])]))
+
+
+class RefreshEvidenceTests(TestCase):
+    def setUp(self):
+        from app import make_server
+        self.store = self.enterContext(make_server(self.enterContext(TemporaryDirectory()))).store
+        self.site = self.store.create(project('Draft', '', '#080810', '#9988ff', [
+            block('sources', 'Primary', 'Manual|https://example.org/manual'),
+            block('statistics', 'Usage', 'Visitors|За 2020 год\nPrice|2021 USD\nReviewed|2021-02-01'),
+        ]))
+
+    def snapshot(self, address, title, mode):
+        import competitors
+        payload = competitors.summarize(f'<title>{title}</title><h1>{title}</h1>', address)
+        with self.store.connect() as db:
+            competitors.store_snapshot(db, self.site['id'], address, dict(public=payload, input=mode))
+
+    def test_refresh_source_compares_like_with_like_without_reading_network(self):
+        import content_refresh
+        from unittest.mock import patch
+        from storage import Conflict
+        address = 'https://example.org/manual'
+        self.snapshot(address, 'One', 'url')
+        self.snapshot(address, 'Two', 'html')
+        self.snapshot(address + '/else', 'Other', 'url')
+        with patch('competitors.fetch_html') as network:
+            before = content_refresh.build(self.store, self.site)
+            self.assertEqual(len(before['sources']), 1)
+            self.assertFalse(any(row['changes'] for row in before['sources'][0]['observations']))
+            self.snapshot(address, 'Three', 'url')
+            after = content_refresh.build(self.store, self.site)
+            self.assertIn('Текст', after['sources'][0]['observations'][0]['changes'])
+            self.assertIn('Заголовок страницы', after['findings'][0]['evidence'])
+            network.assert_not_called()
+        self.assertEqual(self.store.get(self.site['id']), self.site)
+        with self.assertRaises(Conflict):
+            content_refresh.build(self.store, dict(self.site, revision=0))
+
+    def test_refresh_dates_and_link_evidence_never_change_publication_date(self):
+        links = dict(checked_at='2025-12-15', findings=[
+            dict(kind='external', status='redirected', page='index.html', target='https://example.org/manual?a=private')])
+        result = review(self.site, self.store.assets, [], [], 180, today=date(2026, 1, 1), links=links)
+        content = str(result['findings'])
+        for text in ['Visitors', 'Reviewed', 'прямую ссылку']:
+            self.assertIn(text, content)
+        for text in ['Price', 'private']:
+            self.assertNotIn(text, content)
+        self.assertEqual(self.store.get(self.site['id']), self.site)
