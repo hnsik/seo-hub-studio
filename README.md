@@ -6,11 +6,11 @@
 
 [Первые шаги со снимками экрана](docs/SEOHubStudio-Guide-RU.pdf) · [Результаты испытаний](TEST_RESULTS.md) · [Статус 105 функций](FEATURES_CHECKLIST.md) · [Код и тесты по пунктам](docs/FEATURE_TESTS.md)
 
-[Установщик Windows x64](https://github.com/hnsik/seo-hub-studio/releases/download/untagged-5d4e2f2b8b4571fc8955/SEOHubStudio-Setup-x64.exe) · [Portable](https://github.com/hnsik/seo-hub-studio/releases/download/untagged-5d4e2f2b8b4571fc8955/SEOHubStudio-Portable-x64.zip) · [Исходники сборки](https://github.com/hnsik/seo-hub-studio/releases/download/untagged-5d4e2f2b8b4571fc8955/SEOHubStudio-Source.zip) · [Все файлы и контрольные суммы](https://github.com/hnsik/seo-hub-studio/releases/tag/untagged-5d4e2f2b8b4571fc8955)
+[Установщик Windows x64](https://github.com/hnsik/seo-hub-studio/releases/download/untagged-5f4f03b080fc3eb38baa/SEOHubStudio-Setup-x64.exe) · [Portable](https://github.com/hnsik/seo-hub-studio/releases/download/untagged-5f4f03b080fc3eb38baa/SEOHubStudio-Portable-x64.zip) · [Исходники сборки](https://github.com/hnsik/seo-hub-studio/releases/download/untagged-5f4f03b080fc3eb38baa/SEOHubStudio-Source.zip) · [Все файлы и контрольные суммы](https://github.com/hnsik/seo-hub-studio/releases/tag/untagged-5f4f03b080fc3eb38baa)
 
-Сборка 0.1.1 из [65ee25e](https://github.com/hnsik/seo-hub-studio/tree/65ee25e99765c56b8f0f11b6a6e38b22ff1101ab) доступна в черновике владельцу репозитория. Для скачивания войдите в GitHub с правом записи. Перед обновлением сохраните архив профиля. На Windows Server 2022 x64 проверены чистая установка и обновление с 0.1.0 и предыдущей 0.1.1. Для установки запустите `SEOHubStudio-Setup-x64.exe`. Включённые вручную подключения с телефона и по HTTP MCP после перезапуска отключены.
+Сборка 0.1.1 из [2378b6c](https://github.com/hnsik/seo-hub-studio/tree/2378b6c39ccc7770b49d5577d087ab052272546f) доступна в черновике владельцу репозитория. Для скачивания войдите в GitHub с правом записи. Перед обновлением сохраните архив профиля. На Windows Server 2022 x64 проверены чистая установка и обновление с 0.1.0 и предыдущей 0.1.1. Для установки запустите `SEOHubStudio-Setup-x64.exe`. Включённые вручную подключения с телефона и по HTTP MCP после перезапуска отключены.
 
-SHA-256 установщика из `65ee25e` равен `484b15e5d49f68de5d7f91c31a3ac3af08a638ea394adaa0a11cd616eb7b48ad`.
+SHA-256 установщика из `2378b6c` равен `bfd2dd8cada498b3f1c4ebf06770e0a202340e9b2d3c32aa021711ad1a4f359b`.
 
 Для запуска без установки распакуйте `SEOHubStudio-Portable-x64.zip` целиком в доступную для записи папку. Запускайте `Start-Portable.cmd`, чтобы использовать соседнюю папку `Profile`. Для переноса закройте Studio и копируйте всю папку. Прямой запуск EXE использует стандартный профиль Windows. Секреты, привязанные к Windows, могут потребовать повторного ввода.
 
@@ -19,7 +19,7 @@ SHA-256 установщика из `65ee25e` равен `484b15e5d49f68de5d7f91
 Если GitHub возвращает 404 для файла черновика, войдите с правом записи в репозиторий и откройте [список выпусков](https://github.com/hnsik/seo-hub-studio/releases). Выберите черновик с номером коммита из начала этой страницы. В GitHub CLI с доступом к репозиторию можно получить комплект проверочной сборки в отдельную папку.
 
 ```powershell
-gh release download windows-validation-50783261873-delivery --repo hnsik/seo-hub-studio --dir .\Studio-65ee25e
+gh release download windows-validation-50790116692-delivery --repo hnsik/seo-hub-studio --dir .\Studio-2378b6c
 ```
 
 Если у вас есть Git и Python 3.12, скачайте все четыре файла и их контрольные суммы в отдельную папку. Из актуального клона запустите `python validation/check_delivery.py ПАПКА ПОЛНЫЙ_КОММИТ SHA256_УСТАНОВЩИКА`. Возьмите идентификатор версии и хеш из [журнала проверок](TEST_RESULTS.md) для нужной сборки. Скрипт без запуска программ сверит контрольные суммы, исходники с Git, архитектуру обоих EXE в Portable и встроенные файлы редактора. Для проверки нужна соответствующая ревизия в локальном Git. Контрольная сумма сама по себе не удостоверяет издателя.
