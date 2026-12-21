@@ -9,7 +9,7 @@ permissions:
 jobs:
   deliver:
     # An isolated driver retest must never replace the already delivered binaries.
-    if: ${{ !contains(github.event.head_commit.message, '[connections only]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[connections only]') && !contains(github.event.head_commit.message, '[study only]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
@@ -355,6 +355,7 @@ jobs:
           gh release upload $env:TAG portable/SEOHubStudio-Portable-x64.zip portable/SEOHubStudio-Portable-x64.zip.sha256 --clobber
 
   offline-connections:
+    if: ${{ !contains(github.event.head_commit.message, '[study only]') }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -435,3 +436,72 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           python validation/check_mcp.py
           python validation/load_profile.py
+
+
+  reference-study:
+    if: ${{ contains(github.event.head_commit.message, '[study only]') }}
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: '50790116692'
+          name: SEOHubStudio-Setup-x64
+          path: installer
+      - uses: actions/checkout@v4
+        with:
+          path: validation
+          persist-credentials: false
+          sparse-checkout: .github/validation
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Open the installed desktop editor with an empty profile
+        shell: pwsh
+        run: |
+          $binary = (Resolve-Path installer/SEOHubStudio-Setup-x64.exe).Path
+          $expected = (Get-Content "$binary.sha256").Split(' ')[0]
+          if ((Get-FileHash $binary -Algorithm SHA256).Hash -ne $expected) { throw 'Installer digest mismatch.' }
+          $folder = Join-Path $env:RUNNER_TEMP 'Studio'
+          $setup = Start-Process $binary -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES',('/DIR="' + $folder + '"')) -Wait -PassThru
+          if ($setup.ExitCode -ne 0) { throw 'Install failed.' }
+          $profile = Join-Path $env:RUNNER_TEMP 'StudioLiveProfile'
+          $chrome = Join-Path $env:ProgramFiles 'Google/Chrome/Application/chrome.exe'
+          if (Test-Path $chrome) { $env:STUDIO_CAPTURE_CHROMIUM = $chrome }
+          $probe = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+          $probe.Start()
+          $debugPort = $probe.LocalEndpoint.Port
+          $probe.Stop()
+          $env:QTWEBENGINE_REMOTE_DEBUGGING = "127.0.0.1:$debugPort"
+          "QT_TEST_PORT=$debugPort" >> $env:GITHUB_ENV
+          $app = Start-Process (Join-Path $folder 'SEOHubStudio.exe') -ArgumentList @('--data', $profile) -PassThru
+          $until = [DateTime]::UtcNow.AddSeconds(45)
+          do {
+            Start-Sleep -Milliseconds 500
+            $app.Refresh()
+            $debugReady = $false
+            try {
+              $version = Invoke-RestMethod "http://127.0.0.1:$debugPort/json/version" -TimeoutSec 2
+              $debugReady = [bool]$version.webSocketDebuggerUrl
+            } catch { }
+            if ($app.HasExited) { throw 'Desktop editor closed.' }
+            $listener = Get-NetTCPConnection -State Listen -OwningProcess $app.Id -ErrorAction SilentlyContinue |
+              Where-Object { $_.LocalAddress -eq '127.0.0.1' -and $_.LocalPort -ne $debugPort } | Select-Object -First 1
+          } until (($debugReady -and $listener -and $app.MainWindowHandle -ne 0) -or [DateTime]::UtcNow -ge $until)
+          if (!$listener -or !$app.MainWindowHandle) { throw 'Desktop editor failed to open.' }
+          "STUDIO_TEST_ORIGIN=http://127.0.0.1:$($listener.LocalPort)" >> $env:GITHUB_ENV
+      - uses: actions/checkout@v4
+        with:
+          ref: 2378b6c39ccc7770b49d5577d087ab052272546f
+          path: requirements
+          persist-credentials: false
+          sparse-checkout: SPECIFICATION.md
+          sparse-checkout-cone-mode: false
+      - name: Compare section 16 URLs through the installed scanner and reopen the results
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python validation/.github/validation/installed-live-study.py
