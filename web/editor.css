@@ -281,3 +281,10 @@ dialog.links-wide{width:min(920px,94vw);max-height:92vh}
 .study-images{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .geo-table .geo-fields label{min-width:0}
 .geo-table li,.geo-table p{overflow-wrap:anywhere}
+.reference-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin:12px 0}
+.reference-groups section{border:1px solid var(--line);border-radius:8px;padding:10px;overflow-wrap:anywhere}
+.reference-groups section div{display:flex;justify-content:space-between;gap:8px;padding-top:6px}
+.reference-groups b{font-variant-numeric:tabular-nums;color:#a5dfcc}
+.geo-table .study-options{margin:10px 0;overflow-wrap:anywhere}
+.geo-table .study-options select{max-width:100%}
+.geo-table .segments{flex-wrap:wrap;margin:10px 0}

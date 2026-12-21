@@ -38,6 +38,9 @@ class Scan(Document):
         self.references = {'internal': {}, 'external': {}}
         self.media = []
         self.alternate_urls = {}
+        self.blocks = Counter()
+        self.block_order = []
+        self.scripts = 0
 
     def handle_data(self, data):
         super().handle_data(data)
@@ -76,6 +79,13 @@ class Scan(Document):
         data = dict(attrs)
         if tag == 'style':
             self.in_style = True
+        if tag == 'script' and (data.get('type') or '').strip().lower() not in ('application/ld+json', 'application/json'):
+            self.scripts += 1
+        if not self.hidden and tag in ('header','nav','main','section','article','aside','h1','h2','details',
+                                      'footer','table','figure','ul','ol','button','blockquote'):
+            self.blocks[tag] += 1
+            if len(self.block_order) < 50:
+                self.block_order.append(tag)
         if not self.hidden:
             self.elements.update(f'<{tag}>'.encode())
         if data.get('class') or data.get('style'):
@@ -142,6 +152,7 @@ def parse_html(html, address):
         'terms': dict(candidates.most_common(200)),
         'language': scan.lang, 'alternates': ', '.join(sorted(scan.languages)),
         'technology': ', '.join(sorted(scan.technology)), 'structured': scan.structured,
+        'blocks': dict(scan.blocks), 'block_order': scan.block_order, 'scripts': scan.scripts,
         'paths': len(scan.paths), 'fragments': len(scan.fragments),
         **{tag: scan.structure[tag] for tag in ('h1', 'h2', 'nav', 'details', 'table')},
     }
@@ -151,6 +162,8 @@ def summarize(html, address):
 
 
 def create_tables(db):
+    import competitor_paths
+    competitor_paths.create_tables(db)
     db.execute('''CREATE TABLE IF NOT EXISTS competitor_snapshots(
         id TEXT PRIMARY KEY, project_id TEXT NOT NULL, requested TEXT NOT NULL,
         created TEXT NOT NULL, payload TEXT NOT NULL
@@ -228,7 +241,8 @@ def capture(project, directory, raw, file=None, *, observation=None):
         if raw.get('rdap') is True:
             public.update(evidence.registration(final_url))
     if raw.get('width'):
-        report['image'], report['_png'] = evidence.capture_image(html, raw['width'])
+        origin = final_url if file is None and raw.get('styles') is True else ''
+        report['image'], report['_png'] = evidence.capture_image(html, raw['width'], stylesheet_origin=origin)
     return address, report
 
 TRACKED = {
@@ -267,6 +281,10 @@ def store_snapshot(db, project_id, address, report):
     db.execute('''DELETE FROM competitor_snapshots WHERE project_id=? AND id NOT IN (
                   SELECT id FROM competitor_snapshots WHERE project_id=?
                   ORDER BY created DESC, rowid DESC LIMIT 100)''', (project_id, project_id))
+    db.execute('''DELETE FROM competitor_path_checks WHERE project=? AND
+               (older NOT IN (SELECT id FROM competitor_snapshots WHERE project_id=?)
+                OR newer NOT IN (SELECT id FROM competitor_snapshots WHERE project_id=?))''',
+               (project_id, project_id, project_id))
     if png:
         db.execute('INSERT INTO competitor_images VALUES (?,?)', (snapshot, png))
     db.execute('DELETE FROM competitor_images WHERE snapshot NOT IN (SELECT id FROM competitor_snapshots)')

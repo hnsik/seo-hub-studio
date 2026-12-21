@@ -57,6 +57,8 @@ import sftp_publish
 import connection_diagnostics
 import competitors
 import competitor_studies
+import competitor_paths
+import reference_analysis
 import competitor_evidence
 import site_health
 import health_scheduler
@@ -74,6 +76,7 @@ import deployment_checks
 import domain_expiration
 import domain_finder
 import domain_archive
+import domain_evidence
 import dns_diagnostics
 import dns_manager
 import internal_links
@@ -1143,6 +1146,16 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 game = games.lookup(db, data.get('game'))
             return self.json(store.create(games.make_project(game, data.get('template'))))
+        if path == '/api/competitors/reference-list':
+            store.get(data.get('id'))
+            return self.json(reference_analysis.REFERENCES)
+        if path == '/api/competitors/check-path':
+            ident = store.get(data.get('id'))['id']
+            return self.json(competitor_paths.check(store, ident, data))
+        if path == '/api/competitors/patterns':
+            ident = store.get(data.get('id'))['id']
+            with store.connect() as db:
+                return self.json(reference_analysis.compare(db, ident, data))
         if path in {'/api/competitors/timeline', '/api/competitors/detail', '/api/competitors/compare',
                     '/api/competitors/studies', '/api/competitors/create', '/api/competitors/load',
                     '/api/competitors/step'}:
@@ -1157,6 +1170,8 @@ class Handler(BaseHTTPRequestHandler):
                     result = competitors.detail(db, ident, data.get('snapshot'))
                 elif path.endswith('/compare'):
                     result = competitors.compare(db, ident, data.get('first'), data.get('second'))
+                    result['checks'] = competitor_paths.saved(db, ident, result['before']['snapshot'],
+                                                              result['after']['snapshot'])
                 elif path.endswith('/studies'):
                     result = competitor_studies.listing(db, ident)
                 elif path.endswith('/create'):
@@ -1243,16 +1258,34 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/domain-finder/generate':
             return self.json(domain_finder.generate(data))
         if path == '/api/domain-finder/check':
-            return self.json(domain_finder.public_checks(data))
+            project = store.get(data.get('id')) if data.get('id') else None
+            result = domain_finder.public_checks(data)
+            if project:
+                with store.connect() as db:
+                    for report in result['rows']:
+                        domain_evidence.remember(db, project['id'], 'registration', report)
+            return self.json(result)
         if path == '/api/domain-finder/registrar':
             return self.json(domain_finder.registrar_checks(data))
         if path == '/api/domain-archive/history':
-            return self.json(domain_archive.history(data.get('name')))
+            project = store.get(data.get('id')) if data.get('id') else None
+            result = domain_archive.history(data.get('name'))
+            if project:
+                with store.connect() as db:
+                    domain_evidence.remember(db, project['id'], 'index', result)
+            return self.json(result)
+        if path in {'/api/domain-archive/timeline', '/api/domain-archive/names'}:
+            project = store.get(data.get('id'))
+            with store.connect() as db:
+                if path.endswith('/names'):
+                    return self.json(domain_evidence.names(db, project['id']))
+                return self.json(domain_evidence.timeline(db, project['id'], data))
         if path == '/api/domain-archive/analyze':
             project = store.get(data.get('id')) if data.get('id') else None
             report = domain_archive.analyze(data)
             if project is not None:
                 with store.connect() as db:
+                    domain_evidence.remember(db, project['id'], 'capture', report)
                     report['backlinks'] = domain_archive.backlink_evidence(db, project['id'], report['name'])
             return self.json(report)
         if path == '/api/site-migration/prepare':
@@ -1667,6 +1700,7 @@ def make_server(root, port=0, open_profile=None):
         competitor_studies.create_tables(db)
         site_health.create_tables(db)
         domain_expiration.create_tables(db)
+        domain_evidence.create_tables(db)
         dns_manager.create_tables(db)
         site_migration.create_tables(db)
         connection_diagnostics.create_tables(db)

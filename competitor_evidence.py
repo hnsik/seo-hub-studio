@@ -1,5 +1,5 @@
 """Optional, bounded evidence for a single competitor observation."""
-from base64 import b64decode, b64encode
+from base64 import b64encode
 from datetime import UTC, datetime
 import json
 from urllib.parse import urljoin, urlsplit
@@ -57,7 +57,8 @@ def site_files(address):
             paths = set()
             for item in entries:
                 loc = (item.findtext('{*}loc') or '').strip()
-                if len(loc) <= 2000 and external(loc) and origin(loc) == origin(address):
+                if (len(loc) <= 2000 and external(loc) and origin(loc) == origin(address)
+                        and not urlsplit(loc).query and not urlsplit(loc).fragment):
                     paths.add(urlsplit(loc).path or '/')
             # A truncated inventory cannot support claims about disappearing paths.
             sitemap.update(paths=sorted(paths)[:250], complete=len(paths) == len(entries) <= 250)
@@ -95,25 +96,9 @@ def link_evidence(db, project, address):
     return {}
 
 
-def capture_image(html, width):
-    import import_capture
-    import site_screenshots as photos
-    if type(width) is not int or width not in photos.PROFILES:
-        raise ValueError('Неизвестная ширина снимка.')
-    if not photos.WORKER.acquire(blocking=False):
-        return dict(unavailable=True), None
-    try:
-        document, _, _, skipped = import_capture.snapshot(html, '')
-        height = photos.PROFILES[width]
-        program = photos.browser_program()
-        if not program:
-            return dict(unavailable=True), None
-        png = photos.embedded_pair(program, [document.decode()], width, height)[0]
-        return dict(width=width, height=height, skipped=skipped), b64decode(png, validate=True)
-    except (OSError, ValueError, RuntimeError, RecursionError):
-        return dict(unavailable=True), None
-    finally:
-        photos.WORKER.release()
+def capture_image(html, width, *, stylesheet_origin=''):
+    from reference_layout import capture_image as capture
+    return capture(html, width, stylesheet_origin=stylesheet_origin)
 
 
 def image(db, project, snapshot):

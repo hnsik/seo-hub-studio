@@ -40,14 +40,17 @@ async function competitorPanel(fromSerp = null) {
   const compareFile = element('button', 'Сравнить файл');
   const controls = element('div', undefined, 'segments');
   const references = element('button', 'Сводка референсов');
-  controls.append(scan, compareFile, history, references);
+  const analyze = element('button', 'Анализ референсов');
+  analyze.onclick = () => patterns('url', current?.id || null).catch(fail);
+  controls.append(scan, compareFile, history, references, analyze);
   const summary = element('p');
   summary.setAttribute('role', 'status');
   const display = element('div', undefined, 'geo-table');
 
   const options = element('details', undefined, 'study-options');
   const siteFiles = element('input'), rdap = element('input'), width = element('select');
-  siteFiles.type = rdap.type = 'checkbox';
+  const styles = element('input');
+  siteFiles.type = rdap.type = styles.type = 'checkbox';
   for (const size of [0, 390, 768, 1366]) width.add(new Option(size ? size + ' px' : 'Без изображения', size));
   function field(title, control) {
     const label = element('label', title);
@@ -55,18 +58,182 @@ async function competitorPanel(fromSerp = null) {
     return label;
   }
   function settings() {
-    return {site_files: siteFiles.checked, rdap: rdap.checked, width: Number(width.value)};
+    return {site_files: siteFiles.checked, rdap: rdap.checked, width: Number(width.value),
+      styles: Number(width.value) > 0 && styles.checked};
   }
   const selectOptions = element('div', undefined, 'geo-fields');
   selectOptions.append(field('Снимок первого экрана', width), field('robots.txt и sitemap.xml', siteFiles),
-    field('Регистрация домена через RDAP', rdap));
+    field('Регистрация домена через RDAP', rdap), field('Загрузить CSS этого сайта', styles));
   options.append(element('summary', 'Снимок экрана и дополнительные проверки'), selectOptions,
-    element('small', 'Снимок строится локально без скриптов, внешних стилей и изображений. Для URL можно отдельно запросить два файла на конечном сайте и передать имя хоста службе RDAP. Для HTML-файла сеть отключена.'));
+    element('small', 'При выборе ширины измеряются три макета без скриптов и сетевых изображений. CSS по ссылкам загружается только при включённой опции с того же сайта. Для URL можно отдельно запросить два файла на конечном сайте и передать имя хоста службе RDAP. Для HTML-файла сеть отключена.'));
+
+  const frameIssues = {
+    busy: 'Другой захват ещё выполняется. Дождитесь его завершения.',
+    browser: 'Не найден браузер. Установите Edge или Chrome.',
+    document: 'Не удалось подготовить безопасную копию HTML.',
+    startup: 'Не удалось запустить изолированный браузер.',
+    capture: 'Браузер прервал захват документа.',
+    format: 'Браузер вернул неполный PNG.',
+    measurement: 'Не удалось измерить вёрстку.',
+    timeout: 'Браузер не ответил вовремя.'
+  };
+
+  function tableOf(headers, values) {
+    const table = element('table');
+    const header = table.createTHead().insertRow();
+    for (const label of headers) header.append(element('th', label));
+    const body = table.createTBody();
+    for (const line of values) {
+      const tr = body.insertRow();
+      for (const cell of line) tr.insertCell().textContent = metric(cell);
+    }
+    return table;
+  }
+
+  function responsiveReport(item) {
+    const image = item.image;
+    if (image?.measurement_error) display.append(element('p', frameIssues[image.measurement_error]));
+    if (!image?.profiles?.length) return;
+    const box = element('details', undefined, 'study-options');
+    box.append(element('summary', 'Проверка вёрстки · 3 ширины'));
+    const labels = ['Ширина', 'Переполнение, px', 'Тексты < 14 px', 'Цели < 44 px', 'Перекрыты', 'Широкие изображения',
+      'Заголовки', 'Скрытые заголовки', 'H1, px'];
+    const values = image.profiles.map(row => [row.width, row.overflow, row.small, row.small_targets,
+      row.covered, row.wide_images, row.visible_headings, row.hidden_headings, row.title_size]);
+    const reasons = {text: 'Мелкий текст', target: 'Небольшая цель', covered: 'Закрыт центр элемента', image: 'Широкое изображение'};
+    const lines = element('ul');
+    for (const row of image.profiles) {
+      for (const item of row.examples) {
+        lines.append(element('li', row.width + ' px · ' + reasons[item.kind] + ' · ' + item.tag +
+          (item.kind === 'covered' ? '' : ' · ' + item.value + ' px') + ' · x ' + item.x + ', y ' + item.y));
+      }
+      if (row.truncated) lines.append(element('li', row.width + ' px · проверены первые 1 600 элементов.'));
+    }
+    const csv = [labels, ...values].map(line => [item.public.address, item.created, ...line]);
+    csv[0][0] = 'URL';
+    csv[0][1] = 'Снимок UTC';
+    box.append(tableOf(labels, values),
+      element('p', 'Загружено таблиц CSS с сайта · ' + image.loaded + '. Пропущено стилей · ' + image.skipped +
+        '. Попыток захвата · ' + image.attempts + '.'),
+      element('small', 'Проверка статической копии. Цели измерены по короткой стороне, перекрытия — по центру на первом экране. Пороги помогают отобрать элементы для ручной проверки. До 12 примеров на ширину.'),
+      lines, studyCSV('Скачать замеры CSV', 'layout.csv', csv));
+    display.append(box);
+  }
+
+  function pathChecks(data) {
+    const details = element('details', undefined, 'study-options');
+    const picker = element('select');
+    for (const path of data.pages.removed) picker.add(new Option(path, path));
+    const button = element('button', 'Проверить выбранный путь');
+    const output = element('div');
+    const states = {available: 'Доступна', missing: 'Страница не найдена', restricted: 'Доступ ограничен',
+      redirected: 'Переадресация', unknown: 'Статус не установлен'};
+    const checks = new Map((data.checks || []).map(row => [row.path, row]));
+    function render() {
+      const rows = [...checks.values()].map(row => [row.path, states[row.state], row.codes.join(' → '), row.checked]);
+      const headers = ['Путь', 'Результат', 'HTTP', 'Время UTC'];
+      output.replaceChildren();
+      if (rows.length) output.append(tableOf(headers, rows), studyCSV('Скачать проверки путей CSV', 'paths.csv',
+        [['Сайт', ...headers], ...rows.map(line => [data.after.public.address, ...line])]));
+    }
+    render();
+    button.onclick = async () => {
+      const path = picker.value;
+      if (!confirm('Проверить адрес ' + new URL(data.after.public.address).origin + path + ' по сети?')) return;
+      button.disabled = true;
+      try {
+        const row = await call('check-path', {before: data.before.snapshot, after: data.after.snapshot, path, confirmed: true});
+        checks.set(row.path, row);
+        render();
+      } catch (error) { fail(error); }
+      finally { button.disabled = false; }
+    };
+    details.append(element('summary', 'Доступность исчезнувших путей'), field('Путь из предыдущей карты', picker), button,
+      element('small', 'Проверяется текущий HTTP-ответ. Перенаправления на другой сайт не выполняются.'), output);
+    display.append(details);
+  }
+
+  async function patterns(scope, study = null) {
+    const response = await call('patterns', {source: scope, study});
+    const {rows, summary: totals} = response;
+    display.replaceChildren();
+    const choose = element('div', undefined, 'segments');
+    for (const [key, label] of [['url', 'Последние URL'], ['html', 'Файлы HTML'], ['study', 'Текущее исследование']]) {
+      if (key === 'study' && !current) continue;
+      const button = element('button', label);
+      button.disabled = key === (study ? 'study' : scope);
+      button.onclick = () => patterns(key === 'study' ? 'url' : key, key === 'study' ? current.id : null).catch(fail);
+      choose.append(button);
+    }
+    display.append(choose);
+    summary.textContent = 'Страниц в сравнении · ' + totals.total + ' · замеров на 390 px · ' + totals.measured +
+      ' · переполнение · ' + totals.overflow + ' · медиана числа слов · ' + metric(totals.median_words);
+    if (study) display.append(element('p', 'Не завершено · ' + response.waiting.length + ' · ошибок · ' +
+      response.failed.length + ' · подробные данные вне истории · ' + response.expired.length));
+    if (!rows.length) {
+      display.append(element('p', 'Для выбранного источника нет снимков. Сохраните сравнение или откройте другое исследование.'));
+      return;
+    }
+    const summaryRows = element('div', undefined, 'reference-groups');
+    for (const [key, label] of [['blocks', 'Повторяющиеся элементы'], ['fonts', 'Шрифты'], ['backgrounds', 'Фон страницы'], ['hosting', 'Платформа по домену']]) {
+      const list = element('section');
+      list.append(element('strong', label));
+      const entries = Object.entries(totals[key]).filter(([, total]) => key !== 'blocks' || total > 1)
+        .sort((a,b) => b[1] - a[1]);
+      if (!entries.length) list.append(element('p', 'Нет данных для сравнения'));
+      for (const [value, number] of entries) {
+        const row = element('div');
+        row.append(element('span', value), element('b', number));
+        list.append(row);
+      }
+      summaryRows.append(list);
+    }
+    display.append(summaryRows, element('small', 'Числа показывают количество страниц. Хостинг предполагается по домену. Признаки разметки не подтверждают позиции в выдаче. Прочерк означает отсутствие данных.'));
+    const common = [['requested','Исходный URL'], ['created','Дата UTC']];
+    const groups = {
+      'Структура': [['order','Порядок блоков'],['paths','Другие пути'],['fragments','Якоря'],['internal','Внутренние ссылки'],
+        ['external','Внешние ссылки'],['scripts','Скрипты'],['technology','Технологии'],['platform','Платформа']],
+      'Оформление': [['font','Шрифт'],['color','Текст'],['background','Фон'],['title_size','H1 · 1366 px'],
+        ['phone_title_size','H1 · 390 px'],['loaded','Загружено CSS'],['skipped','Пропущено CSS']],
+      'Мобильная версия': [['viewport','Viewport'],['phone_overflow','Переполнение, px'],['phone_small','Мелкий текст'],
+        ['phone_targets','Малые цели'],['phone_covered','Перекрытия'],['mobile_headings','Заголовки · 390 px'],
+        ['desktop_headings','Заголовки · 1366 px']],
+      'Содержание и SEO': [['address','Конечный URL'],['title','Title'],['description','Description'],['canonical','Canonical'],
+        ['status','HTTP'],['language','Язык'],['alternates','Hreflang'],['structured','JSON-LD'],['h1','H1'],['h2','H2'],
+        ['words','Слов'],['images','Изображения'],['missing_alt','Без alt'],['topics','Тем'],['missing','Тем нет у нас'],
+        ['page','Наша страница'],['revision','Ревизия']]
+    };
+    const tabs = element('div', undefined, 'segments');
+    const matrix = element('div');
+    const lines = columns => rows.map(row => columns.map(([key]) => metric(key === 'order' ? row.order.join(' → ') : row[key])));
+    function show(key) {
+      const fields = [...common, ...groups[key]];
+      const table = tableOf(fields.map(([,label]) => label), lines(fields));
+      for (const [index,row] of rows.entries()) {
+        const button = element('button', 'Открыть');
+        button.onclick = () => { input.value = row.requested; openReport(row.snapshot); };
+        table.tBodies[0].rows[index].cells[0].append(element('br'), button);
+      }
+      for (const tab of tabs.children) tab.disabled = tab.textContent === key;
+      matrix.replaceChildren(table);
+    }
+    for (const key of Object.keys(groups)) {
+      const tab = element('button', key);
+      tab.onclick = () => show(key);
+      tabs.append(tab);
+    }
+    const fields = [['source','Источник'], ...common, ...Object.values(groups).flat()];
+    const csv = [fields.map(([,label]) => label), ...lines(fields)];
+    display.append(tabs, matrix, studyCSV('Скачать сравнение референсов CSV', 'reference-analysis.csv', csv));
+    show('Структура');
+    display.scrollTop = 0;
+  }
 
   function picture(item, caption) {
     const figure = element('figure');
     if (!item.image?.width) {
-      if (item.image?.unavailable) figure.append(element('small', 'Снимок недоступен. Проверьте наличие Edge или Chrome и повторите после завершения других снимков.'));
+      if (item.image?.unavailable) figure.append(element('small', 'Снимок недоступен. ' +
+        (frameIssues[item.image.reason] || 'Проверьте браузер и повторите попытку.') + ' Попыток · ' + metric(item.image.attempts)));
       return figure;
     }
     const img = element('img');
@@ -87,6 +254,7 @@ async function competitorPanel(fromSerp = null) {
 
   function detailsOf(data) {
     const info = data.public;
+    responsiveReport(data);
     if (data.image) display.append(picture(data, 'Статический HTML'));
     const details = element('details');
     details.append(element('summary', 'Проверки сайта, ссылки и изображения'));
@@ -144,6 +312,7 @@ async function competitorPanel(fromSerp = null) {
       display.append(element('p', 'Появились в sitemap.xml · ' + (pages.added.join(', ') || 'нет')),
         element('p', 'Исчезли из sitemap.xml · ' + (pages.removed.join(', ') || 'нет')),
         element('small', 'Изменение списка в карте не подтверждает создание или удаление страницы.'));
+      if (pages.removed.length) pathChecks(data);
     } else display.append(element('small', 'Для сравнения путей нужны две полные карты одного сайта до 250 уникальных путей.'));
     if (pixels) display.append(element('p', 'Различаются ' + (100 * pixels.above16 / pixels.total).toFixed(2) + '% пикселей при пороге 16 из 255.'));
     if (before.image || after.image) {
@@ -208,19 +377,31 @@ async function competitorPanel(fromSerp = null) {
   }
   const detach = element('button', 'Новый список без привязки к выдаче');
   detach.onclick = () => { source = null; context.textContent = 'Список URL'; urls.value = ''; current = null; start.disabled = true; display.replaceChildren(); summary.textContent = ''; };
-  queue.append(element('summary', 'Исследования · до 50 URL'), context, field('По одному URL на строку', urls),
+  const examples = element('button', 'Добавить 17 адресов из ТЗ');
+  examples.onclick = async () => {
+    if (urls.value.trim() && !confirm('Заменить список адресов в поле? Сохранённые исследования останутся без изменений.')) return;
+    try {
+      const references = await call('reference-list');
+      detach.click();
+      urls.value = references.join('\n');
+      summary.textContent = 'Добавлено 17 адресов. Проверьте список и сохраните очередь. Запросов к сайтам ещё не было.';
+    } catch (error) { fail(error); }
+  };
+  queue.append(element('summary', 'Исследования · до 50 URL'), examples, context, field('По одному URL на строку', urls),
     field('Сохранённые исследования', picker), queueControls, detach,
     element('small', 'Сохранение списка не отправляет запросы. Запуск обращается к каждому адресу по очереди. Пауза и закрытие окна останавливают очередь после текущего URL. Хранится 100 подробных снимков на проект.'));
   const pending = row => row.state === 'pending' || row.state === 'running';
   function controlsState() {
-    for (const el of [scan, compareFile, history, references, create, reopen, detach, picker, urls, width, siteFiles, rdap]) el.disabled = running;
+    for (const el of [scan, compareFile, history, references, analyze, examples, create, reopen, detach, picker, urls, width, siteFiles, rdap]) el.disabled = running;
+    styles.disabled = running || Number(width.value) === 0;
     pause.disabled = !running || stopped;
     start.disabled = running || !current?.rows.some(pending) || current.revision !== project.revision ||
       urls.value !== current.rows.map(row => row.url).join('\n') ||
-      Object.entries(settings()).some(([key, value]) => current.options[key] !== value);
+      Object.entries(settings()).some(([key, value]) => (current.options[key] ?? false) !== value);
   }
   urls.oninput = controlsState;
-  width.onchange = siteFiles.onchange = rdap.onchange = controlsState;
+  width.onchange = siteFiles.onchange = rdap.onchange = styles.onchange = controlsState;
+  controlsState();
   async function studies(selected) {
     const rows = await call('studies');
     picker.replaceChildren(...rows.map(row => new Option([new Date(row.created).toLocaleString(),
@@ -234,6 +415,7 @@ async function competitorPanel(fromSerp = null) {
     source = study.serp;
     urls.value = study.rows.map(row => row.url).join('\n');
     width.value = String(study.options.width);
+    styles.checked = Boolean(study.options.styles);
     rdap.checked = study.options.rdap;
     siteFiles.checked = study.options.site_files;
     context.textContent = describe(source) + ' · ' + (study.page || 'index') + '.html · ревизия ' + study.revision;
@@ -245,7 +427,9 @@ async function competitorPanel(fromSerp = null) {
     const columns = [['position', 'Место'], ['url', 'URL'], ['state', 'Статус'], ['status', 'HTTP'], ['title', 'Title'],
       ['words', 'Слов'], ['local_words', 'Слов у нас'], ['headings_total', 'H1–H6'], ['internal', 'Внутренние'],
       ['external', 'Внешние'], ['images', 'Фото'], ['missing_alt', 'Без alt'], ['viewport', 'Viewport'], ['structured', 'JSON-LD'],
-      ['language', 'Язык'], ['technology', 'Технологии'], ['download_ms', 'HTML, мс'], ['age_days', 'Возраст, дней'],
+      ['language', 'Язык'], ['technology', 'Технологии'], ['download_ms', 'HTML, мс'], ['attempts', 'Попыток PNG'], ['image_error', 'Причина сбоя PNG'],
+      ['phone_overflow', '390 px · переполнение'], ['phone_small', 'Мелкий текст'], ['phone_targets', 'Цели < 44 px'],
+      ['phone_covered', 'Перекрытия'], ['age_days', 'Возраст, дней'],
       ['backlinks', 'Обратные ссылки'], ['backlink_day', 'Дата ссылок'], ['address', 'Конечный URL'], ['created', 'Дата UTC']];
     const table = element('table');
     const head = table.createTHead().insertRow();
@@ -255,7 +439,7 @@ async function competitorPanel(fromSerp = null) {
     const body = table.createTBody();
     for (const item of study.rows) {
       const row = body.insertRow();
-      const values = columns.map(([key]) => key === 'state' ? labels[item.state] : metric(item[key]));
+      const values = columns.map(([key]) => key === 'state' ? labels[item.state] : metric(key === 'image_error' ? frameIssues[item[key]] : item[key]));
       csv.push([context.textContent, ...values, item.changed?.join(', ') || '']);
       for (const value of values) row.insertCell().textContent = value;
       if (item.snapshot && !running) {
@@ -266,6 +450,11 @@ async function competitorPanel(fromSerp = null) {
     }
     const download = studyCSV('Скачать исследование CSV', 'study.csv', csv);
     display.replaceChildren(download, table);
+    if (ok.length && !running) {
+      const report = element('button', 'Анализ этого исследования');
+      report.onclick = () => patterns('url', study.id).catch(fail);
+      display.prepend(report);
+    }
     if (errors.length && !running) {
       const retry = element('button', 'Новая очередь из ошибок');
       retry.onclick = () => { urls.value = errors.map(item => item.url).join('\n'); create.click(); };
@@ -289,7 +478,7 @@ async function competitorPanel(fromSerp = null) {
   start.onclick = async () => {
     if (!current || running) return;
     const config = current.options;
-    const extras = [config.site_files && 'robots.txt и sitemap.xml', config.rdap && 'RDAP',
+    const extras = [config.site_files && 'robots.txt и sitemap.xml', config.rdap && 'RDAP', config.styles && 'таблицы CSS с того же сайта',
       config.width && 'снимок ' + config.width + ' px'].filter(Boolean);
     if (!confirm('Запросить оставшиеся адреса из сохранённой очереди (' + current.rows.filter(pending).length + ')? ' + extras.join(', '))) return;
     stopped = false;
@@ -410,7 +599,7 @@ async function competitorPanel(fromSerp = null) {
   }
 
   async function request(endpoint, data, upload) {
-    scan.disabled = compareFile.disabled = references.disabled = history.disabled = true;
+    analyze.disabled = scan.disabled = compareFile.disabled = references.disabled = history.disabled = true;
     display.replaceChildren();
     summary.textContent = 'Обработка…';
     try {
@@ -420,7 +609,7 @@ async function competitorPanel(fromSerp = null) {
       else if (!Array.isArray(result)) report(result);
       else timeline(result);
     } catch (error) { summary.textContent = error.message; }
-    finally { scan.disabled = compareFile.disabled = references.disabled = history.disabled = false; }
+    finally { controlsState(); }
   }
 
   scan.onclick = () => request('competitors/scan', {page: slug, ...settings()});

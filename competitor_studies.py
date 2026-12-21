@@ -60,6 +60,8 @@ def create(db, project, data):
     options = dict(width=data.get('width', 0), rdap=data.get('rdap') is True, site_files=data.get('site_files') is True)
     if type(options['width']) is not int or options['width'] not in (0, 390, 768, 1366):
         raise ValueError('Выберите ширину снимка.')
+    if data.get('styles') is True and options['width']:
+        options['styles'] = True
     study = dict(id=uuid4().hex, created=datetime.now(UTC).isoformat(), project=project['id'],
                  revision=project['revision'], page=slug, options=options, serp=context,
                  rows=[dict(url=url, state='pending', position=positions.get(url)) for url in urls])
@@ -87,7 +89,12 @@ def load(db, project, ident):
 def result_fields(saved):
     keys = ('address', 'status', 'title', 'words', 'internal', 'external', 'images', 'missing_alt', 'structured',
             'viewport', 'technology', 'download_ms', 'age_days', 'backlinks', 'backlink_day', 'language', 'headings_total')
+    image = saved.get('image') or {}
+    phone = next((row for row in image.get('profiles', []) if row['width'] == 390), {})
     return dict({key: saved['public'].get(key) for key in keys}, snapshot=saved['snapshot'],
+                attempts=image.get('attempts'), image_error=image.get('reason') or image.get('measurement_error'),
+                phone_overflow=phone.get('overflow'), phone_small=phone.get('small'),
+                phone_targets=phone.get('small_targets'), phone_covered=phone.get('covered'),
                 created=saved['created'], changed=saved['changed'], has_previous=saved['has_previous'],
                 local_words=saved['local']['words'], screenshot=bool((saved.get('image') or {}).get('width')))
 

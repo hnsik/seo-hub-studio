@@ -5998,6 +5998,155 @@ class BrowserTests(unittest.TestCase):
             expect(panel.get_by_role('heading', name='Earliest observation')).to_be_visible()
             browser.close()
 
+    def test_reference_layout_profiles_coverage_and_export(self):
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            launcher = os.environ.get('STUDIO_CHROMIUM')
+            worker = os.environ.get('STUDIO_CAPTURE_CHROMIUM') or launcher or tools.chromium.executable_path
+            browser = tools.chromium.launch(executable_path=launcher)
+            page = browser.new_page(viewport={'width': 1440, 'height': 1100}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.locator('#competitors').click()
+            panel = page.get_by_role('dialog')
+            panel.get_by_text('Исследования · до 50 URL').click()
+            with patch('competitors.fetch_html') as remote:
+                panel.get_by_role('button', name='Добавить 17 адресов из ТЗ').click()
+                expect(panel.get_by_role('status')).to_contain_text('Добавлено 17')
+                self.assertEqual(len(panel.get_by_label('По одному URL на строку').input_value().splitlines()), 17)
+                remote.assert_not_called()
+            panel.get_by_text('Исследования · до 50 URL').click()
+            panel.get_by_text('Снимок экрана и дополнительные проверки', exact=True).click()
+            panel.get_by_label('Снимок первого экрана').select_option('390')
+            panel.get_by_label('Загрузить CSS этого сайта').check()
+            panel.get_by_label('Публичный URL для сравнения').fill('https://demo.vercel.app/')
+            html = b"""<title>Routes</title><style>
+                body {font: 16px sans-serif} button {width:60px;height:48px;font-size:16px}
+                @media(max-width: 500px){ p {font-size:11px;width:720px} button {width:25px;height:25px}
+                h2{display:none} .cover{position:fixed;inset:0;z-index:30} }
+                </style><link rel="stylesheet" href="https://demo.vercel.app/css"><h1>Explore</h1>
+                <p>Pick a trail</p><button>Go</button><h2>Map</h2><div class="cover"></div>"""
+            with patch.dict(os.environ, STUDIO_CAPTURE_CHROMIUM=worker), patch('importer.fetch_resource') as network:
+                panel.get_by_label('Сохранённый HTML в UTF-8').set_input_files(
+                    dict(name='trails.html', mimeType='text/html', buffer=html))
+                panel.get_by_role('button', name='Сравнить файл').click()
+                panel.get_by_text('Проверка вёрстки · 3 ширины').click(timeout=65000)
+                network.assert_not_called()
+            with page.expect_download() as downloaded:
+                panel.get_by_role('button', name='Скачать замеры CSV').click()
+            import csv
+            with downloaded.value.path().open(encoding='utf-8-sig', newline='') as stream:
+                phone, tablet, desktop = csv.DictReader(stream)
+            self.assertGreater(int(phone['Переполнение, px']), 0)
+            self.assertEqual([phone[k] for k in ('Тексты < 14 px', 'Цели < 44 px', 'Перекрыты', 'Скрытые заголовки')], ['1'] * 4)
+            self.assertEqual([tablet['Переполнение, px'], desktop['Цели < 44 px']], ['0', '0'])
+            page.reload()
+            page.locator('#competitors').click()
+            panel.get_by_role('button', name='Анализ референсов').click()
+            panel.get_by_role('button', name='Файлы HTML').click()
+            expect(panel.get_by_role('status')).to_contain_text('переполнение · 1')
+            expect(panel.locator('.reference-groups')).to_contain_text('Vercel')
+            panel.get_by_role('button', name='Мобильная версия', exact=True).click()
+            with page.expect_download() as downloaded:
+                panel.get_by_role('button', name='Скачать сравнение референсов CSV').click()
+            with downloaded.value.path().open(encoding='utf-8-sig', newline='') as stream:
+                row, = csv.DictReader(stream)
+            self.assertEqual(row['Платформа'], 'Vercel')
+            self.assertEqual(row['Переполнение, px'], phone['Переполнение, px'])
+            self.assertEqual(row['Источник'], 'html')
+            browser.close()
+
+    def test_domain_timeline_batch_and_private_marks_reopen(self):
+        from test_domain_evidence import NAME, entry
+        from domain_archive import CDX
+
+        def request(url, types, size, **kwargs):
+            if url.startswith(CDX):
+                rows = [['timestamp','original']] + [[entry(year)['timestamp'],entry(year)['original']] for year in [2018,2022]]
+                return json.dumps(rows).encode(),url,'utf-8'
+            html = ('<title>=Map</title><h1>Coast lighthouse water</h1>' if '2022' in url
+                    else '<title>Tea</title><h1>Coffee brewery plants</h1>')
+            return html.encode(),url,'utf-8'
+
+        with (TemporaryDirectory() as directory, patch('domain_archive.fetch_resource',side_effect=request) as service,
+              browser_server(directory) as server, sync_playwright() as tools):
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width':1420,'height':1024},accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            panel = page.get_by_role('dialog',name='Поиск домена')
+
+            def open_panel():
+                page.get_by_role('button',name='Поиск домена',exact=True).click()
+                panel.get_by_text('История домена',exact=True).click()
+                panel.get_by_text('Сравнение по годам',exact=True).click()
+
+            open_panel()
+            panel.get_by_label('Домен для истории').fill(NAME)
+            panel.get_by_label('Названия для сверки').fill('Blue Harbor\nPrivate trademark')
+            panel.get_by_role('button',name='Получить историю Wayback').click()
+            expect(panel.get_by_text('Промежутки без сведений · 2019–2021')).to_be_visible()
+            expect(panel.get_by_text('Совпало имя · Blue Harbor',exact=False)).to_be_visible()
+            batch = panel.get_by_role('button', name='Изучить следующие снимки')
+            page.once('dialog',lambda prompt:prompt.dismiss())
+            batch.click()
+            self.assertEqual(service.call_count,1)
+            page.once('dialog',lambda prompt:prompt.accept())
+            batch.click()
+            expect(panel.get_by_text('Проверьте смену тематики.',exact=False)).to_be_visible()
+            expect(batch).to_be_disabled()
+            page.reload()
+            open_panel()
+            panel.get_by_label('Домены в этом проекте').select_option(NAME)
+            expect(panel.get_by_label('Названия для сверки')).to_have_value('')
+            expect(panel.get_by_text('Проверьте смену тематики.',exact=False)).to_be_visible()
+            with page.expect_download() as saved:
+                panel.get_by_role('button',name='Скачать историю домена CSV').click()
+            text = saved.value.path().read_text('utf-8-sig')
+            self.assertIn("'=Map", text)
+            self.assertNotIn('Private trademark', text)
+            self.assertEqual(service.call_count,3)
+            browser.close()
+
+    def test_removed_sitemap_path_confirmation_and_reopen(self):
+        from test_reference_analysis import URL, HTML
+        import competitors
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440,'height': 1024})
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            ident = page.evaluate('state.project.id')
+            with server.store.connect() as db:
+                for paths in [['/old','/here'],['/here']]:
+                    data = competitors.summarize(HTML, URL)
+                    data['sitemap'] = dict(paths=paths, complete=True)
+                    competitors.store_snapshot(db,ident,URL,dict(input='url',public=data))
+            panel = page.get_by_role('dialog')
+
+            def compare():
+                page.locator('#competitors').click()
+                panel.get_by_label('Публичный URL для сравнения').fill(URL)
+                panel.get_by_role('button',name='История URL').click()
+                panel.get_by_role('button',name='Показать различия').click()
+                panel.get_by_text('Доступность исчезнувших путей').click()
+
+            def missing(address,kind,limit,**kwargs):
+                kwargs['observation']['status']=410
+                kwargs['status_chain'].append(410)
+
+            with patch('competitor_paths.fetch_resource',side_effect=missing) as request:
+                compare()
+                button = panel.get_by_role('button',name='Проверить выбранный путь')
+                page.once('dialog',lambda prompt:prompt.dismiss())
+                button.click()
+                request.assert_not_called()
+                page.once('dialog',lambda prompt:prompt.accept())
+                button.click()
+                expect(panel.get_by_text('Страница не найдена',exact=True)).to_be_visible()
+                page.reload()
+                compare()
+                expect(panel.get_by_text('410',exact=True)).to_be_visible()
+                request.assert_called_once()
+            browser.close()
+
 
 if __name__ == '__main__':
     unittest.main()

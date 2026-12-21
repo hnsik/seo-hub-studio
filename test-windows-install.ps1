@@ -127,6 +127,20 @@ function Test-InstalledEditor {
     $study = Invoke-RestMethod -Method Post -Uri "$origin/api/competitors/create" -Headers $headers `
         -Body ($queueArgs | ConvertTo-Json -Compress) -ContentType 'application/json' -TimeoutSec 10
     if ($study.rows[0].state -ne 'pending' -or $study.rows[0].position -ne 3) { throw 'Invalid research queue.' }
+    $refList = Invoke-RestMethod -Method Post -Uri "$origin/api/competitors/reference-list" -Headers $headers `
+        -Body $indexOptions -ContentType 'application/json' -TimeoutSec 10
+    if ($refList.Count -ne 17) { throw 'The reference preset must have 17 entries.' }
+    $probeUrl = [Uri]::EscapeDataString('https://walk.vercel.app/guide')
+    $probeFrame = Invoke-RestMethod -Method Post -Uri "$origin/api/competitors/file?id=$($page.id)&url=$probeUrl" -Headers $headers `
+        -Body '<header><h1>Trail</h1></header><footer>Contact</footer>' -ContentType 'text/html' -TimeoutSec 10
+    $refArgs = @{id=$page.id;source='html'} | ConvertTo-Json -Compress
+    $refReport = Invoke-RestMethod -Method Post -Uri "$origin/api/competitors/patterns" -Headers $headers `
+        -Body $refArgs -ContentType 'application/json' -TimeoutSec 10
+    if ($refReport.rows[0].platform -ne 'Vercel' -or $refReport.rows[0].blocks.footer -ne 1) { throw 'Invalid reference comparison.' }
+    $historyArgs = @{id=$page.id;name='city-trails.example';marks='Trails'} | ConvertTo-Json -Compress
+    $historyCheck = Invoke-RestMethod -Method Post -Uri "$origin/api/domain-archive/timeline" -Headers $headers `
+        -Body $historyArgs -ContentType 'application/json' -TimeoutSec 10
+    if ($historyCheck.matches[0].kind -ne 'part' -or $historyCheck.rows.Count -ne 0) { throw 'Invalid local brand comparison.' }
     $complianceBody = @{id=$page.id; country='GB'} | ConvertTo-Json -Compress
     $review = Invoke-RestMethod -Method Post -Uri "$origin/api/compliance" -Headers $headers -Body $complianceBody -ContentType 'application/json'
     if ($review.categories.Count -ne 9) { throw 'The compliance categories are incomplete.' }
@@ -473,6 +487,10 @@ Path(sys.argv[1]).write_bytes(example_font())
             -Headers $copyHeaders -Body (@{id=($trafficKey | ConvertFrom-Json).id; study=$copyStudies[0].id} | ConvertTo-Json -Compress) `
             -ContentType 'application/json' -TimeoutSec 10
         if ($copyStudy.rows[0].state -ne 'pending' -or $copyStudy.rows[0].position -ne 3) { throw 'Invalid restored study.' }
+        $refArgs = @{id=($trafficKey | ConvertFrom-Json).id;source='html'} | ConvertTo-Json -Compress
+        $refHistory = Invoke-RestMethod -Method Post -Uri "$restoredOrigin/api/competitors/patterns" -Headers $copyHeaders `
+            -Body $refArgs -ContentType 'application/json' -TimeoutSec 10
+        if (!($refHistory.rows | Where-Object platform -eq 'Vercel')) { throw 'Reference metadata was lost after profile transfer.' }
         $copyMonitor = Invoke-RestMethod -Uri "$restoredOrigin/api/games/trends?game=$($game.id)" -TimeoutSec 10
         if ($copyMonitor.report.history[0].value -ne 56) { throw 'The restored profile lost its saved game research.' }
     } finally {

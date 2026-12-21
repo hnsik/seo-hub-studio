@@ -3,11 +3,11 @@
 2 trends.py trends:interest_periods trends:recurring_peaks
 3 keyword_research.py keyword_research search_intent:xlsx http:structure_plan
 4 cluster_plans.py cluster_plans keywords:clusters_variants browser:saved_cluster
-5 competitors.py competitors seo_reviews:reference_summary competitor_studies browser:serp_period_to validation:check_competitors
+5 competitors.py competitors seo_reviews:reference_summary competitor_studies browser:serp_period_to validation:check_competitors reference_analysis:retry browser:reference_layout validation:check_reference_evidence
 6 serp_archive.py serp_archive:persist serp_archive:comparison competitor_studies:period browser:serp_backdated browser:serp_period_to
 7 content_gap.py seo_reviews:topic
 8 domain_finder.py domain_finder browser:domain_finder
-9 domain_archive.py domain_archive
+9 domain_archive.py domain_archive domain_evidence browser:domain_timeline validation:check_reference_evidence
 10 web/editor.js core browser:editor_and_mobile
 11 user_templates.py user_templates browser:template_library
 12 ai_content.py ai_content http:ai_draft
@@ -24,7 +24,7 @@
 23 finance.py finance api_spend browser:finance_budget
 24 studio_agent.py studio_agent browser:agent_
 25 compliance.py compliance browser:compliance_review
-26 import_capture.py import_capture seo_reviews:reference_summary browser:imported_html_pngs import_frames
+26 reference_analysis.py import_capture seo_reviews:reference_summary browser:imported_html_pngs import_frames reference_analysis:patterns browser:reference_layout validation:check_reference_evidence
 27 cluster_plans.py cluster_plans browser:saved_cluster browser:site_center
 28 block_catalog.py block_catalog browser:native_table validation:check_block_library
 29 site_wizard.py site_wizard browser:wizard_review validation:check_mobile_first
@@ -78,7 +78,7 @@
 77 game_monitor.py game_discovery:monitor game_discovery:follow_new
 78 research.py research:comparison_survives browser:geo_comparison
 79 keyword_research.py keyword_research:threshold browser:keyword_research
-80 competitors.py competitors:reports_changes competitor_studies:history competitor_studies:inventory browser:competitor_history validation:check_competitors
+80 competitors.py competitors:reports_changes competitor_studies:history competitor_studies:inventory browser:competitor_history validation:check_competitors reference_analysis:removed_paths browser:removed_sitemap
 81 serp_archive.py serp_archive:persists browser:serp_archive
 82 search_intent.py search_intent browser:search_intent
 83 trends.py trends:click_scenarios browser:period_trends

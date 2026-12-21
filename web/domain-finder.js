@@ -100,7 +100,7 @@ $('domain-finder').onclick = () => {
     try {
       const listed = names.value.split(/\r?\n/).map((value) => value.trim()).filter(Boolean);
       const request = withRegistrar
-        ? {names: listed, account: account.value.trim(), token: token.value.trim()} : {names: listed};
+        ? {names: listed, account: account.value.trim(), token: token.value.trim()} : {names: listed, id: projectId};
       const report = await api('domain-finder/' + (withRegistrar ? 'registrar' : 'check'), request);
       render(report);
       status.textContent = 'Проверено ' + new Date(report.checked).toLocaleString('ru');
@@ -132,7 +132,165 @@ $('domain-finder').onclick = () => {
   dates.disabled = analyze.disabled = true;
   archive.append(element('summary', 'История домена'), field('Домен для истории', historicalName),
     loadArchive, archiveStatus, field('Снимок от', dates), analyze, snapshot, trademark);
+  const timeline = element('details', undefined, 'study-options');
+  const known = element('select');
+  const brands = element('textarea');
+  brands.rows = 3;
+  brands.maxLength = 10000;
+  brands.placeholder = 'По одному названию на строку';
+  const review = element('button', 'Собрать отчёт по домену');
+  const collect = element('button', 'Изучить следующие снимки');
+  const stop = element('button', 'Остановить');
+  const controls = element('div', undefined, 'segments');
+  const results = element('div');
+  const progress = element('p');
+  progress.setAttribute('aria-live', 'polite');
+  controls.append(review, collect, stop);
+  let sequence = 0, paused = false, running = false, pending = [];
+  stop.disabled = collect.disabled = true;
+  timeline.append(element('summary', 'Сравнение по годам'), field('Домены в этом проекте', known),
+    field('Названия для сверки с доменом', brands),
+    element('small', 'Список сопоставляется локально и не сохраняется. Совпадения частей имени требуют проверки в реестрах товарных знаков.'),
+    controls, progress, results);
+  if (projectId) archive.append(timeline);
+  async function refreshNames() {
+    if (!projectId) return;
+    const rows = await api('domain-archive/names', {id: projectId});
+    const previous = known.value;
+    known.replaceChildren(new Option('Указать домен выше', ''), ...rows.map(name => new Option(name, name)));
+    if (rows.includes(previous)) known.value = previous;
+  }
+  timeline.ontoggle = () => {
+    if (!timeline.open) return;
+    refreshNames().catch(error => { progress.textContent = error.message; });
+    if (historicalName.value.trim()) review.click();
+  };
+  function resetTimeline() {
+    sequence++;
+    paused = true;
+    results.replaceChildren();
+    progress.textContent = '';
+    pending = [];
+    collect.disabled = true;
+    known.value = '';
+  }
+  known.onchange = () => {
+    if (!known.value) return;
+    const name = known.value;
+    historicalName.value = name;
+    historicalName.oninput();
+    known.value = name;
+    review.click();
+  };
+  function comparison(data) {
+    const content = element('div', undefined, 'serp-detail');
+    const registration = data.registration;
+    content.append(element('h3', data.name));
+    if (registration) {
+      const item = registration.value;
+      content.append(element('p', 'Последняя проверка · ' + registration.attempted + ' · ' + (states[registration.status] || registration.status)));
+      if (item) content.append(element('p', [item.provider, registration.observed, item.registrar,
+        item.registered && 'Регистрация ' + item.registered, item.expiration && 'Срок до ' + item.expiration,
+        item.http && 'HTTP ' + item.http, item.source].filter(Boolean).join(' · ')));
+    } else content.append(element('p', 'Для данных регистрации проверьте этот домен на панели RDAP выше.'));
+    if (data.index) content.append(element('p', 'Индекс Wayback · ' + data.index.attempted + ' · ' +
+      ({found:'получен', empty:'нет записей', unavailable:'недоступен'}[data.index.status] || 'нет данных')));
+    if (data.index?.status === 'unavailable' && data.index.observed) {
+      content.append(element('p', 'Показаны прошлые данные индекса от ' + data.index.observed));
+    }
+    if (data.gaps.length) content.append(element('p', 'Промежутки без сведений · ' +
+      data.gaps.map(g => g.start === g.end ? g.start : g.start + '–' + g.end).join(', ')));
+    content.append(element('small', 'Показаны только доступные записи. Пробел в архиве не подтверждает отсутствие сайта. Истечение регистрации не гарантирует доступность домена.'));
+    if (data.backlinks.count) {
+      content.append(element('p', 'Входящие ссылки · ' + data.backlinks.count));
+      for (const row of data.backlinks.sources) {
+        content.append(element('small', [row.day, row.provider, row.scope, row.count].join(' · ')));
+      }
+    }
+    for (const item of data.matches) content.append(element('p',
+      (item.kind === 'exact' ? 'Совпало имя' : 'Совпала часть имени') + ' · ' + item.mark + ' · ' + item.label, 'warn'));
+    if (brands.value.trim() && !data.matches.length) content.append(element('p', 'Совпадений по списку нет. Проверьте сходные обозначения и права в выбранных странах.'));
+    const headers = ['Снимок UTC', 'Получено UTC', 'Статус', 'Заголовок', 'Тематика', 'Исходящих ссылок',
+      'Домены ссылок', 'Изменения', 'Наблюдения', 'Источник'];
+    const lines = [['Домен', ...headers]];
+    const table = element('table');
+    const head = table.createTHead().insertRow();
+    for (const title of headers.slice(0, -1)) head.append(element('th', title));
+    const body = table.createTBody();
+    for (const row of data.rows) {
+      const {entry, change} = row;
+      const value = entry?.value;
+      const observations = [...(value?.observations || [])];
+      const updates = [];
+      if (change) {
+        updates.push('С ' + change.previous.slice(0,10));
+        if (change.title_changed) updates.push('Изменён Title');
+        if (change.changed_topic) observations.push('Списки тематических слов не пересекаются. Проверьте смену тематики.');
+        for (const [key, label] of [['new_terms','Новые слова'],['absent_terms','Слова вне списка'],
+          ['new_hosts','Новые домены'],['absent_hosts','Домены вне списка']]) {
+          if (change[key].length) updates.push(label + ' · ' + change[key].join(', '));
+        }
+        if (change.link_change) updates.push('Изменение числа ссылок · ' + change.link_change);
+      }
+      const state = !entry ? 'Не изучен' : entry.status === 'found' ? 'Изучен' :
+        (value ? 'Сохранён предыдущий результат' : 'Недоступен');
+      const line = [row.at, entry?.observed, state, value?.title, value?.terms.join(', '), value?.outbound,
+        value?.link_hosts.map(item => item.host + ' (' + item.count + ')').join(', '),
+        updates.join(' · '), observations.join(' · '), value?.source || row.capture?.url];
+      lines.push([data.name, ...line]);
+      const tr = body.insertRow();
+      const link = element('a', row.at.slice(0,10));
+      link.href = line.at(-1);
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      tr.insertCell().append(link);
+      for (const cell of line.slice(1,-1)) tr.insertCell().textContent = cell === '' ? '—' : (cell ?? '—');
+    }
+    if (data.rows.length) {
+      const area = element('div', undefined, 'geo-table');
+      area.append(table);
+      content.append(studyCSV('Скачать историю домена CSV', 'domain-history.csv', lines), area,
+        element('small', 'Сравниваются соседние доступные снимки. Для тем и доменов используются списки до 12 позиций. Наблюдения требуют ручной проверки.'));
+    }
+    results.replaceChildren(content);
+    pending = data.rows.filter(row => row.capture && !row.entry?.value).reverse()
+      .sort((a, b) => (a.entry?.attempted || '').localeCompare(b.entry?.attempted || '')).slice(0, 10).map(row => row.capture);
+    progress.textContent = 'Дат в истории · ' + data.rows.length + ' · изучено · ' +
+      data.rows.filter(row => row.entry?.value).length + ' · в следующей группе · ' + pending.length;
+    collect.disabled = running || !pending.length;
+  }
+  async function loadTimeline() {
+    const turn = ++sequence;
+    const data = await api('domain-archive/timeline', {id: projectId, name: historicalName.value, marks: brands.value});
+    if (turn === sequence) comparison(data);
+  }
+  review.onclick = () => loadTimeline().catch(error => { progress.textContent = error.message; });
+  function toggleBatch(value) {
+    running = value;
+    for (const field of [known, review, historicalName, brands, loadArchive]) field.disabled = value;
+    dates.disabled = analyze.disabled = value || !savedArchive?.captures.length;
+    collect.disabled = value || !pending.length;
+    stop.disabled = !value;
+  }
+  stop.onclick = () => { paused = true; stop.disabled = true; };
+  collect.onclick = async () => {
+    if (running || !pending.length || !confirm('Запросить из Wayback снимки для ' + historicalName.value + ' · ' + pending.length + '?')) return;
+    paused = false;
+    toggleBatch(true);
+    try {
+      for (const row of pending) {
+        if (paused || !timeline.isConnected || !$('dialog').open) break;
+        progress.textContent = 'Проверяем снимок от ' + row.at.slice(0,10);
+        await api('domain-archive/analyze', {id: projectId, name: historicalName.value,
+          original: row.original, timestamp: row.timestamp});
+      }
+      await loadTimeline();
+    } catch (error) { progress.textContent = error.message; }
+    finally { toggleBatch(false); }
+  };
+  $('dialog').addEventListener('close', () => { paused = true; sequence++; }, {once: true});
   historicalName.oninput = () => {
+    resetTimeline();
     savedArchive = null;
     dates.replaceChildren();
     dates.disabled = analyze.disabled = true;
@@ -144,13 +302,14 @@ $('domain-finder').onclick = () => {
     loadArchive.disabled = true;
     archiveStatus.textContent = 'Запрашиваем архивные записи…';
     try {
-      const result = await api('domain-archive/history', {name});
+      const result = await api('domain-archive/history', {name, id: projectId});
       if (historicalName.value !== name) return;
       savedArchive = result;
       dates.replaceChildren(...result.captures.map((row) => new Option(new Date(row.at).toLocaleDateString('ru'), row.timestamp)));
       dates.disabled = analyze.disabled = result.captures.length === 0;
       const states = {found: 'Снимков: ' + result.captures.length, empty: 'Подходящих снимков нет', unavailable: 'Архив недоступен'};
       archiveStatus.textContent = states[result.status];
+      if (timeline.open) await loadTimeline();
     } catch (error) { archiveStatus.textContent = error.message; }
     finally { loadArchive.disabled = false; }
   };
@@ -164,6 +323,8 @@ $('domain-finder').onclick = () => {
     try {
       const report = await api('domain-archive/analyze', {id: projectId, name: source.name,
         original: entry.original, timestamp: entry.timestamp});
+      if (savedArchive !== source) return;
+      if (timeline.open) await loadTimeline();
       if (savedArchive !== source) return;
       const link = element('a', 'Открыть снимок Wayback');
       link.href = report.source;

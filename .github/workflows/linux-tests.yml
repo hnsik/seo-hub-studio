@@ -38,6 +38,7 @@ jobs:
         run: |
           python validation/check_link_library.py
           python validation/check_competitors.py
+          python validation/check_reference_evidence.py
           python validation/check_index_diagnostics.py
           python validation/check_performance_audit.py
           python validation/check_seo_report.py
