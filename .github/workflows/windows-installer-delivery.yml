@@ -13,9 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      SOURCE_RUN: '50657943720'
-      SOURCE_REVISION: 78c29bb26f26758abb554435986b490299d8b9a1
-      DRAFT_TAG: windows-validation-50657943720-delivery
+      SOURCE_RUN: '50783261873'
+      SOURCE_REVISION: 65ee25e99765c56b8f0f11b6a6e38b22ff1101ab
+      DRAFT_TAG: windows-validation-50783261873-delivery
       GH_REPO: hnsik/seo-hub-studio
     steps:
       - name: Confirm successful native validation for the exact sources
@@ -28,7 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GH_REPO/actions/runs/50657943716" |
+          gh api "repos/$GH_REPO/actions/runs/50783261859" |
             jq -e --arg sha "$SOURCE_REVISION" '.conclusion == "success" and .head_sha == $sha'
       - name: Archive the exact sources from the validated revision
         uses: actions/checkout@v4
@@ -57,7 +57,7 @@ jobs:
           git -C source archive --format=zip --prefix=SEOHubStudio/ HEAD > installer/SEOHubStudio-Source.zip
           cp validation/.github/validation/SEOHubStudio-Guide-RU.pdf installer/
           cd installer
-          echo "50a979912dc5bfdb9859ee3209010b88aecbb813e872dddf04138e9e0e2e87e0  SEOHubStudio-Guide-RU.pdf" > SEOHubStudio-Guide-RU.pdf.sha256
+          echo "5a0cef9c6a605a3f7457e833684c751f5cc0d60687e013361dddef4124bc1f18  SEOHubStudio-Guide-RU.pdf" > SEOHubStudio-Guide-RU.pdf.sha256
           sha256sum --check SEOHubStudio-Guide-RU.pdf.sha256
           unzip -tqq SEOHubStudio-Source.zip
           sha256sum SEOHubStudio-Source.zip > SEOHubStudio-Source.zip.sha256
@@ -67,8 +67,8 @@ jobs:
           stat -c '%s bytes' SEOHubStudio-Setup-x64.exe
           if ! gh release view "$DRAFT_TAG" >/dev/null 2>&1; then
             gh release create "$DRAFT_TAG" --draft --target "$SOURCE_REVISION" \
-              --title 'SEO Hub Studio 0.1.1 · Windows x64 · 78c29bb' \
-              --notes "Проверочная сборка со сводным SEO-аудитом, фильтрами замечаний, выгрузкой в CSV и переходом к исправлениям. Перед обновлением сохраните резервную копию профиля. Для установки скачайте SEOHubStudio-Setup-x64.exe. Для запуска без установки распакуйте Portable и откройте Start-Portable.cmd. Прочитайте руководство SEOHubStudio-Guide-RU.pdf. Проверены исходники $SOURCE_REVISION, запуск Windows $SOURCE_RUN. SHA-256 установщика $sha."
+              --title 'SEO Hub Studio 0.1.1 · Windows x64 · 65ee25e' \
+              --notes "Проверочная сборка с монитором индекса, сравнением снимков источников и проверкой текста с переходом к блоку. Перед обновлением сохраните резервную копию профиля. Для установки скачайте SEOHubStudio-Setup-x64.exe. Для запуска без установки распакуйте Portable и откройте Start-Portable.cmd. Прочитайте руководство SEOHubStudio-Guide-RU.pdf. Проверены исходники $SOURCE_REVISION, запуск Windows $SOURCE_RUN. SHA-256 установщика $sha."
           fi
           gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft | grep -qx true
           gh release upload "$DRAFT_TAG" SEOHubStudio-Setup-x64.exe SEOHubStudio-Setup-x64.exe.sha256 SEOHubStudio-Source.zip SEOHubStudio-Source.zip.sha256 SEOHubStudio-Guide-RU.pdf SEOHubStudio-Guide-RU.pdf.sha256 --clobber
@@ -84,7 +84,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '50657943720'
+          run-id: '50783261873'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -222,7 +222,7 @@ jobs:
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         uses: actions/checkout@v4
         with:
-          ref: 78c29bb26f26758abb554435986b490299d8b9a1
+          ref: 65ee25e99765c56b8f0f11b6a6e38b22ff1101ab
           path: requirements
           persist-credentials: false
           sparse-checkout: |
@@ -254,6 +254,11 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
         run: python validation/.github/validation/installed-seo-report.py
+      - name: Verify page selection, text feedback and offline source changes in the installed editor
+        if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python validation/.github/validation/installed-editorial.py
       - name: Reopen and export every approved public reference in the installed app
         if: ${{ !cancelled() && env.STUDIO_TEST_ORIGIN != '' }}
         env:
@@ -290,7 +295,7 @@ jobs:
           }
           Write-Output "$($references.Count - $failed.Count)/17 references compared at three sizes."
           [PSCustomObject]@{
-            tested_commit = '78c29bb26f26758abb554435986b490299d8b9a1'
+            tested_commit = '65ee25e99765c56b8f0f11b6a6e38b22ff1101ab'
             references = $references
             failed_after_retry = $failed
           } | ConvertTo-Json -Depth 3 | Set-Content (Join-Path $evidence 'summary.json') -Encoding utf8
@@ -313,7 +318,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '50657943720'
+          run-id: '50783261873'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/checkout@v4
@@ -329,11 +334,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: hnsik/seo-hub-studio
-          TAG: windows-validation-50657943720-delivery
+          TAG: windows-validation-50783261873-delivery
         shell: pwsh
         run: |
           $release = gh release view $env:TAG --json isDraft,targetCommitish | ConvertFrom-Json
-          if (!$release.isDraft -or $release.targetCommitish -ne '78c29bb26f26758abb554435986b490299d8b9a1') {
+          if (!$release.isDraft -or $release.targetCommitish -ne '65ee25e99765c56b8f0f11b6a6e38b22ff1101ab') {
               throw 'Expected an owner-only draft for the exact verified commit.'
           }
           gh release upload $env:TAG portable/SEOHubStudio-Portable-x64.zip portable/SEOHubStudio-Portable-x64.zip.sha256 --clobber
@@ -346,7 +351,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 78c29bb26f26758abb554435986b490299d8b9a1
+          ref: 65ee25e99765c56b8f0f11b6a6e38b22ff1101ab
           path: source
           persist-credentials: false
       - uses: actions/checkout@v4
@@ -376,12 +381,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: 78c29bb26f26758abb554435986b490299d8b9a1
+          ref: 65ee25e99765c56b8f0f11b6a6e38b22ff1101ab
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: '50657943720'
+          run-id: '50783261873'
           name: SEOHubStudio-Setup-x64
           path: installer
       - uses: actions/setup-python@v5
@@ -397,16 +402,16 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $base = Join-Path $env:RUNNER_TEMP 'PreviousStudio'
-          gh release download windows-validation-50625815936-delivery --repo hnsik/seo-hub-studio --pattern SEOHubStudio-Setup-x64.exe --dir $base
+          gh release download windows-validation-50657943720-delivery --repo hnsik/seo-hub-studio --pattern SEOHubStudio-Setup-x64.exe --dir $base
           $earlier = Join-Path $base 'SEOHubStudio-Setup-x64.exe'
-          if ((Get-FileHash $earlier -Algorithm SHA256).Hash -ne '591044ccc0a0cfce58bf1e92204f842e068bc6da27f8d0bbab9aea0ab8104a0c') {
-            throw 'Previous 288f654 installer digest mismatch.'
+          if ((Get-FileHash $earlier -Algorithm SHA256).Hash -ne 'a2669425278854e1aa0da41c5130cf5f80b7a8e7b95fd5b3fbc1ba0a4f1e3c58') {
+            throw 'Previous 78c29bb installer digest mismatch.'
           }
           $current = (Resolve-Path installer/SEOHubStudio-Setup-x64.exe).Path
           $expected = (Get-Content "$current.sha256").Split(' ')[0]
           if ((Get-FileHash $current -Algorithm SHA256).Hash -ne $expected) { throw 'Candidate installer digest mismatch.' }
           "STUDIO_BASELINE_INSTALLER=$earlier" >> $env:GITHUB_ENV
-      - name: Upgrade from 288f654 to 78c29bb and verify preservation after uninstall
+      - name: Upgrade from 78c29bb to 65ee25e and verify preservation after uninstall
         shell: pwsh
         run: |
           if (!$env:STUDIO_BASELINE_INSTALLER) { throw 'Missing verified baseline' }
