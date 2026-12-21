@@ -165,3 +165,53 @@ def screenshot(db, project, ident):
     if not row['image_type']:
         raise KeyError('Изображение не добавлено.')
     return row['image'], IMAGE_TYPES[row['image_type']]
+
+
+def period(db, project, ident, start):
+    """Compare matching observations up to this exact record, including same-day captures."""
+    row = archive_row(db, project, ident, 'day,created,info')
+    info = json.loads(row['info'])
+    if start == '':
+        start = '0001-01-01'
+    if (not isinstance(start, str) or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', start)
+            or date.fromisoformat(start) > date.fromisoformat(row['day'])):
+        raise ValueError('Начальная дата должна быть не позднее снимка.')
+    if not info['result_count']:
+        raise ValueError('В выбранном снимке нет таблицы результатов.')
+    observations = db.execute("""
+        SELECT day,results FROM serp_archive
+        WHERE project=? AND search_key=? AND day>=? AND (day,created,id)<=(?,?,?)
+          AND json_extract(info,'$.engine')=? AND json_extract(info,'$.geo')=?
+          AND json_extract(info,'$.language')=? AND json_extract(info,'$.device')=?
+          AND json_extract(info,'$.source')=? AND json_extract(info,'$.result_count')>0
+        ORDER BY day DESC,created DESC,id DESC LIMIT 501
+    """, (project, info['query'].casefold(), start, row['day'], row['created'], ident,
+          *(info[key] for key in ('engine', 'geo', 'language', 'device', 'source'))))
+    domains, days, types = {}, set(), Counter()
+    count = 0
+    for observation in observations:
+        count += 1
+        if count > 500:
+            raise ValueError('В периоде более 500 снимков. Выберите более позднюю начальную дату.')
+        day = observation['day']
+        days.add(day)
+        results = json.loads(observation['results'])
+        types.update(item['kind'] for item in results)
+        seen = set()
+        for item in results:
+            domain, pos = item['domain'], item['position']
+            if item['kind'] != 'organic' or domain in seen:
+                continue
+            seen.add(domain)
+            entry = domains.setdefault(domain, dict(domain=domain, best=pos, appearances=0, top10=0,
+                                                     last_seen=day, after=None, leader=''))
+            entry.update(best=min(entry['best'], pos), appearances=entry['appearances'] + 1,
+                         top10=entry['top10'] + int(pos <= 10), first_seen=day, before=pos, first_index=count)
+            if count == 1:
+                entry.update(after=pos, leader=item['url'])
+    for entry in domains.values():
+        if entry.pop('first_index') != count:
+            entry['before'] = None
+        entry['delta'] = entry['before'] - entry['after'] if entry['before'] and entry['after'] else None
+    return dict(start=min(days), end=max(days), count=count, days=len(days), rows=list(domains.values()),
+                types={kind: types[kind] for kind in KINDS})

@@ -3,6 +3,9 @@ from collections import Counter
 from datetime import UTC, datetime
 from hashlib import sha256
 import json
+from time import monotonic
+
+import competitor_evidence as evidence
 from urllib.parse import urljoin, urlsplit
 from uuid import uuid4
 
@@ -28,13 +31,39 @@ class Scan(Document):
         self.technology = set()
         self.structure = Counter()
         self.structured = False
+        self.elements = sha256()
+        self.design = sha256()
+        self.in_style = False
+        self.counts = Counter()
+        self.references = {'internal': {}, 'external': {}}
+        self.media = []
+        self.alternate_urls = {}
+
+    def handle_data(self, data):
+        super().handle_data(data)
+        if self.in_style:
+            self.design.update(data.strip().encode())
+
+    def handle_endtag(self, tag):
+        super().handle_endtag(tag)
+        if tag == 'style':
+            self.in_style = False
+        if not self.hidden:
+            self.elements.update(f'</{tag}>'.encode())
 
     def destination(self, href):
         try:
             target = urlsplit(urljoin(self.address, href))
         except ValueError:
             return
-        if target.scheme not in ('http', 'https') or target.hostname != self.origin.hostname:
+        path = evidence.public_path(self.address, href)
+        if not path:
+            return
+        kind = 'internal' if target.hostname == self.origin.hostname else 'external'
+        self.counts[kind] += 1
+        if len(self.references[kind]) < 100:
+            self.references[kind][path] = True
+        if kind == 'external':
             return
         if target.path == self.origin.path and target.query == self.origin.query:
             if target.fragment:
@@ -45,12 +74,22 @@ class Scan(Document):
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
         data = dict(attrs)
+        if tag == 'style':
+            self.in_style = True
+        if not self.hidden:
+            self.elements.update(f'<{tag}>'.encode())
+        if data.get('class') or data.get('style'):
+            self.design.update(json.dumps([tag, data.get('class'), data.get('style')]).encode())
+        if tag == 'link' and 'stylesheet' in (data.get('rel') or '').lower().split():
+            self.design.update((data.get('href') or '').encode())
         if tag == 'script' and (data.get('type') or '').strip().lower() == 'application/ld+json':
             self.structured = True
         if tag == 'link' and data.get('href') and 'alternate' in (data.get('rel') or '').lower().split():
             language = (data.get('hreflang') or '').strip().lower()
             if language and len(language) <= 35 and language.replace('-', '').isalnum():
                 self.languages.add(language)
+                if len(self.alternate_urls) < 50:
+                    self.alternate_urls[language] = evidence.public_path(self.address, data['href'])
         if tag in ('link', 'script', 'img'):
             path = data.get('src') or data.get('href') or ''
             if '/wp-content/' in path:
@@ -73,6 +112,9 @@ class Scan(Document):
                 self.destination(data['href'])
             elif tag == 'img':
                 self.image_count += 1
+                if len(self.media) < 50:
+                    self.media.append(dict(src=evidence.public_path(self.address, data.get('src')),
+                                           alt=(data.get('alt') or '')[:240] if 'alt' in data else None))
                 self.no_alt += int('alt' not in data)
 
 def parse_html(html, address):
@@ -92,6 +134,10 @@ def parse_html(html, address):
         'canonical': canonical if external(canonical) else '', 'viewport': scan.viewport, 'robots': scan.robots,
         'headings': headings[:40], 'headings_total': len(headings), 'words': len(words),
         'links': scan.link_count, 'images': scan.image_count, 'missing_alt': scan.no_alt,
+        'internal': scan.counts['internal'], 'external': scan.counts['external'],
+        'internal_urls': list(scan.references['internal']), 'external_urls': list(scan.references['external']),
+        'alternate_urls': scan.alternate_urls, 'media': scan.media,
+        'structure': scan.elements.hexdigest(), 'design': scan.design.hexdigest(),
         'fingerprint': sha256(' '.join(words).encode()).hexdigest(),
         'terms': dict(candidates.most_common(200)),
         'language': scan.lang, 'alternates': ', '.join(sorted(scan.languages)),
@@ -111,6 +157,12 @@ def create_tables(db):
     )''')
     db.execute('''CREATE INDEX IF NOT EXISTS competitor_by_project ON competitor_snapshots
                   (project_id,requested,created DESC)''')
+
+    db.execute('''CREATE TABLE IF NOT EXISTS competitor_images(snapshot TEXT PRIMARY KEY, png BLOB NOT NULL)''')
+    db.execute('''CREATE TABLE IF NOT EXISTS competitor_failures(
+        project TEXT NOT NULL, requested TEXT NOT NULL, created TEXT NOT NULL, status INTEGER)''')
+    db.execute('CREATE INDEX IF NOT EXISTS competitor_failures_recent ON competitor_failures(project,created)')
+
 
 def search(db, project_id, address):
     if not isinstance(address, str) or len(address) > 2000:
@@ -132,7 +184,7 @@ def export_plan(db, project, snapshot):
     return content_gap.plan_csv(dict(report, created=row['created']))
 
 
-def capture(project, directory, raw, file=None):
+def capture(project, directory, raw, file=None, *, observation=None):
     address, slug = raw.get('url'), raw.get('page', '')
     if not isinstance(address, str) or len(address) > 2000 or not isinstance(slug, str):
         raise ValueError('Укажите публичный адрес страницы.')
@@ -140,8 +192,14 @@ def capture(project, directory, raw, file=None):
     if not external(address):
         raise ValueError('Введите публичный HTTP(S)-адрес.')
     ours, _ = render(project, directory, slug=slug)
+    if type(raw.get('width', 0)) is not int or raw.get('width', 0) not in (0, 390, 768, 1366):
+        raise ValueError('Выберите ширину снимка.')
     if file is None:
-        html, final_url = fetch_html(address)
+        if observation is None:
+            observation = {}
+        start = monotonic()
+        html, final_url = fetch_html(address, observation=observation)
+        elapsed = round((monotonic() - start) * 1000)
     else:
         try:
             html = file.decode('utf-8-sig')
@@ -150,6 +208,7 @@ def capture(project, directory, raw, file=None):
         final_url = address
     local_page = page_data(project, slug)
     public_doc, public = parse_html(html, final_url)
+    public['sections'] = evidence.sections(public_doc.rows)
     if not public_doc.rows and not public_doc.title.strip():
         raise ValueError('В HTML отсутствует распознаваемое содержимое.')
     name = (slug or 'index') + '.html'
@@ -159,17 +218,47 @@ def capture(project, directory, raw, file=None):
                                    language, local_page['lang'])
     gap = [{'term': term, 'count': count} for term, count in public['terms'].items()
            if count >= 2 and term not in local['terms']]
-    return address, dict(public=public, local=local, missing_terms=gap[:20], coverage=coverage,
-                         input='url' if file is None else 'html', page=name, revision=project['revision'])
+    report = dict(public=public, local=local, missing_terms=gap[:20], coverage=coverage,
+                  input='url' if file is None else 'html', page=name, revision=project['revision'])
+    if file is None:
+        public.update(status=observation.get('status'), headers_ms=observation.get('headers_ms'),
+                      download_ms=elapsed, x_robots=observation.get('robots', ''))
+        if raw.get('site_files') is True:
+            public.update(evidence.site_files(final_url))
+        if raw.get('rdap') is True:
+            public.update(evidence.registration(final_url))
+    if raw.get('width'):
+        report['image'], report['_png'] = evidence.capture_image(html, raw['width'])
+    return address, report
+
+TRACKED = {
+    'title': 'Title', 'description': 'Description', 'canonical': 'Canonical', 'robots': 'Robots',
+    'viewport': 'Viewport', 'headings': 'Заголовки', 'fingerprint': 'Текст', 'images': 'Изображения',
+    'media': 'Источники изображений и ALT', 'structure': 'Структура', 'design': 'Оформление HTML и CSS',
+    'address': 'Конечный адрес', 'internal_urls': 'Внутренние ссылки', 'external_urls': 'Внешние ссылки',
+    'alternate_urls': 'Hreflang', 'structured': 'JSON-LD', 'technology': 'Технологии',
+    'robots_file': 'robots.txt', 'sitemap': 'sitemap.xml', 'x_robots': 'X-Robots-Tag',
+}
+
+
+def changes(old, current):
+    labels = [label for key, label in TRACKED.items() if key in old and key in current and old[key] != current[key]]
+    if 'Текст' not in labels and evidence.section_changes(old, current):
+        labels.append('Текст')
+    return labels
+
 
 def store_snapshot(db, project_id, address, report):
-    previous = search(db, project_id, address)
-    changed = []
-    if previous:
-        old, current = previous[0]['public'], report['public']
-        fields = {'title': 'Title', 'description': 'Description', 'canonical': 'Canonical', 'robots': 'Robots',
-                  'viewport': 'Viewport', 'headings': 'Заголовки', 'fingerprint': 'Текст', 'images': 'Изображения'}
-        changed = [label for key, label in fields.items() if old[key] != current[key]]
+    previous = db.execute('''SELECT payload FROM competitor_snapshots WHERE project_id=? AND requested=?
+        AND COALESCE(json_extract(payload,'$.input'),'url')=? ORDER BY created DESC, rowid DESC LIMIT 1''',
+        (project_id, address, report.get('input', 'url'))).fetchone()
+    report = dict(report)
+    png = report.pop('_png', None)
+    public = report['public']
+    if public.get('address') and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='backlink_reports'").fetchone():
+        report['public'] = dict(public, **evidence.link_evidence(db, project_id, public['address']))
+    changed = changes(json.loads(previous['payload'])['public'], public) if previous else []
     created = datetime.now(UTC).isoformat()
     result = dict(report, changed=changed, has_previous=bool(previous))
     snapshot = uuid4().hex
@@ -178,6 +267,9 @@ def store_snapshot(db, project_id, address, report):
     db.execute('''DELETE FROM competitor_snapshots WHERE project_id=? AND id NOT IN (
                   SELECT id FROM competitor_snapshots WHERE project_id=?
                   ORDER BY created DESC, rowid DESC LIMIT 100)''', (project_id, project_id))
+    if png:
+        db.execute('INSERT INTO competitor_images VALUES (?,?)', (snapshot, png))
+    db.execute('DELETE FROM competitor_images WHERE snapshot NOT IN (SELECT id FROM competitor_snapshots)')
     return dict(result, created=created, snapshot=snapshot)
 
 
@@ -200,3 +292,56 @@ def reference_summary(db, project_id):
             row[field] = bool(public[field]) if field in public else None
         rows.append(dict(row, requested=key[0], source=key[1], created=snapshot['created']))
     return rows
+
+
+def record_failure(db, project, address, status):
+    db.execute('INSERT INTO competitor_failures VALUES (?,?,?,?)',
+               (project, address, datetime.now(UTC).isoformat(), status))
+    db.execute('''DELETE FROM competitor_failures WHERE rowid IN (
+                  SELECT rowid FROM competitor_failures WHERE project=? ORDER BY created DESC,rowid DESC
+                  LIMIT -1 OFFSET 100)''', (project,))
+
+
+def timeline(db, project, address):
+    if not isinstance(address, str) or not external(address) or len(address) > 2000:
+        raise ValueError('Укажите URL для просмотра истории.')
+    rows = db.execute('''SELECT id,created,COALESCE(json_extract(payload,'$.input'),'url') AS input,
+        json_extract(payload,'$.public.status') AS status,json_extract(payload,'$.public.title') AS title
+        FROM competitor_snapshots WHERE project_id=? AND requested=? ORDER BY created DESC,rowid DESC''',
+        (project, address))
+    items = [dict(row) for row in rows]
+    items.extend(dict(row, id=None, input='url') for row in db.execute(
+        'SELECT created,status FROM competitor_failures WHERE project=? AND requested=? ORDER BY rowid DESC',
+        (project, address)))
+    return sorted(items, key=lambda row: row['created'], reverse=True)
+
+
+def detail(db, project, snapshot):
+    if not isinstance(snapshot, str):
+        raise ValueError('Выберите снимок.')
+    row = db.execute('SELECT payload,created,requested FROM competitor_snapshots WHERE project_id=? AND id=?',
+                     (project, snapshot)).fetchone()
+    if not row:
+        raise KeyError('Снимок не найден или вышел за пределы истории.')
+    return dict(json.loads(row['payload']), created=row['created'], snapshot=snapshot, requested=row['requested'])
+
+
+def compare(db, project, first, second):
+    if first == second or not all(isinstance(key, str) for key in (first, second)):
+        raise ValueError('Выберите два разных снимка.')
+    pair = [detail(db, project, row['id']) for row in db.execute(
+        'SELECT id FROM competitor_snapshots WHERE project_id=? AND id IN (?,?) ORDER BY created,rowid',
+        (project, first, second))]
+    if len(pair) != 2:
+        raise KeyError('Снимок не найден.')
+    if len({(item['requested'], item.get('input', 'url')) for item in pair}) != 1:
+        raise ValueError('Выберите один URL и один тип источника.')
+    old, current = (item['public'] for item in pair)
+    pages = None
+    if (all(item.get('sitemap', {}).get('complete') for item in (old, current))
+            and urlsplit(old['address']).netloc == urlsplit(current['address']).netloc
+            and urlsplit(old['address']).scheme == urlsplit(current['address']).scheme):
+        a, b = (set(item['sitemap']['paths']) for item in (old, current))
+        pages = dict(added=sorted(b - a), removed=sorted(a - b))
+    return dict(before=pair[0], after=pair[1], changed=changes(old, current), pages=pages,
+                sections=evidence.section_changes(old, current), pixels=evidence.difference(db, project, pair))

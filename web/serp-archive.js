@@ -119,6 +119,57 @@ $('serp-archive').onclick = action(async () => {
       comparison.append(list.childElementCount ? list : element('p', 'Наблюдаемые позиции совпадают.'));
       detail.append(comparison);
     }
+    const period = element('details', undefined, 'study-options');
+    const start = element('input');
+    start.type = 'date';
+    start.max = record.day;
+    const run = element('button', 'Построить отчёт');
+    const bar = element('div', undefined, 'geo-fields');
+    bar.append(label('Начало периода', start), run);
+    const output = element('div');
+    period.append(element('summary', 'Динамика доменов до ' + record.day), bar,
+      element('small', 'Одинаковые запрос, поисковик, регион, язык, устройство и источник. Для домена берётся лучшая органическая позиция в каждой таблице. Прочерк означает отсутствие в выборке.'), output);
+    run.onclick = async () => {
+      run.disabled = true;
+      try {
+        const report = await api('serp-archive/period', {id: project.id, snapshot: record.id, start: start.value});
+        const grid = element('table');
+        const head = grid.createTHead().insertRow();
+        const columns = [['domain', 'Домен'], ['before', 'Начало'], ['after', 'Конец'], ['delta', 'Рост'],
+          ['best', 'Лучшая'], ['appearances', 'Снимков'], ['top10', 'В топ-10'], ['first_seen', 'Впервые'],
+          ['last_seen', 'Последний раз'], ['leader', 'Лидер в конце периода']];
+        const scope = [record.query, record.engine, record.geo, record.language, record.device, record.source,
+          report.start, report.end, report.count];
+        const csv = [['Запрос','Система','Регион','Язык','Устройство','Источник','С','По','Наблюдений',
+          ...columns.map(([,title]) => title)]];
+        for (const [,title] of columns) head.append(element('th', title));
+        const body = grid.createTBody();
+        for (const item of report.rows) {
+          const row = body.insertRow();
+          const values = columns.map(([key]) => item[key] ?? '');
+          for (const value of values) row.insertCell().textContent = value === '' ? '—' : value;
+          csv.push([...scope, ...values]);
+        }
+        const scroll = element('div', undefined, 'geo-table');
+        scroll.append(grid);
+        output.replaceChildren(element('p', report.start + ' — ' + report.end + ' · снимков ' + report.count +
+          ' · дней ' + report.days + ' · доменов ' + report.rows.length),
+          element('p', Object.entries(report.types).map(([kind, count]) => kinds[kind] + ' ' + count).join(' · ')),
+          studyCSV('Скачать динамику CSV', 'serp-domains.csv', csv), scroll);
+      } catch (error) { output.textContent = error.message; }
+      finally { run.disabled = false; }
+    };
+    detail.append(period);
+    if (domains.length) {
+      const queue = element('button', 'Подготовить исследование URL');
+      queue.onclick = async () => {
+        const closed = new Promise(resolve => $('dialog').addEventListener('close', resolve, {once: true}));
+        $('dialog').close();
+        await closed;
+        try { await competitorPanel(record); } catch (error) { status(error.message, true); }
+      };
+      detail.append(queue, element('small', 'В список попадут только органические результаты этого снимка. Адреса можно убрать до отправки запросов.'));
+    }
   }
 
   async function showDetail() {
@@ -138,7 +189,13 @@ $('serp-archive').onclick = action(async () => {
     picker.replaceChildren(...result.items.map((row) => new Option(
       [row.day, row.query, engines[row.engine], row.geo, devices[row.device], row.source].join(' · '), row.id)));
     if (!result.items.length) picker.add(new Option('Снимков нет', ''));
-    if (selected) picker.value = selected;
+    if (selected) {
+      if (!result.items.some(row => row.id === selected.id)) {
+        picker.add(new Option([selected.day, selected.query, engines[selected.engine], selected.geo,
+          devices[selected.device], selected.source].join(' · '), selected.id), 0);
+      }
+      picker.value = selected.id;
+    }
     picker.disabled = !result.items.length;
     resultFilters.replaceChildren();
     if (result.total > 20) {
@@ -180,7 +237,7 @@ $('serp-archive').onclick = action(async () => {
       const saved = await api('serp-archive/add', {id: project.id, ...data, results: positions.value, image});
       screenshot.value = positions.value = search.value = '';
       add.open = false;
-      await refresh(0, saved.id);
+      await refresh(0, saved);
       feedback.textContent = 'Снимок сохранён.';
     } catch (error) { showError(error); }
     finally { submit.disabled = false; }

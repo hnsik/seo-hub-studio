@@ -116,6 +116,17 @@ function Test-InstalledEditor {
     $trafficExport = Invoke-WebRequest -Method Post -Uri "$origin/api/analytics/segments/export" -Headers $headers `
         -Body $trafficKey -ContentType 'application/json' -TimeoutSec 10
     if ($trafficExport.Content -notmatch 'newsletter,email,35,0,69,7') { throw 'Incomplete traffic CSV.' }
+    $sample = @{id=$page.id; query='Coastal trail'; day='2026-01-01'; source='Test'; geo='PT'
+        language='pt'; device='mobile'; engine='google'; results="1|https://ad.example/|ad`n3|https://trail.example/|organic"}
+    $record = Invoke-RestMethod -Method Post -Uri "$origin/api/serp-archive/add" -Headers $headers `
+        -Body ($sample | ConvertTo-Json -Compress) -ContentType 'application/json' -TimeoutSec 10
+    $period = Invoke-RestMethod -Method Post -Uri "$origin/api/serp-archive/period" -Headers $headers `
+        -Body (@{id=$page.id; snapshot=$record.id} | ConvertTo-Json -Compress) -ContentType 'application/json' -TimeoutSec 10
+    if ($period.rows.Count -ne 1 -or $period.rows[0].domain -ne 'trail.example') { throw 'Invalid SERP period.' }
+    $queueArgs = @{id=$page.id; revision=[int]$page.revision; serp=$record.id; urls=@('https://trail.example/')}
+    $study = Invoke-RestMethod -Method Post -Uri "$origin/api/competitors/create" -Headers $headers `
+        -Body ($queueArgs | ConvertTo-Json -Compress) -ContentType 'application/json' -TimeoutSec 10
+    if ($study.rows[0].state -ne 'pending' -or $study.rows[0].position -ne 3) { throw 'Invalid research queue.' }
     $complianceBody = @{id=$page.id; country='GB'} | ConvertTo-Json -Compress
     $review = Invoke-RestMethod -Method Post -Uri "$origin/api/compliance" -Headers $headers -Body $complianceBody -ContentType 'application/json'
     if ($review.categories.Count -ne 9) { throw 'The compliance categories are incomplete.' }
@@ -455,6 +466,13 @@ Path(sys.argv[1]).write_bytes(example_font())
         if ($copyTraffic.id -ne $trafficReport.id -or $copyTraffic.totals.views -ne 69) {
             throw 'The restored profile lost its saved traffic report.'
         }
+        $copyStudies = Invoke-RestMethod -Method Post -Uri "$restoredOrigin/api/competitors/studies" `
+            -Headers $copyHeaders -Body $trafficKey -ContentType 'application/json' -TimeoutSec 10
+        if ($copyStudies[0].query -ne 'Coastal trail') { throw 'The restored profile lost the competitor study.' }
+        $copyStudy = Invoke-RestMethod -Method Post -Uri "$restoredOrigin/api/competitors/load" `
+            -Headers $copyHeaders -Body (@{id=($trafficKey | ConvertFrom-Json).id; study=$copyStudies[0].id} | ConvertTo-Json -Compress) `
+            -ContentType 'application/json' -TimeoutSec 10
+        if ($copyStudy.rows[0].state -ne 'pending' -or $copyStudy.rows[0].position -ne 3) { throw 'Invalid restored study.' }
         $copyMonitor = Invoke-RestMethod -Uri "$restoredOrigin/api/games/trends?game=$($game.id)" -TimeoutSec 10
         if ($copyMonitor.report.history[0].value -ne 56) { throw 'The restored profile lost its saved game research.' }
     } finally {

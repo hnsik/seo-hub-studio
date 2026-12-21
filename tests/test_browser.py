@@ -5875,6 +5875,129 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(server.store.get(site['id']), site)
             browser.close()
 
+    def test_competitor_history_offline_images_and_visual_changes(self):
+        from test_competitor_studies import ADDRESS, HTML
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1390, 'height': 980}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            page.locator('#competitors').click()
+            panel = page.get_by_role('dialog')
+            panel.get_by_label('Публичный URL для сравнения').fill(ADDRESS)
+            panel.get_by_text('Снимок экрана и дополнительные проверки', exact=True).click()
+            panel.get_by_label('Снимок первого экрана').select_option('390')
+            worker = os.environ.get('STUDIO_CAPTURE_CHROMIUM') or os.environ.get('STUDIO_CHROMIUM') or tools.chromium.executable_path
+            with (patch.dict(os.environ, STUDIO_CAPTURE_CHROMIUM=worker), patch('importer.fetch_resource') as network,
+                  patch('competitor_evidence.fetch_resource') as extra):
+                for title, colour in [('Walk', 'green'), ('=Updated', 'red')]:
+                    html = HTML.replace('Walk', title).replace('green', colour) + '<link rel="stylesheet" href="/ext.css">'
+                    panel.get_by_label('Сохранённый HTML в UTF-8').set_input_files(
+                        dict(name='page.html', mimeType='text/html', buffer=html.encode()))
+                    panel.get_by_role('button', name='Сравнить файл').click()
+                    expect(panel.locator('tbody tr').first.locator('td').last).to_have_text(title, timeout=45000)
+                    expect(panel.locator('figure img')).to_have_js_property('naturalWidth', 390)
+                network.assert_not_called()
+                extra.assert_not_called()
+            page.reload()
+            page.locator('#competitors').click()
+            panel.get_by_label('Публичный URL для сравнения').fill(ADDRESS)
+            panel.get_by_role('button', name='История URL').click()
+            panel.get_by_role('button', name='Показать различия').click()
+            expect(panel.get_by_role('status')).to_contain_text('Оформление HTML и CSS')
+            expect(panel.locator('.study-images img')).to_have_count(2)
+            expect(panel.get_by_text('пикселей при пороге', exact=False)).to_be_visible()
+            with page.expect_download() as downloaded:
+                panel.get_by_role('button', name='Скачать различия CSV').click()
+            self.assertIn("'=Updated", downloaded.value.path().read_text('utf-8-sig'))
+            browser.close()
+
+    def test_serp_period_to_competitor_study_pause_resume_and_export(self):
+        from test_competitor_studies import ADDRESS, HTML, FIELDS, RESULTS
+        import serp_archive
+        from threading import Event
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page(viewport={'width': 1440, 'height': 1050}, accept_downloads=True)
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            ident = page.evaluate('state.project.id')
+            with server.store.connect() as db:
+                serp_archive.create(db, ident, dict(FIELDS, results=RESULTS))
+                serp_archive.create(db, ident, dict(FIELDS, day='2026-10-15', results=RESULTS.replace('14 |', '3 |')))
+            page.get_by_role('button', name='Снимки выдачи', exact=True).click()
+            panel = page.get_by_role('dialog')
+            panel.get_by_text('Динамика доменов до 2026-10-15').click()
+            panel.get_by_role('button', name='Построить отчёт').click()
+            expect(panel.locator('.geo-table tbody tr').first).to_contain_text('11')
+            with page.expect_download() as downloaded:
+                panel.get_by_role('button', name='Скачать динамику CSV').click()
+            self.assertNotIn('ad.example', downloaded.value.path().read_text('utf-8-sig'))
+            received, release = Event(), Event()
+
+            def fetch(url, observation):
+                received.set()
+                if not release.wait(15):
+                    raise ValueError('Timeout')
+                observation.update(status=200)
+                return HTML, url
+
+            with patch('competitors.fetch_html', side_effect=fetch) as remote:
+                panel.get_by_role('button', name='Подготовить исследование URL').click()
+                expect(panel.get_by_label('По одному URL на строку')).to_have_value(ADDRESS + '\nhttps://old.example/')
+                panel.get_by_role('button', name='Сохранить очередь').click()
+                expect(panel.get_by_role('status')).to_contain_text('Проверено 0 из 2')
+                page.once('dialog', lambda prompt: prompt.dismiss())
+                panel.get_by_role('button', name='Запустить проверку').click()
+                remote.assert_not_called()
+                page.once('dialog', lambda prompt: prompt.accept())
+                panel.get_by_role('button', name='Запустить проверку').click()
+                try:
+                    self.assertTrue(received.wait(5))
+                    panel.get_by_role('button', name='Пауза').click()
+                finally:
+                    release.set()
+                expect(panel.get_by_role('status')).to_contain_text('Проверено 1 из 2')
+                page.reload()
+                page.locator('#competitors').click()
+                panel.get_by_text('Исследования · до 50 URL').click()
+                expect(panel.get_by_label('Сохранённые исследования').locator('option')).to_contain_text('Coastal trails')
+                panel.get_by_role('button', name='Открыть исследование').click()
+                expect(panel.get_by_role('status')).to_contain_text('Проверено 1 из 2')
+                page.once('dialog', lambda prompt: prompt.accept())
+                panel.get_by_role('button', name='Запустить проверку').click()
+                expect(panel.get_by_role('status')).to_contain_text('Проверено 2 из 2')
+                self.assertEqual(remote.call_count, 2)
+                with page.expect_download() as results:
+                    panel.get_by_role('button', name='Скачать исследование CSV').click()
+                saved = results.value.path().read_text('utf-8-sig')
+                self.assertIn('Coastal trails', saved)
+                self.assertNotIn('ad.example', saved)
+                panel.get_by_role('button', name='Отчёт', exact=True).first.click()
+                expect(panel.locator('tbody tr').first.locator('td').last).to_have_text('Walk')
+            browser.close()
+
+    def test_serp_backdated_result_remains_selected_outside_first_page(self):
+        from test_competitor_studies import FIELDS, RESULTS
+        import serp_archive
+        with TemporaryDirectory() as directory, browser_server(directory) as server, sync_playwright() as tools:
+            browser = tools.chromium.launch(executable_path=os.environ.get('STUDIO_CHROMIUM'))
+            page = browser.new_page()
+            page.goto(f'http://127.0.0.1:{server.server_port}')
+            expect(page.locator('#name')).to_have_text('Aviamasters')
+            ident = page.evaluate('state.project.id')
+            with server.store.connect() as db:
+                for i in range(21):
+                    serp_archive.create(db, ident, dict(FIELDS, results=RESULTS, query=f'Later {i}'))
+            page.get_by_role('button', name='Снимки выдачи', exact=True).click()
+            panel = page.get_by_role('dialog')
+            panel.get_by_label('Поисковый запрос', exact=True).fill('Earliest observation')
+            panel.get_by_label('Регион поиска').fill('BR')
+            panel.get_by_label('Дата снимка').fill('2025-01-01')
+            panel.get_by_label('Таблица результатов', exact=False).fill(RESULTS)
+            panel.get_by_role('button', name='Сохранить снимок выдачи').click()
+            expect(panel.get_by_role('heading', name='Earliest observation')).to_be_visible()
+            browser.close()
+
 
 if __name__ == '__main__':
     unittest.main()

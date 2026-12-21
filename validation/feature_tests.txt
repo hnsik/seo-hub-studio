@@ -3,8 +3,8 @@
 2 trends.py trends:interest_periods trends:recurring_peaks
 3 keyword_research.py keyword_research search_intent:xlsx http:structure_plan
 4 cluster_plans.py cluster_plans keywords:clusters_variants browser:saved_cluster
-5 competitors.py competitors seo_reviews:reference_summary
-6 serp_archive.py serp_archive:persist serp_archive:comparison
+5 competitors.py competitors seo_reviews:reference_summary competitor_studies browser:serp_period_to validation:check_competitors
+6 serp_archive.py serp_archive:persist serp_archive:comparison competitor_studies:period browser:serp_backdated browser:serp_period_to
 7 content_gap.py seo_reviews:topic
 8 domain_finder.py domain_finder browser:domain_finder
 9 domain_archive.py domain_archive
@@ -78,7 +78,7 @@
 77 game_monitor.py game_discovery:monitor game_discovery:follow_new
 78 research.py research:comparison_survives browser:geo_comparison
 79 keyword_research.py keyword_research:threshold browser:keyword_research
-80 competitors.py competitors:reports_changes
+80 competitors.py competitors:reports_changes competitor_studies:history competitor_studies:inventory browser:competitor_history validation:check_competitors
 81 serp_archive.py serp_archive:persists browser:serp_archive
 82 search_intent.py search_intent browser:search_intent
 83 trends.py trends:click_scenarios browser:period_trends

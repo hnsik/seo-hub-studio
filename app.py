@@ -56,6 +56,8 @@ import access_gateway
 import sftp_publish
 import connection_diagnostics
 import competitors
+import competitor_studies
+import competitor_evidence
 import site_health
 import health_scheduler
 import telegram_events
@@ -331,6 +333,11 @@ class Handler(BaseHTTPRequestHandler):
             if path == '/api/components':
                 with store.connect() as db:
                     return self.json(components.listing(db, single_only=query.get('single', [''])[0] == '1'))
+            if path.startswith('/api/competitors/image/'):
+                project = store.get(query.get('id', [''])[0])
+                with store.connect() as db:
+                    png = competitor_evidence.image(db, project['id'], path.removeprefix('/api/competitors/image/'))
+                return self.reply(png, 'image/png')
             if path.startswith('/api/serp-archive/image/'):
                 project = store.get(query.get('id', [''])[0])
                 ident = path.removeprefix('/api/serp-archive/image/')
@@ -597,6 +604,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == '/api/competitors/file':
             params = {key: values[0] for key, values in query.items()}
             project = store.get(params.get('id'))
+            params['width'] = int(params.get('width', '0'))
             address, report = competitors.capture(project, directory, params, self.read(IMPORT_LIMIT))
             with store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
@@ -688,13 +696,15 @@ class Handler(BaseHTTPRequestHandler):
                 write_asset(directory, filename, compressed)
                 return self.json({'file': filename, 'original_bytes': len(raw), 'bytes': len(compressed)})
             return self.json(inspect_font(raw, data.get('text', '')))
-        if path in {'/api/serp-archive/add', '/api/serp-archive/list', '/api/serp-archive/detail'}:
+        if path in {'/api/serp-archive/add', '/api/serp-archive/list', '/api/serp-archive/detail', '/api/serp-archive/period'}:
             project = store.get(data.get('id'))
             with store.connect() as db:
                 if path.endswith('/add'):
                     result = serp_archive.create(db, project['id'], data)
                 elif path.endswith('/list'):
                     result = serp_archive.listing(db, project['id'], data.get('query', ''), data.get('offset', 0))
+                elif path.endswith('/period'):
+                    result = serp_archive.period(db, project['id'], data.get('snapshot'), data.get('start', ''))
                 else:
                     result = serp_archive.detail(db, project['id'], data.get('snapshot'))
             return self.json(result)
@@ -1133,9 +1143,38 @@ class Handler(BaseHTTPRequestHandler):
             with store.connect() as db:
                 game = games.lookup(db, data.get('game'))
             return self.json(store.create(games.make_project(game, data.get('template'))))
+        if path in {'/api/competitors/timeline', '/api/competitors/detail', '/api/competitors/compare',
+                    '/api/competitors/studies', '/api/competitors/create', '/api/competitors/load',
+                    '/api/competitors/step'}:
+            project = store.get(data.get('id'))
+            ident = project['id']
+            if path.endswith('/step'):
+                return self.json(competitor_studies.step(store, ident, data))
+            with store.connect() as db:
+                if path.endswith('/timeline'):
+                    result = competitors.timeline(db, ident, data.get('url'))
+                elif path.endswith('/detail'):
+                    result = competitors.detail(db, ident, data.get('snapshot'))
+                elif path.endswith('/compare'):
+                    result = competitors.compare(db, ident, data.get('first'), data.get('second'))
+                elif path.endswith('/studies'):
+                    result = competitor_studies.listing(db, ident)
+                elif path.endswith('/create'):
+                    result = competitor_studies.create(db, project, data)
+                else:
+                    result = competitor_studies.load(db, ident, data.get('study'))
+            return self.json(result)
         if path == '/api/competitors/scan':
             project = store.get(data.get('id'))
-            address, report = competitors.capture(project, directory, data)
+            observation = {}
+            try:
+                address, report = competitors.capture(project, directory, data, observation=observation)
+            except ValueError:
+                url = data.get('url')
+                if isinstance(url, str) and len(url) <= 2000 and competitors.external(url.strip()):
+                    with store.connect() as db:
+                        competitors.record_failure(db, project['id'], url.strip(), observation.get('status'))
+                raise
             with store.connect() as db:
                 db.execute('BEGIN IMMEDIATE')
                 result = competitors.store_snapshot(db, project['id'], address, report)
@@ -1625,6 +1664,7 @@ def make_server(root, port=0, open_profile=None):
         game_discovery.create_tables(db)
         game_monitor.create_tables(db)
         competitors.create_tables(db)
+        competitor_studies.create_tables(db)
         site_health.create_tables(db)
         domain_expiration.create_tables(db)
         dns_manager.create_tables(db)
