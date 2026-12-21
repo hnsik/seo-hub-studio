@@ -106,8 +106,10 @@ def listing(db, project, query, offset):
         raise ValueError('Проверьте поисковый фильтр.')
     params = (project, query.strip().casefold())
     total = db.execute('SELECT count(*) FROM serp_archive WHERE project=? AND instr(search_key,?)', params).fetchone()[0]
+    # Multiple writes can share one Windows clock tick. Use the same SQLite
+    # insertion order in the list, previous-record lookup and period cutoff.
     rows = db.execute('''SELECT info FROM serp_archive WHERE project=? AND instr(search_key,?)
-                         ORDER BY day DESC,created DESC,id DESC LIMIT ? OFFSET ?''', (*params, PAGE_SIZE, offset))
+                         ORDER BY day DESC,created DESC,rowid DESC LIMIT ? OFFSET ?''', (*params, PAGE_SIZE, offset))
     return dict(total=total, items=[json.loads(row['info']) for row in rows])
 
 
@@ -133,12 +135,12 @@ def compare_previous(db, project, current, row, results):
         return None
     previous = db.execute("""
         SELECT info,results FROM serp_archive
-        WHERE project=? AND search_key=? AND (day,created,id)<(?,?,?)
+        WHERE project=? AND search_key=? AND (day,created,rowid)<(?,?,?)
           AND json_extract(info,'$.engine')=? AND json_extract(info,'$.geo')=?
           AND json_extract(info,'$.language')=? AND json_extract(info,'$.device')=?
           AND json_extract(info,'$.source')=? AND json_extract(info,'$.result_count')>0
-        ORDER BY day DESC,created DESC,id DESC LIMIT 1
-    """, (project, current['query'].casefold(), row['day'], row['created'], current['id'],
+        ORDER BY day DESC,created DESC,rowid DESC LIMIT 1
+    """, (project, current['query'].casefold(), row['day'], row['created'], row['sequence'],
           *(current[key] for key in ('engine', 'geo', 'language', 'device', 'source')))).fetchone()
     if previous is None:
         return None
@@ -150,7 +152,7 @@ def compare_previous(db, project, current, row, results):
 
 
 def detail(db, project, ident):
-    row = archive_row(db, project, ident, 'day,created,info,results')
+    row = archive_row(db, project, ident, 'day,created,rowid AS sequence,info,results')
     current = json.loads(row['info'])
     results = json.loads(row['results'])
     domains = Counter(item['domain'] for item in results if item['kind'] == 'organic')
@@ -169,7 +171,7 @@ def screenshot(db, project, ident):
 
 def period(db, project, ident, start):
     """Compare matching observations up to this exact record, including same-day captures."""
-    row = archive_row(db, project, ident, 'day,created,info')
+    row = archive_row(db, project, ident, 'day,created,rowid AS sequence,info')
     info = json.loads(row['info'])
     if start == '':
         start = '0001-01-01'
@@ -180,12 +182,12 @@ def period(db, project, ident, start):
         raise ValueError('В выбранном снимке нет таблицы результатов.')
     observations = db.execute("""
         SELECT day,results FROM serp_archive
-        WHERE project=? AND search_key=? AND day>=? AND (day,created,id)<=(?,?,?)
+        WHERE project=? AND search_key=? AND day>=? AND (day,created,rowid)<=(?,?,?)
           AND json_extract(info,'$.engine')=? AND json_extract(info,'$.geo')=?
           AND json_extract(info,'$.language')=? AND json_extract(info,'$.device')=?
           AND json_extract(info,'$.source')=? AND json_extract(info,'$.result_count')>0
-        ORDER BY day DESC,created DESC,id DESC LIMIT 501
-    """, (project, info['query'].casefold(), start, row['day'], row['created'], ident,
+        ORDER BY day DESC,created DESC,rowid DESC LIMIT 501
+    """, (project, info['query'].casefold(), start, row['day'], row['created'], row['sequence'],
           *(info[key] for key in ('engine', 'geo', 'language', 'device', 'source'))))
     domains, days, types = {}, set(), Counter()
     count = 0

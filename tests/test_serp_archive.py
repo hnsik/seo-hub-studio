@@ -1,6 +1,8 @@
 from base64 import b64encode
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
+from uuid import UUID
 
 from app import make_server
 import serp_archive
@@ -61,3 +63,26 @@ class SerpArchiveTests(TestCase):
                 with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                     serp_archive.create(db, project, dict(FIELDS, **overrides))
             self.assertEqual(serp_archive.listing(db, project, '', 0)['total'], 0)
+
+    def test_comparison_and_pagination_use_insertion_order_when_timestamps_tie(self):
+        directory = self.enterContext(TemporaryDirectory())
+        with make_server(directory) as app, app.store.connect() as db:
+            project = app.store.list()[0]['id']
+            # Force UUID order to disagree with the order of successful inserts.
+            identifiers = [UUID(int=n) for n in range(23, 0, -1)]
+            with patch('serp_archive.uuid4', side_effect=identifiers):
+                records = [serp_archive.create(db, project, dict(FIELDS,
+                    results=f'{n} | https://site.example/ | organic')) for n in range(1, 24)]
+            db.execute('UPDATE serp_archive SET created=? WHERE project=?',
+                       ('2026-10-12T12:00:00+00:00', project))
+        with make_server(directory) as app, app.store.connect() as db:
+            first = serp_archive.listing(db, project, '', 0)['items']
+            second = serp_archive.listing(db, project, '', len(first))['items']
+            self.assertEqual([item['id'] for item in first + second], [item['id'] for item in reversed(records)])
+            self.assertIsNone(serp_archive.detail(db, project, records[0]['id'])['comparison'])
+            selected = records[10]['id']
+            previous = serp_archive.detail(db, project, selected)['comparison']
+            self.assertEqual(previous['changes'], [dict(url='https://site.example/', before=10, after=11)])
+            report = serp_archive.period(db, project, selected, FIELDS['day'])
+            self.assertEqual((report['count'], report['days']), (11, 1))
+            self.assertEqual((report['rows'][0]['before'], report['rows'][0]['after']), (1, 11))

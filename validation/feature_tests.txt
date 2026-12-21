@@ -4,7 +4,7 @@
 3 keyword_research.py keyword_research search_intent:xlsx http:structure_plan
 4 cluster_plans.py cluster_plans keywords:clusters_variants browser:saved_cluster
 5 competitors.py competitors seo_reviews:reference_summary competitor_studies browser:serp_period_to validation:check_competitors reference_analysis:retry browser:reference_layout validation:check_reference_evidence
-6 serp_archive.py serp_archive:persist serp_archive:comparison competitor_studies:period browser:serp_backdated browser:serp_period_to
+6 serp_archive.py serp_archive:persist serp_archive:comparison_uses serp_archive:comparison_and_pagination competitor_studies:period browser:serp_backdated browser:serp_period_to
 7 content_gap.py seo_reviews:topic
 8 domain_finder.py domain_finder browser:domain_finder
 9 domain_archive.py domain_archive domain_evidence browser:domain_timeline validation:check_reference_evidence
