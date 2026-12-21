@@ -1,0 +1,12 @@
+The optional HTML module import uses the following MIT-licensed libraries.
+They are bundled with Studio and are read locally by the offline worker.
+
+@babel/standalone 7.29.1
+Source package https://registry.npmjs.org/@babel/standalone/-/standalone-7.29.1.tgz
+Package integrity sha512-z42abD0C6fiHfgLyCWw8PYv6FCJ0IGVtSCxXk/NPykWO5LNIEGfdLDJ3HdYqlPcAhwtQ3oKH1PvNj2JGpTxQKg==
+The file babel-standalone.js is package/babel.min.js. See babel-LICENSE.txt.
+
+SystemJS 6.15.1
+Source package https://registry.npmjs.org/systemjs/-/systemjs-6.15.1.tgz
+Package integrity sha512-Nk8c4lXvMB98MtbmjX7JwJRgJOL8fluecYCfCeYBznwmpOs8Bf15hLM6z4z71EDAhQVrQrI+wt1aLWSXZq+hXA==
+The file systemjs.js is package/dist/s.min.js with LF line endings. See systemjs-LICENSE.txt.

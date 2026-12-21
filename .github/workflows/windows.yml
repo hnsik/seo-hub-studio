@@ -1,20 +1,118 @@
 name: Windows x64
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/windows.yml"
+      - "build-windows.ps1"
+      - "test-windows-install.ps1"
+      - "SEOHubStudio.iss"
+permissions:
+  contents: read
 jobs:
   package:
     runs-on: windows-2022
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           architecture: x64
       - run: choco install innosetup --yes --no-progress
       - run: ./build-windows.ps1
+        env:
+          STUDIO_UPDATE_PUBLIC_KEY: ${{ vars.STUDIO_UPDATE_PUBLIC_KEY }}
+      - name: Prepare Chromium for the installed screenshot test
+        shell: pwsh
+        run: |
+          python -m pip install playwright
+          python -m playwright install chromium --no-shell
+          $browser = python -c 'from playwright.sync_api import sync_playwright; p = sync_playwright().start(); print(p.chromium.executable_path); p.stop()'
+          "STUDIO_CAPTURE_CHROMIUM=$browser" >> $env:GITHUB_ENV
+      - name: Download the verified 0.1.0 installer for upgrade testing
+        if: >-
+          github.repository == 'hnsik/seo-hub-studio' &&
+          (github.event_name == 'workflow_dispatch' ||
+          github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $directory = Join-Path $env:RUNNER_TEMP 'seo-studio-baseline'
+          gh release download windows-validation-45682293698-1 --pattern SEOHubStudio-Setup-x64.exe --dir $directory
+          $baseline = Join-Path $directory 'SEOHubStudio-Setup-x64.exe'
+          $checksum = (Get-FileHash -Path $baseline -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($checksum -ne '047e6f3007106f69400fee9fffdc60c962c5714a5384f7d23e1cd044f7e67518') {
+            throw 'The baseline installer does not match the validated SHA-256.'
+          }
+          "STUDIO_BASELINE_INSTALLER=$baseline" >> $env:GITHUB_ENV
+      - name: Test clean installation and upgrade
+        shell: pwsh
+        run: |
+          ./test-windows-install.ps1 -BaselineInstaller ''
+          if ($env:STUDIO_BASELINE_INSTALLER) { ./test-windows-install.ps1 }
+      - name: Record the tested source and installer checksum
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $revision = git rev-parse HEAD
+          if ($revision -ne $env:SOURCE_SHA) { throw 'The tested sources do not match the requested revision.' }
+          $installer = 'installer/SEOHubStudio-Setup-x64.exe'
+          $checksum = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$installer.sha256" -Value "$checksum  SEOHubStudio-Setup-x64.exe" -Encoding ascii
+          "Tested source revision $revision" >> $env:GITHUB_STEP_SUMMARY
+          "Installer SHA-256: $checksum" >> $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@v4
+        id: installer_artifact
+        continue-on-error: true
         with:
           name: SEOHubStudio-Setup-x64
-          path: installer/SEOHubStudio-Setup-x64.exe
+          path: |
+            installer/SEOHubStudio-Setup-x64.exe
+            installer/SEOHubStudio-Setup-x64.exe.sha256
           if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - name: Store installer in a private draft when artifact storage is unavailable
+        if: >-
+          steps.installer_artifact.outcome == 'failure' &&
+          (github.event_name == 'workflow_dispatch' ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+          github.event.pull_request.head.ref == 'windows-release-validation'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $installer = 'installer/SEOHubStudio-Setup-x64.exe'
+          $checksum = (Get-FileHash -Path $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          $tag = "windows-validation-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $notes = "Source commit $env:SOURCE_SHA. CI run $env:GITHUB_RUN_ID. SHA-256 ($installer): $checksum. Internal validation build."
+          $title = "Windows x64 validation — $($env:SOURCE_SHA.Substring(0, 7))"
+          $PSNativeCommandUseErrorActionPreference = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $asset = gh release view $tag --json assets --jq '.assets[] | select(.state == "uploaded") | .name'
+            if ($LASTEXITCODE -ne 0) {
+              gh release create $tag --draft --target $env:SOURCE_SHA --title $title --notes $notes
+            }
+            if ($LASTEXITCODE -eq 0) {
+              if ($asset -contains 'SEOHubStudio-Setup-x64.exe') { exit 0 }
+              gh release upload $tag $installer --clobber
+              if ($LASTEXITCODE -eq 0) { exit 0 }
+            }
+            if ($attempt -lt 3) { Start-Sleep -Seconds (5 * $attempt) }
+          }
+          throw 'GitHub did not accept the validated Windows installer after three attempts.'
